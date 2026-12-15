@@ -8,6 +8,8 @@ export function projectPartialOutputs(graph, options = {}) {
       graph.providerDirectory || options.preserveLegacyProjection || graph.view && graph.view.mode !== "whole") return graph;
 
   const query = getSignalConnectionQuery(graph);
+  // Missing drivers cannot be inferred from a truncated interval index.
+  if (query.recordBudget || !Array.isArray(graph.signalConnections.conflicts)) return graph;
   const excluded = resolveUnroutedNets(graph, options.unroutedNets);
   const conflicts = new Set(graph.signalConnections.conflicts.map(({ signalId }) => signalId));
   const contacts = new Map();

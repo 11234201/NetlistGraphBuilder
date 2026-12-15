@@ -160,6 +160,49 @@ test("overlapping drivers retain separate actual folded heads", () => {
   }
 });
 
+test("lost conflict records cannot make both merged drivers match one folded source", () => {
+  const { full } = graphs("module t(input [3:0] a,b,output [3:0] y); assign y=a; assign y=b; endmodule", "bits");
+  assert.ok(full.signalConnections.conflicts.length);
+  const recordBudget = { stage: "collection", maximumRecords: 100000, acceptedRecords: 100000, demandAtLeast: 100001 };
+  const graph = projectNetlistBuses({ ...full, signalConnections: {
+    drivers: [], loads: [], aliases: [], wiring: [], conflicts: [], signalIds: {}, diagnostics: [], recordBudget
+  } });
+  const branches = graph.edges.filter(edge => edge.signalSpan?.signalId === "y" && edge.logicalEdgeIds?.length === 4);
+  assert.equal(branches.length, 2);
+  const physical = findGraphPhysicalNetEdges(graph, "y[0]");
+  for (const edge of branches) {
+    assert.ok(physical.includes(edge));
+    const source = graph.nodes.find(node => node.id === edge.source);
+    // The projected edge carries the folded head for the first merged bit.
+    const result = queryGraphSignalEdges(graph, range(source.ref.name, 0, 0));
+    assert.deepEqual(result.members, [edge]);
+    assert.equal(result.partial, true);
+    assert.equal(result.diagnostics[0].code, "interval.record-limit");
+    assert.deepEqual(result.diagnostics[0].recordBudget, recordBudget);
+  }
+});
+
+test("folded navigation rechecks old collection warnings and restored evidence on the same graph", () => {
+  const { full } = graphs("module t(input [3:0] a,output [3:0] y); assign y=a; endmodule", "bits");
+  const graph = projectNetlistBuses(full);
+  const facts = graph.signalConnections;
+  const read = () => queryGraphSignalEdges(graph, "a[2]");
+  const complete = read();
+  assert.equal(complete.partial, false);
+  assert.equal(complete.members.length, 1);
+  facts.diagnostics.push({ code: "interval.record-limit", partial: true });
+  const legacy = read();
+  assert.equal(legacy.partial, true);
+  assert.deepEqual(legacy.diagnostics[0].recordBudget, { stage: "collection" });
+  assert.deepEqual(legacy.members, complete.members);
+  facts.diagnostics.pop();
+  assert.deepEqual(read(), complete);
+  facts.recordBudget = { stage: "collection" };
+  assert.equal(read().partial, true);
+  delete facts.recordBudget;
+  assert.deepEqual(read(), complete);
+});
+
 test("repeated trunk and selection lookups reuse the graph index until the backing edge list changes", () => {
   const { graph } = graphs(fixture("a"));
   const trunk = graph.edges.find(edge => edge.logicalSignalRange?.signalId === "sum");

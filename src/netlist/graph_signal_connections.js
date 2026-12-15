@@ -1,5 +1,6 @@
 import { querySignalSequence } from "./signal_sequence.js";
 import { SIGNAL_INTERVAL_POLICY } from "./signal_interval_index.js";
+import { exceededRecordBudget } from "./connection_record_budget.js";
 
 export function createGraphSignalConnections(module, resolver) {
   const ranged = (entity) => entity.range || entity.rangeExpression;
@@ -10,7 +11,7 @@ export function createGraphSignalConnections(module, resolver) {
   if (!enabled) return null;
   const drivers = [], loads = [], aliases = [], wiring = [], diagnostics = [], signalIds = new Map();
   const maximumRecords = SIGNAL_INTERVAL_POLICY.maximumRecords;
-  let limited = false;
+  let limited = false, diagnosticsTruncated = false;
   const push = (list, value) => {
     if (drivers.length + loads.length + aliases.length + wiring.length < maximumRecords) list.push(value);
     else limited = true;
@@ -26,7 +27,10 @@ export function createGraphSignalConnections(module, resolver) {
     else if (segment.kind === "repeat" || segment.kind === "slice") rememberWiringSignals(segment.item);
   };
   const report = (code, reason, span) => {
-    if (diagnostics.length >= SIGNAL_INTERVAL_POLICY.maximumDiagnostics) return;
+    if (diagnostics.length >= SIGNAL_INTERVAL_POLICY.maximumDiagnostics) {
+      diagnosticsTruncated = true;
+      return;
+    }
     diagnostics.push({ code, severity: "warning", moduleName: module.name,
       reason, span, partial: true, message: "Some connection intervals could not be resolved" });
   };
@@ -111,9 +115,16 @@ export function createGraphSignalConnections(module, resolver) {
     },
     finish() {
       if (limited) {
-        diagnostics.push({ code: "interval.record-limit", severity: "warning", moduleName: module.name,
+        const recordBudget = exceededRecordBudget("collection", maximumRecords, maximumRecords, maximumRecords + 1);
+        if (diagnostics.length >= SIGNAL_INTERVAL_POLICY.maximumDiagnostics) {
+          diagnostics.pop();
+          diagnosticsTruncated = true;
+        }
+        diagnostics.push({ code: "interval.record-limit", operation: "netlist.connections.collect",
+          severity: "warning", moduleName: module.name, recordBudget,
           reason: "connection-record-budget", partial: true, message: "Connection interval budget exceeded" });
-        return { drivers: [], loads: [], aliases: [], wiring: [], conflicts: [], signalIds: {}, diagnostics };
+        return { drivers: [], loads: [], aliases: [], wiring: [], conflicts: [], signalIds: {}, diagnostics, recordBudget,
+          ...(diagnosticsTruncated && { diagnosticsTruncated }) };
       }
       const { conflicts, truncated } = findOverlappingDrivers(drivers, aliases, wiring);
       if (truncated) report("connection-interval-incomplete", "drive-conflict-budget");
@@ -127,7 +138,8 @@ export function createGraphSignalConnections(module, resolver) {
         }
       }
       return { drivers, loads, aliases, wiring, conflicts, signalIds: Object.fromEntries(signalIds),
-        signalRanges: Object.fromEntries(signalRanges), declarations: Object.fromEntries(declarations), diagnostics };
+        signalRanges: Object.fromEntries(signalRanges), declarations: Object.fromEntries(declarations), diagnostics,
+        ...(diagnosticsTruncated && { diagnosticsTruncated }) };
     }
   };
 }

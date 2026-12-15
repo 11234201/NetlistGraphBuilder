@@ -122,6 +122,21 @@ ConnectionFacts:
 
 不增加随图规模增长的重试、全端口两两比较或自动全宽展开。路径和显示分支继续受各自现有预算约束；超限有明确边界，不冒充完整成功。
 
+### 4.5 区间证据与显示明细的完整性
+
+收集和查询各自计算记录需求。收集超过 100000 条时，整批区间、冲突及信号映射失效。查询阶段还会为重复赋值等 wiring 建立派生记录，可能在收集未超额的情况下触顶。新图上的 `signalConnections.recordBudget` 和查询结果中的 `recordBudget` 仅在触顶后仍有未接收记录时出现。
+
+| 字段 | 解释 |
+|---|---|
+| `stage` | `collection` 表示收集时整批失效，`query` 表示构造查询索引时未能完成 |
+| `maximumRecords` | 该阶段本次采用的条数上限 |
+| `acceptedRecords` | 超额前获准加入的记录条数。整批失效时可能一条也无法查询 |
+| `demandAtLeast` | 已知至少需要的记录数。收集停止后没有扫描出的部分不作估计 |
+
+旧图只有 `interval.record-limit` 时保留已知阶段，不推测当时的计数。只含名称映射的旧图缺少区间证据时，范围查询报告 `signal.records-unavailable`。Inspector、远端检查页和 Timing 传递不完整状态。已知物理接线和已证实的局部冲突可以保留，缺失记录不能证明无驱动或驱动唯一。Whole 仅依据充分证据隐藏未驱动端点。
+
+展开、紧凑段显示与 Bus 投影的可用明细分别见 `connectionDetailBudget`、`compactDisplayBudget` 和 `busProjection.detailBudget`。字段按需携带。已知完整的紧凑表达可单独报告，投影未画出的分支不改变逻辑驱动事实。原图区间清空时，紧凑显示仍可用同一解析器的规范身份核对直接物理驱动，沿用独立的记录、片段、边及步数上限。此结果不能补写原图的区间索引。
+
 ## 5. Parser、参数与表达式结构
 
 Parser 保留完整的结构表达式 AST：reference/selector、literal、unary、binary、ternary、concat、repeat、cast、unsupported；每个节点保存 span。端口连接和 assign 使用同一语法解析器；赋值目标另验证为可写引用/拼接。连接表达式合法但尚不能语义分析时保留 AST，而非跳过整个单元或赋值。

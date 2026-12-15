@@ -34,7 +34,7 @@ export function inspectionIdentity(scope, side, connectionMode, ref) {
 // Inspector owns this synchronous source-query lifecycle. The query owns no
 // DOM/logging and never replaces the workspace's original fullGraph.
 export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails, readConnectionMode,
-  reportFailure = () => {}, onInspection = () => {}, openInModule, beginAttributes, onSelect, setStatus = () => {} }) {
+  reportFailure = () => {}, onInspection = () => {}, openInModule, beginAttributes, reportIntervals, onSelect, setStatus = () => {} }) {
   const reportDetails = ({ error, ...details }) => reportFailure(error, details);
   const warnings = createInspectionDetailWarnings(reportDetails);
   beginAttributes ??= createAttributeInspectionLog(reportDetails);
@@ -82,6 +82,8 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
       const scoped = source ? projectConnectionInspection(scopeInspectionTargets(inspection, origin)) : inspection;
       if (!current()) return true;
       attributes?.finish();
+      if (source && ref.kind === "net") reportIntervals?.(source.graph, side, scoped,
+        { ...sourceContext(object, side, scope), providerSnapshot: true, netName: source.netName, signalRange: ref.signalSpan });
       onInspection(side);
       const details = readDetails();
       mountObjectDetails(details, scoped, { ...options,

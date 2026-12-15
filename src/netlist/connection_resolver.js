@@ -109,6 +109,9 @@ export function createModuleConnectionResolver(module, options = {}) {
     for (const [name, declaration] of declarations) if (declaration.range?.width > 1 || declaration.rangeExpression) selectedRoots.add(name);
   }
   let reservedBits = 0, materializedBits = 0;
+  // Count actual fallbacks before diagnostics are de-duplicated or capped.
+  let compactReferences = 0, compactCompounds = 0, compactSegments = 0, unresolvedBoundaries = 0;
+  let compactAssignments = 0, compactAssignLanes = 0;
   const report = (code, sequence, reason, extra = {}) => {
     const net = sequence?.rootName || (sequence?.kind === "literal" ? "literal" : "");
     const key = JSON.stringify([code, net, reason, sequence?.left, sequence?.right]);
@@ -326,6 +329,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (request.allowed) reservedBits += request.cost;
   }
   const boundary = (sequence, reason) => {
+    if (reason === "bit-detail-budget") unresolvedBoundaries++;
     report(reason === "unsupported-pin-expression" ? reason : reason === "invalid-vector-selection" ? "vector-range-invalid" : "vector-width-limit",
       sequence, reason, { width: sequence.width, maximumMaterializedBits });
     return [{ name: sequence.kind === "reference" ? netKey(sequence.rootName) : sequence.name || "connection",
@@ -377,6 +381,8 @@ export function createModuleConnectionResolver(module, options = {}) {
       if (compactCompoundPin && failure === "bit-detail-budget" && ["concat", "repeat", "slice", "fill", "literal"].includes(sequence.kind)) {
         const compact = compactConnectionEndpoints(sequence);
         if (compact) {
+          compactCompounds++;
+          compactSegments += compact.length;
           report("vector-width-limit", sequence, failure, { width: sequence.width, maximumMaterializedBits,
             compactSegments: compact.length });
           return request.endpoints = compact;
@@ -387,6 +393,7 @@ export function createModuleConnectionResolver(module, options = {}) {
           !sequence.scalar && !declaredRange) {
         return request.endpoints = boundary(sequence, failure);
       }
+      compactReferences++;
       report("vector-width-limit", sequence, failure, { width: sequence.width, maximumMaterializedBits });
       const compactRange = !sequence.scalar && (sequence.left !== declaredRange.msb || sequence.right !== declaredRange.lsb);
       const signalId = netKey(sequence.rootName);
@@ -475,6 +482,11 @@ export function createModuleConnectionResolver(module, options = {}) {
       return declaration?.range && !sequence.selector ? { ...sequence, range: declaration.range } : sequence;
     },
     get materializedBits() { return materializedBits; },
+    get detailBudget() {
+      if (!compactReferences && !compactCompounds && !compactAssignments && !unresolvedBoundaries) return null;
+      return { maximumMaterializedBits, reservedBits, materializedBits, compactReferences, compactCompounds,
+        compactSegments, compactAssignments, compactAssignLanes, unresolvedBoundaries };
+    },
     getPinSequence(pin) { return getPinRequest(pin).sequence; },
     getPortSequence(port) { return portRequests.get(port)?.sequence || resolve(declarationReference(port)); },
     getAssignSequence(assign) {
@@ -528,6 +540,10 @@ export function createModuleConnectionResolver(module, options = {}) {
           });
           const proven = compact.filter(Boolean);
           if (proven.length) {
+            if (!request.lhs.allowed || !request.rhs.allowed) {
+              compactAssignments++;
+              compactAssignLanes += proven.length;
+            }
             if (proven.length !== compact.length) proven.push({
               lhs: boundary(request.lhs.sequence, "bit-detail-budget")[0],
               rhs: boundary(request.rhs.sequence, "bit-detail-budget")[0], unresolved: true

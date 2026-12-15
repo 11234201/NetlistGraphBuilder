@@ -230,6 +230,10 @@ export function readRemoteInspection(job,view,hierarchyContext) {
       item.node?.title || object.label};
   }
   const { full, item: inspectItem, inspection: model } = inspectionModel(view, item, hierarchyContext);
+  // A page or a single tab can omit the summary that explains an empty
+  // selection. Keep the coverage status alongside the known rows.
+  if (model?.partial) result.partial = true;
+  if (model?.recordBudget) result.recordBudget = { ...model.recordBudget };
   const scope = { documentId: object.documentId, sourceRevision: object.sourceRevision, side: object.side, origin: object,
     ...(item.sourceProjection ? { moduleName: object.moduleName, rootModuleName: object.rootModuleName, occurrencePath: object.occurrencePath } : {}) };
   const inspection = scopeInspectionTargets({ traversal: [], ...model }, scope);

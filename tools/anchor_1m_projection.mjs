@@ -64,7 +64,7 @@ export function instrumentProjection(url, source) {
     "replacements: replacements.size, remainingBits");
   before("const expanded = replacements.size ?",
     "clusters", "completed: __clusters, replacements: replacements.size, remainingBits, omittedOverlapClusters, unresolvedOverlapClusters");
-  before("const adapterDiagnostics = addTerminalAdapters(", "overlap", "edges: edges.length");
+  before("const adapters = addTerminalAdapters(", "overlap", "edges: edges.length");
 
   track("for (const edge of edges) {", "adapterGroups", "outputs: byOutput.size",
     "\n    const key = adapterKey(edge.source, edge.sourcePin, true);");

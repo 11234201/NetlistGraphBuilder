@@ -97,6 +97,12 @@ export function buildNetSourceIndex(graph, { querySignalDrivers = null, resolveS
   const directDriversByNet = new Map();
   const ambiguousDrivers = new Map();
   const aliasNodesByNet = new Map();
+  // With the interval identity table missing, a named vector can still
+  // resolve via ordinary edges. Keep that evidence separate from scalars.
+  const recordBudget = graph.signalConnections?.recordBudget ??
+    (graph.signalConnections?.diagnostics?.some(item => item.code === "interval.record-limit")
+      ? { stage: "collection" } : null);
+  const incompleteNets = recordBudget && new Set();
   function addDriver(net, driver) {
     if (!net) return;
     if (aliasNodesByNet.has(net)) {
@@ -140,6 +146,7 @@ export function buildNetSourceIndex(graph, { querySignalDrivers = null, resolveS
 
   for (const edge of graph.edges || []) {
     if (!edge.net) continue;
+    if (incompleteNets && edge.signalSpan) incompleteNets.add(edge.net);
     names.set(edge.net, edge.net);
     nameAliases.push([edge.label, edge.net]);
 
@@ -181,6 +188,7 @@ export function buildNetSourceIndex(graph, { querySignalDrivers = null, resolveS
   return {
     knownNets,
     directDriversByNet, ambiguousDrivers, nodeById, querySignalDrivers, resolveSignalRange,
+    incompleteNets, recordBudget,
     resolveRootNet
   };
 }
@@ -497,7 +505,9 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
       if (resolved.partial) diagnostics.unresolvedGroup("partial-signal-range",
         { firstRecord: record, recordCount: 1, fullPath: record.point }, affected);
       const physicalDrivers = new Map();
-      for (const match of resolved.matches) {
+      // Partial query records cannot establish a unique physical driver.
+      // Keep the net measurement and observed ranges for inspection.
+      for (const match of resolved.recordBudget ? [] : resolved.matches) {
         if (match.endpoint?.kind === "wiring" || match.endpoint?.boundary || match.endpoint?.repeat) continue;
         for (const endpoint of match.projections || []) {
           const node = netTopology.nodeById.get(endpoint.nodeId);
@@ -518,7 +528,7 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
         driverNodeId: driver?.nodeId || null, driverPin: driver?.pin || null,
         driverRanges: resolved.matches.map(match => ({
           nodeId: match.endpoint?.nodeId || null, pin: match.endpoint?.pin || null, range: match.requested, sourceRange: match.source
-        })), partial: resolved.partial };
+        })), partial: resolved.partial, ...(resolved.recordBudget && { recordBudget: resolved.recordBudget }) };
       const whole = netTopology.resolveSignalRange?.(range.signalId);
       const wholeSignal = whole && Math.min(whole.left, whole.right) === Math.min(range.left, range.right) &&
         Math.max(whole.left, whole.right) === Math.max(range.left, range.right);
@@ -546,13 +556,17 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
         { firstRecord: record, recordCount: 1, fullPath: canonicalNet }, affected);
       return { occurrenceKey: occurrenceKey || "", targetKind: "net" };
     }
-    const driver = netTopology.directDriversByNet.get(rootNormNet) || netTopology.directDriversByNet.get(lookupKey) || null;
+    const incomplete = netTopology.incompleteNets?.has(canonicalNet) || netTopology.incompleteNets?.has(rootCanonicalNet);
+    if (incomplete) diagnostics.unresolvedGroup("partial-signal-range",
+      { firstRecord: record, recordCount: 1, fullPath: canonicalNet }, []);
+    const driver = incomplete ? null : netTopology.directDriversByNet.get(rootNormNet) || netTopology.directDriversByNet.get(lookupKey) || null;
 
     const netEntry = {
       unit,
       net: canonicalNet,
       point: record.point,
-      rootNet: rootCanonicalNet,
+      rootNet: incomplete ? canonicalNet : rootCanonicalNet,
+      ...(incomplete && { partial: true, recordBudget: netTopology.recordBudget }),
       at: record.at,
       rt: record.rt,
       slack: record.slack,
@@ -563,7 +577,7 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
       driverNodeId: driver?.nodeId || null,
       driverPin: driver?.pin || null
     };
-    for (const key of [canonicalNet, lookupKey, rootCanonicalNet, rootNormNet]) {
+    for (const key of incomplete ? [canonicalNet, lookupKey] : [canonicalNet, lookupKey, rootCanonicalNet, rootNormNet]) {
       if (key && (!netTiming[key] || isPreferredTimingRecord(record, netTiming[key]))) netTiming[key] = netEntry;
     }
 

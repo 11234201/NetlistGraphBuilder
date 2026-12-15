@@ -10,6 +10,11 @@ import { busRange, createInputSpanReader, createResultSpanReader, sliceBusSpan a
 // object identities used by hierarchy, path, timing, and detail queries.
 export const NETLIST_BUS_PROJECTION_VERSION = 15;
 
+// Projection shares one per-graph allowance across overlap refinement and
+// Split gaps. Label verification bounds a single scan and never spends it.
+export const MAXIMUM_PROJECTION_BITS = DEFAULT_MAXIMUM_MATERIALIZED_BITS;
+export const MAXIMUM_LABEL_BITS = DEFAULT_MAXIMUM_MATERIALIZED_BITS;
+
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
   const { displayNodeIds = {}, displayEdgeIds = {} } = graph.busProjection || {};
@@ -88,10 +93,10 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
   }
   const overlapProjection = expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, fullGraph);
   edges = overlapProjection.edges;
-  const adapterDiagnostics = addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, {
+  const adapters = addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, {
     focused: graph.view?.mode === "focused", unroutedNets: graph.unroutedNets, remainingSplitBits: overlapProjection.remainingBits
   });
-  const projectionDiagnostics = [...overlapProjection.diagnostics, ...adapterDiagnostics];
+  const projectionDiagnostics = [...overlapProjection.diagnostics, ...adapters.diagnostics];
   const displayEdgeIds = new Map();
   for (const edge of edges) {
     for (const id of edge.logicalEdgeIds || [edge.id]) {
@@ -105,6 +110,9 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
     ...(projectionDiagnostics.length ? { diagnostics: [...(graph.diagnostics || []), ...projectionDiagnostics] } : {}),
     busProjection: {
       version: NETLIST_BUS_PROJECTION_VERSION,
+      detailBudget: { maximumBits: MAXIMUM_PROJECTION_BITS, overlapBits: MAXIMUM_PROJECTION_BITS - overlapProjection.remainingBits,
+        splitBits: overlapProjection.remainingBits - adapters.remainingSplitBits, remainingBits: adapters.remainingSplitBits,
+        maximumLabelBits: MAXIMUM_LABEL_BITS, skippedLabelChecks: adapters.skippedLabelChecks },
       displayNodeIds: Object.fromEntries(displayNodeIds),
       displayEdgeIds: Object.fromEntries(displayEdgeIds)
     },
@@ -221,7 +229,7 @@ export function projectForeignTerminalJoins(graph, fullGraph = graph) {
       busAdapterNodeId: id });
   }
   return { ...graph, nodes: [...graph.nodes, ...joins], edges: [...graph.edges.map(edge => changes.get(edge) || edge), ...trunks],
-    busProjection: { version: NETLIST_BUS_PROJECTION_VERSION,
+    busProjection: { ...graph.busProjection, version: NETLIST_BUS_PROJECTION_VERSION,
       displayNodeIds: graph.busProjection?.displayNodeIds || {}, displayEdgeIds } };
 }
 
@@ -386,7 +394,7 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
   }
 
   const replacements = new Map();
-  let remainingBits = DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedOverlapClusters = 0, unresolvedOverlapClusters = 0;
+  let remainingBits = MAXIMUM_PROJECTION_BITS, omittedOverlapClusters = 0, unresolvedOverlapClusters = 0;
   for (const [, intervals] of [...bySource].sort(([a], [b]) => compare(a, b))) {
     const ordered = [...intervals.values()].sort((a, b) => a.start - b.start || a.end - b.end);
     let cluster = [], furthest = 0;
@@ -404,7 +412,7 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
   const diagnostics = [];
   if (omittedOverlapClusters) diagnostics.push({ code: "vector-width-limit", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "bit-detail-budget",
-    maximumMaterializedBits: DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedOverlapClusters });
+    maximumMaterializedBits: MAXIMUM_PROJECTION_BITS, omittedOverlapClusters });
   if (unresolvedOverlapClusters) diagnostics.push({ code: "bus-overlap-unresolved", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "compact-source-interval", unresolvedOverlapClusters });
   const expanded = replacements.size ? edges.flatMap(edge => replacements.get(edge) || edge) : edges;
@@ -456,7 +464,8 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
   const originalEdgeCount = edges.length;
   const readInput = createInputSpanReader(fullGraph);
   let resolveTrunkNet, readOutputSpan, readSplitLoads;
-  let omittedSplitAdapters = 0, unverifiedSplits = 0;
+  let omittedSplitAdapters = 0, unverifiedSplits = 0, skippedLabelChecks = 0;
+  const skipLabelCheck = () => { skippedLabelChecks++; };
   const inputCandidates = new Set();
   const widths = terminalWidths(nodesByDisplayId, inputCandidates);
   const terminalWidth = (nodeId, pin) => widths.get(nodeId)?.get(pin) || nodesByDisplayId.get(nodeId)?.busWidth || 1;
@@ -515,10 +524,12 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
   const diagnostics = [];
   if (omittedSplitAdapters) diagnostics.push({ code: "vector-width-limit", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "bit-detail-budget",
-    maximumMaterializedBits: DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedSplitAdapters });
+    maximumMaterializedBits: MAXIMUM_PROJECTION_BITS, omittedSplitAdapters });
   if (unverifiedSplits) diagnostics.push({ code: "bus-split-unresolved", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "unverified-source-positions", omittedSplitAdapters: unverifiedSplits });
-  return diagnostics;
+  if (skippedLabelChecks) diagnostics.push({ code: "bus-label-limit", operation: "netlist.bus-projection",
+    severity: "warning", partial: true, reason: "label-scan-budget", maximumLabelBits: MAXIMUM_LABEL_BITS, skippedLabelChecks });
+  return { diagnostics, remainingSplitBits, skippedLabelChecks };
 
   function adapterKey(nodeId, pin, split) {
     // Match terminalKey's JSON normalization, including missing pins.
@@ -565,7 +576,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
     const primary = split ? readCarrierSpan(sourceNode, pin, inputSourceSpan, 0, width) || span
       : readInput(sourceNode, pin, width, span);
     const labelRange = split && primary ? (start, count) => formatTapRange(sliceSourceSpan(primary, start, count))
-      : split ? splitRangeLabeler(sourceNode, sourcePort, endpoints, width, sorted, fullGraph) : null;
+      : split ? splitRangeLabeler(sourceNode, sourcePort, endpoints, width, sorted, fullGraph, skipLabelCheck) : null;
     const hasSourcePosition = edge => split && Number.isSafeInteger(edge.sourceSequencePosition) &&
       edge.sourceSequencePosition >= 0 && edge.sourceSequencePosition + (edge.busWidth || 1) <= width;
     const groupByPosition = split && sorted.every(hasSourcePosition);
@@ -674,7 +685,7 @@ function terminalDescriptorWidth(port) {
   return 1;
 }
 
-function splitRangeLabeler(node, port, endpoints, width, edges, fullGraph) {
+function splitRangeLabeler(node, port, endpoints, width, edges, fullGraph, skipLabelCheck) {
   const valid = range => range && Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) &&
     Math.abs(range.msb - range.lsb) + 1 === width;
   const fromRange = range => (position, count) => {
@@ -695,7 +706,7 @@ function splitRangeLabeler(node, port, endpoints, width, edges, fullGraph) {
       Number.isSafeInteger(endpoint.sequenceIndex) && endpoint.sequenceIndex >= 0 && endpoint.sequenceIndex < width)) {
     const lanes = new Map(endpoints.map(endpoint => [endpoint.sequenceIndex, endpoint]));
     if (lanes.size === width && endpoints.some(endpoint => Number.isSafeInteger(endpoint.bitIndex))) {
-      return (start, count) => sourcePositionRangeLabel(lanes, start, count);
+      return (start, count) => sourcePositionRangeLabel(lanes, start, count, skipLabelCheck);
     }
   }
   if (valid(formal)) return fromRange(formal);
@@ -720,8 +731,8 @@ function splitRangeLabeler(node, port, endpoints, width, edges, fullGraph) {
   }) ? fromRange(declared) : unknown;
 }
 
-function sourcePositionRangeLabel(lanes, start, width) {
-  if (width > DEFAULT_MAXIMUM_MATERIALIZED_BITS) return null;
+function sourcePositionRangeLabel(lanes, start, width, skipLabelCheck) {
+  if (width > MAXIMUM_LABEL_BITS) { skipLabelCheck(); return null; }
   const { rootName, bitIndex: first } = lanes.get(start);
   const last = lanes.get(start + width - 1).bitIndex;
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return null;

@@ -24,7 +24,7 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
 import { createProviderSourceInspector, inspectionIdentity } from "./provider_source_inspector.js";
-import { createAttributeInspectionLog, createInspectionDetailWarnings } from "./attribute_inspection_log.js";
+import { createAttributeInspectionLog, createInspectionDetailWarnings, createIntervalQueryReporter } from "./attribute_inspection_log.js";
 import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
 import { inspectorOrigin } from "./inspector_connection_scope.js";
 import { createInspectionBoundary } from "./inspection_failures.js";
@@ -33,7 +33,7 @@ import { createInspectionBoundary } from "./inspection_failures.js";
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
-  logPinSignalsFailure, logAttributesFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
+  logPinSignalsFailure, logAttributesFailure, logIntervalQueryWarning, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
   readParentTemplates, logParentFailure, selectProviderPeer, logSelectionFailure,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
@@ -51,7 +51,8 @@ export function createInspectorController({ state, elements, services, netRoutin
   const readConnectionMode = side => (side ? services.compareViewSessions?.readState?.(side)
     : services.singleViewSession?.readState?.())?.presentationPolicy?.connectionMode;
   const beginAttributes = createAttributeInspectionLog(logAttributesFailure);
-  const inspectionQueries = { beginAttributes, readGraph: readFullGraph, readDisplayGraph, readHierarchyContext: currentHierarchyInspectionContext };
+  const reportIntervals = createIntervalQueryReporter(logIntervalQueryWarning);
+  const inspectionQueries = { beginAttributes, reportIntervals, readGraph: readFullGraph, readDisplayGraph, readHierarchyContext: currentHierarchyInspectionContext };
   function clearCellTarget(side) {
     inspectAnalysis?.(side, null);
     services.updateCellDefinitionControls(null);
@@ -61,7 +62,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     query: createProviderSourceSnapshotQuery({ readModules: side => readCompareSource(side).modules,
       readScope: readProviderInspectionScope, readDisplayGraph }),
     readScope: readProviderInspectionScope, readDisplayGraph, readConnectionMode, readDetails,
-    beginAttributes, reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
+    beginAttributes, reportIntervals, reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
     onSelect: selectProviderPeer, setStatus: message => services.setStatus(message), onInspection: clearCellTarget
   });
   const selectionQueries = { ...inspectionQueries, readDetails, readOptions: inspectionOptions, onSelection: clearCellTarget };

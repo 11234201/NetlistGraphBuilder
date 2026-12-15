@@ -109,6 +109,18 @@ test("compact lookup is bounded by records, steps and fragment count without bit
   assert.equal(partial.partial, true);
   assert.deepEqual(partial.edges, []);
   assert.equal(partial.diagnostics[0].code, "compact-display-budget");
+  assert.equal(partial.diagnostics[0].reason, "fragments");
+  for (const [option, reason] of [["maximumRecords", "records"], ["maximumQuerySteps", "steps"],
+    ["maximumFragments", "fragments"], ["maximumEdges", "edges"]]) {
+    const limited = createCompactSignalDisplayPlan(drivers, endpoints, signals, { [option]: 0 });
+    for (let i = 0; i < 2; i++) {
+      const failed = limited.connect(selected, [{ nodeId: "load", pin: "A" }]);
+      assert.equal(failed.partial, true);
+      assert.equal(failed.diagnostics.length, i === 0 ? 1 : 0);
+    }
+    assert.equal(limited.stats().limits[reason], 2);
+    assert.equal(limited.stats().edges, 0);
+  }
   assert.equal(budget.stats().materializedBits, 0);
   const plan = createCompactSignalDisplayPlan(drivers, endpoints, signals);
   const first = plan.connect(selected, [{ nodeId: "load", pin: "A" }]);

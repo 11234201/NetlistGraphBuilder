@@ -7,6 +7,7 @@ import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occurrence.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
+import { collectionRecordBudget } from "../netlist/connection_record_budget.js";
 import { inspectDefinition } from "./definition_inspection.js";
 import { displayedOutputCoverage, inspectOutputCoverage } from "./output_coverage.js";
 import { createRangeTarget, formatConnectionRange, rangeLabel, summarizeSignalConnections } from "./signal_connection_summaries.js";
@@ -235,7 +236,12 @@ export function inspectGraphNet(graph, netName, options = {}) {
   }
   const edges = graphNetEdges(graph, netName);
   const hasExpressions = !edges.some(edge => edge.syntheticNet) && graphHasExpressions(graph);
-  const query = hasExpressions || !edges.length ? getSignalConnectionQuery(graph) : null;
+  const needsIntervals = !edges.length || edges.some(edge => edge.signalSpan);
+  // Named wires can use materialized metadata, but must not force a lazy
+  // interval provider to load. Collection warnings also live on the graph.
+  const facts = needsIntervals ? Object.getOwnPropertyDescriptor(graph, "signalConnections")?.value : null;
+  const query = hasExpressions || !edges.length || facts?.wiring?.length
+    ? getSignalConnectionQuery(graph) : null;
   const range = query?.resolveRange(netName);
   if (range && !edges.length) {
     const result = query.query(range);
@@ -266,7 +272,8 @@ export function inspectGraphNet(graph, netName, options = {}) {
   const inspection = describeNet(graph, nodes, options, {
     target, label, selection: edges[0]?.signalSpan || netName, signal: inspectWireSignal(edges, nodes),
     drivers, loads: wireRows(false),
-    expressions, statistic: ["Fanout", edges.length]
+    expressions, statistic: ["Fanout", edges.length],
+    recordBudget: needsIntervals ? query?.recordBudget ?? collectionRecordBudget(facts ?? graph) : null
   });
   if (hasDriverConflict(graph, netName)) inspection.driverConflict = true;
   return inspection;
@@ -280,18 +287,21 @@ function netRow(driver, net, netTarget, endpoint, peerTargets, reason = "-") {
   };
 }
 
-function describeNet(graph, nodes, options, { target, label, selection, signal, drivers, loads, expressions, statistic }) {
+function describeNet(graph, nodes, options, { target, label, selection, signal, drivers, loads, expressions, statistic, recordBudget }) {
   const connections = [...drivers, ...loads];
   // Keep the original implicit adjacency in the connection evidence. It
   // must not appear as a real source in the remote summary of a single bit.
   const sources = drivers.filter(row => row.endpoint.kind !== "implicit");
   return {
     kind: "net", signal,
+    ...(recordBudget && { partial: true, recordBudget }),
     summary: [
       ["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
       ["Driver", sources.map(row => row.peers).join(", ") || "-"],
       ["Loads", loads.map(row => row.peers).join(", ") || "-"],
-      ...(statistic[0] !== "Coverage" && drivers.length && !sources.length ? [["Coverage", "undriven"]] : []), statistic
+      ...(statistic[0] === "Coverage" ? [] : recordBudget ? [["Coverage", "partial"]]
+        : drivers.length && !sources.length ? [["Coverage", "undriven"]] : []), statistic,
+      ...(recordBudget ? [["Interval records", recordBudget.stage === "query" ? "Query limit reached" : "Collection limit reached"]] : [])
     ],
     ...(expressions && inspectExpressionDrivers(expressions)),
     ...inspectNetAttributes(graph, selection, options),
@@ -327,7 +337,7 @@ function inspectSignalRange(graph, signalRange, result, options) {
     target, label, selection: signalRange, signal: inspectSelectedRange(label, signalRange),
     drivers: rows(result.drivers.matches, true), loads: rows(result.loads.matches, false),
     expressions: expressionDriverNodes(result.drivers.matches, nodes),
-    statistic: ["Coverage", coverage]
+    statistic: ["Coverage", coverage], recordBudget: result.recordBudget
   });
   inspection.signalRange = { ...signalRange };
   // Escaped vector roots need their Verilog terminator before the selector.
@@ -349,6 +359,11 @@ function inspectSignalRange(graph, signalRange, result, options) {
     }
   }
   inspection.partial = result.partial;
+  // A truncated query can lose one of two drivers even when the collector
+  // proved a conflict. Only carry that proof into overlapping selections.
+  if (result.partial && graph.signalConnections?.conflicts?.some(conflict =>
+    conflict.signalId === signalId && conflict.left <= Math.max(signalRange.left, signalRange.right) &&
+    conflict.right >= Math.min(signalRange.left, signalRange.right))) inspection.driverConflict = true;
   inspection.diagnostics = [...result.drivers.diagnostics, ...result.loads.diagnostics];
   if (options.summarizeConnections) {
     try {

@@ -1,4 +1,5 @@
 import { writeProcessLogSafely } from "./processLog.js";
+import { collectionRecordBudget } from "../netlist/connection_record_budget.js";
 
 const recognitionCodes = new Set([
   "builtin-interface-mismatch", "builtin-definition-conflict", "naming-ambiguous",
@@ -29,6 +30,12 @@ export function createCellRecognitionReporter() {
       (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve" || item.operation === "netlist.compact-display"));
     const expressionDiagnostics = diagnostics.filter((item) => expressionOperations.has(item.operation));
     const alwaysDiagnostics = diagnostics.filter((item) => item.operation === "netlist.always.resolve");
+    const recordBudget = collectionRecordBudget(graph?.signalConnections)
+      ?? connectionDiagnostics.find(item => item.code === "interval.record-limit")?.recordBudget;
+    const bitBudget = graph?.connectionDetailBudget;
+    const compactDisplayBudget = graph?.compactDisplayBudget;
+    const compactOnly = bitBudget && !bitBudget.unresolvedBoundaries && !recordBudget && !compactDisplayBudget &&
+      connectionDiagnostics.every(item => item.reason === "bit-detail-budget");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))
         ? "cell.naming-unverified" : "cell.interface-mismatch",
@@ -37,10 +44,14 @@ export function createCellRecognitionReporter() {
       sample: ({ code, reason, instance, cellType, pin, span, expected, actual }) => ({ code, reason, instance, cellType, pin, span, expected, actual })
     });
     report("netlist.connections.resolve", connectionDiagnostics, {
-      code: "netlist.connections-partial",
+      code: compactOnly ? "netlist.connections-compact" : "netlist.connections-partial",
       retainSample: item => item.moduleInput,
-      message: `${connectionDiagnostics.length} connection warning(s)`,
-      outcome: "graph retained with partial connections",
+      message: recordBudget ? "Interval record limit reached. Connection coverage is incomplete."
+        : compactOnly ? "Bit detail limit reached. Compact connections retained."
+        : `${connectionDiagnostics.length} connection warning(s)`,
+      outcome: compactOnly ? "compact representation retained" : "graph retained with partial connections",
+      budgets: { ...(recordBudget && { recordBudget }), ...(bitBudget && { bitBudget }),
+        ...(compactDisplayBudget && { compactDisplayBudget }) },
       sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
         moduleInput, cycleCount, cycleNodes }) =>
         ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
@@ -52,8 +63,11 @@ export function createCellRecognitionReporter() {
       code: "netlist.bus-projection-partial",
       message: `${projectionDiagnostics.length} bus display warning(s)`,
       outcome: "bus display detail partially omitted",
-      sample: ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters }) =>
-        ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters })
+      budgets: displayGraph?.busProjection?.detailBudget ? { projectionBudget: displayGraph.busProjection.detailBudget } : {},
+      sample: ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters,
+        maximumLabelBits, skippedLabelChecks }) =>
+        ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters,
+          maximumLabelBits, skippedLabelChecks })
     });
     report("netlist.expressions.resolve", expressionDiagnostics, {
       code: "netlist.expressions-partial",
@@ -70,17 +84,22 @@ export function createCellRecognitionReporter() {
         ({ code, reason, target, keyword, span, severity, partial, groupId, ownerSpan, rolledBack })
     });
 
-    function report(operation, entries, { code, message, outcome, sample, maximumSamples = 20, retainSample }) {
+    function report(operation, entries, { code, message, outcome, sample, maximumSamples = 20, retainSample, budgets }) {
       const scopeKey = `${scope}:${operation}`;
-      if (!entries.length) { lastByView.delete(scopeKey); return; }
+      if (!entries.length && !(budgets?.recordBudget || budgets?.bitBudget || budgets?.compactDisplayBudget)) {
+        lastByView.delete(scopeKey);
+        return;
+      }
       const examples = entries.slice(0, maximumSamples);
       // Unconnected high bits can exhaust the sample before the connected slice.
       if (retainSample && entries.length > maximumSamples && !examples.some(retainSample)) {
         const retained = entries.find(retainSample);
         if (retained) examples[examples.length - 1] = retained;
       }
-      const details = { ...context, operation, code, count: entries.length,
-        diagnostics: examples.map(sample), truncated: entries.length > maximumSamples, outcome };
+      const details = { operation, code, ...budgets, count: entries.length,
+        truncated: entries.length > maximumSamples, outcome,
+        ...(retainSample && examples.some(retainSample) && { hasModuleInput: true }),
+        ...context, diagnostics: examples.map(sample) };
       const key = JSON.stringify(details);
       if (lastByView.get(scopeKey) === key) return;
       writeProcessLogSafely(logProcess, "warning", "graph", message, { requestId, ...details });

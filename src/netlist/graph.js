@@ -152,6 +152,8 @@ export function buildSchematicGraph(module, options = {}) {
   }
   for (const ports of expandedPortsByName.values()) ports.forEach(rememberEndpoint);
   graph.diagnostics.push(...resolver.diagnostics);
+  const detailBudget = resolver.detailBudget;
+  if (detailBudget) graph.connectionDetailBudget = detailBudget;
   if (!module.ports.some(port => port.direction === "output" && expandedPortsByName.get(port.name).length > 1) ||
       graph.diagnostics.some(item => item.partial || item.severity === "error")) completeOutputEvidence = false;
   const excludedPinNets = new Set();
@@ -396,7 +398,12 @@ export function buildSchematicGraph(module, options = {}) {
     } else emitNamedNet(net, netLoads);
   }
   if (compactRequests.length) {
-    const compactDisplay = createCompactSignalDisplayPlan(drivers, endpointByName, graph.signalConnections?.signalIds, { nodesById: nodeById });
+    // Collection can discard the entire ID table. Resolve identities for the
+    // independent physical index without reconstructing the lost intervals.
+    const facts = graph.signalConnections;
+    const compactDisplay = createCompactSignalDisplayPlan(drivers, endpointByName, facts?.signalIds, {
+      nodesById: nodeById, ...(facts?.recordBudget?.stage === "collection" && { getSignalId: resolver.getSignalId })
+    });
     for (const { request: { net, loads: netLoads }, planned } of compactDisplay.connectAll(compactRequests)) {
       if (planned.handled) {
         for (const node of planned.nodes) addNode(node);
@@ -408,6 +415,8 @@ export function buildSchematicGraph(module, options = {}) {
         }
       } else emitNamedNet(net, netLoads);
     }
+    const compactStats = compactDisplay.stats();
+    if (compactStats.limits) graph.compactDisplayBudget = compactStats;
   }
   function emitNamedNet(net, netLoads) {
     const endpoint = endpointByName.get(net);

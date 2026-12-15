@@ -151,6 +151,8 @@ export function withBusIdentity(inspection, identity, logical, graph) {
   const declaration = own(facts?.declarations, primary?.signalId);
   const declared = own(facts?.signalRanges, primary?.signalId);
   const coverageRows = [];
+  if (logical?.recordBudget) coverageRows.push(["Interval records",
+    logical.recordBudget.stage === "query" ? "Query limit reached" : "Collection limit reached"]);
   if (declaration && declared) {
     coverageRows.push(["Declaration", indexed({ left: declared.msb, right: declared.lsb }, declaration.displayName)],
       ["Signedness", declaration.signed ? "signed" : "unsigned"]);
@@ -181,6 +183,7 @@ export function withBusIdentity(inspection, identity, logical, graph) {
   if (proofs.length > 20) coverageRows.push(["More wiring", proofs.length - 20 + " ranges"]);
   const signal = queryRange && { name: identity.title, width: rangeWidth(queryRange) };
   return { ...inspection, busIdentity: identity, ...(signal && { signal }),
+    ...(logical?.recordBudget && { partial: true, recordBudget: logical.recordBudget }),
     ...(coverageRows.length && { coverageRows }),
     ...(logical?.definitionPresentation && { definitionRows: logical.definitionRows,
       definitionPresentation: logical.definitionPresentation, definitionAdditional: logical.definitionAdditional }) };

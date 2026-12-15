@@ -67,7 +67,7 @@ export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, rea
   };
 }
 
-export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, beginAttributes, logBusTrunkInspectionFailure }) {
+export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, beginAttributes, reportIntervals, logBusTrunkInspectionFailure }) {
   const warnings = inspectionWarnings(logBusTrunkInspectionFailure);
   return function inspectAdapter(node, side) {
     const graph = readGraph(side), display = readDisplayGraph(side);
@@ -76,12 +76,12 @@ export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, be
     if (!trunk) return adapter;
     const context = { moduleName: graph?.moduleName, nodeId: node.id, netName: trunk.net, signalRange: trunk.logicalSignalRange };
     const attributes = beginAttributes?.(graph, side, context);
-    let result = { ...adapter, busIdentity: { copyName: null, segments: [] } }, failure;
+    let result = { ...adapter, busIdentity: { copyName: null, segments: [] } }, failure, logical;
     try {
       const identity = resolveBusSignalIdentity(display, trunk);
       if (identity) result.busIdentity = { ...identity, segments: [] };
       const signalRange = identity?.queryRange;
-      const logical = signalRange && graph ? inspectGraphNet(graph, trunk.net, {
+      logical = signalRange && graph ? inspectGraphNet(graph, trunk.net, {
         signalRange, onAttributesFailure: attributes?.onAttributesFailure
       }) : null;
       if (logical) {
@@ -92,6 +92,7 @@ export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, be
     } catch (error) { failure = { error }; }
     if (readGraph(side) !== graph || readDisplayGraph(side) !== display) return null;
     attributes?.finish();
+    if (logical) reportIntervals?.(graph, side, logical, context);
     const key = [side, node.id];
     if (failure) warnings.warn(display, key, failure.error, {
       operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable",
@@ -102,7 +103,7 @@ export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, be
   };
 }
 
-export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext, beginAttributes,
+export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext, beginAttributes, reportIntervals,
   onSelection, onFocusGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure, inspectNet = inspectGraphNet }) {
   const trunkWarnings = inspectionWarnings(logBusTrunkInspectionFailure);
   const summaryWarnings = inspectionWarnings(logConnectionSummaryFailure);
@@ -134,6 +135,7 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
       error => { trunkFailure = { error }; }) : projectConnectionInspection(withBusIdentity(logical, identity, logical, displayed));
     if (readGraph(side) !== graph || readDisplayGraph(side) !== displayed) return;
     attributes?.finish();
+    reportIntervals?.(graph, side, inspection, context);
     const key = [side, netName];
     if (trunkFailure) trunkWarnings.warn(displayed, key, trunkFailure.error, {
       operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable",

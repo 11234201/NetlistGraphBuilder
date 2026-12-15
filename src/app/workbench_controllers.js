@@ -392,6 +392,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         "Bus adapter mapping unavailable for selected connection", details),
       logConnectionSummaryFailure: details => logInspectionWarning(state, services,
         "Connection summary unavailable for selected signal", details),
+      logIntervalQueryWarning: details => logInspectionWarning(state, services,
+        "Interval record limit reached. Only known signal connections are shown.", details),
       logFanoutInspectionFailure: details => logInspectionWarning(state, services,
         "Fanout connections unavailable for selected node", details),
       logPinSignalsFailure: details => logInspectionWarning(state, services,
@@ -654,10 +656,14 @@ function logInspectionWarning(state, services, message, { side, ...details }) {
     session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
   } catch { /* Keep only context available from this view. */ }
   services.logProcess("warning", "navigation", message, {
+    // Keep the diagnostic ahead of the variable-depth occurrence path.
+    operation: details.operation, code: details.code, ...(details.recordBudget && {
+      partial: details.partial, recordBudget: details.recordBudget, outcome: details.outcome }),
     documentId: document?.documentId, documentRevision: document?.sourceRevision,
+    sessionId: session?.sessionId || (side ? `compare:${side}` : "single:primary"), view: side ? "compare" : "single", side,
     occurrencePath: session?.selectedObjectRef?.occurrencePath ??
       (side ? state.compare?.occurrenceContexts?.[side] : state.occurrenceContext)?.occurrencePath ?? [],
-    sessionId: session?.sessionId || (side ? `compare:${side}` : "single:primary"), view: side ? "compare" : "single", side, ...details
+    ...details
   });
 }
 

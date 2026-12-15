@@ -38,7 +38,7 @@ function connectionCounts(inspection, display) {
     }
   }
   const segments = inspection?.signalConnections?.drivers?.segments;
-  const conflict = segments ? segments.some(segment => segment.driverCount > 1) : !!inspection?.driverConflict;
+  const conflict = !!inspection?.driverConflict || !!segments?.some(segment => segment.driverCount > 1);
   const undriven = !partial && (segments ? segments.some(segment => segment.driverCount === 0) : !sources.size);
   // Display adjacency is already unique by node and physical pin. A Join
   // terminal belongs here even when it represents many logical sources.
@@ -74,6 +74,8 @@ function presentSummary(inspection, counts, display) {
     ["Kind", bus?.kind || "Display segment"],
     ...(inspection.signal ? [["Width", widthLabel(inspection.signal.width)]] : []),
     ["Display sources", counts.segmentSources], ["Display sinks", counts.segmentSinks],
+    ...(inspection.recordBudget ? [["Interval records", inspection.recordBudget.stage === "query"
+      ? "Query limit reached" : "Collection limit reached"]] : []),
     ...(counts.expressions === null ? [] : [["Expression drivers", known(counts.expressions)], ["Coverage", coverage]]),
     ...(counts.conflict ? [["Driver conflict", "yes"]] : [])
   ];

@@ -13,9 +13,11 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
     [key, Number.isSafeInteger(options[key]) && options[key] >= 0 ? Math.min(options[key], maximum) : maximum]));
   const records = [], fragments = new Map(), joins = new Map(), emittedEdges = new Set(), reported = new Set();
   const descriptorMaps = new Map();
+  const getSignalId = options.getSignalId ?? (root => Object.hasOwn(signalIds || {}, root) ? signalIds[root] : null);
   let recordLimited = false, remainingSteps = policy.maximumQuerySteps;
+  const limits = { records: 0, steps: 0, lookup: 0, fragments: 0, edges: 0 };
   for (const [net, terminals] of drivers) {
-    const endpoint = endpoints.get(net), interval = rangeFor(endpoint, signalIds);
+    const endpoint = endpoints.get(net), interval = rangeFor(endpoint, getSignalId);
     if (!interval || endpoint.unresolved || endpoint.literal) continue;
     for (const terminal of terminals) {
       if (records.length >= policy.maximumRecords) { recordLimited = true; break; }
@@ -45,23 +47,25 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
 
   function connect(endpoint, loads, { exactDriver = false } = {}) {
     if (!(endpoint?.compactRange || endpoint?.materializationLimited) || endpoint.unresolved) return { handled: false };
-    const interval = rangeFor(endpoint, signalIds);
+    const interval = rangeFor(endpoint, getSignalId);
     if (!interval) return { handled: false };
     const diagnostics = [], nodes = [], edges = [], terminalWidths = [];
-    function partial(code, reason) {
+    function partial(code, reason, limit) {
+      if (limit) limits[limit]++;
       const key = JSON.stringify([code, interval.signalId, interval.left, interval.right]);
       if (!reported.has(key) && reported.size < policy.maximumDiagnostics) {
         reported.add(key);
         diagnostics.push({ code, operation: "netlist.compact-display", severity: "warning", partial: true,
           signal: interval.signalId, rangeLeft: interval.left, rangeRight: interval.right,
-          ...(endpoint.span ? { span: endpoint.span } : {}), message: reason });
+          ...(limit && { reason: limit }), ...(endpoint.span ? { span: endpoint.span } : {}), message: reason });
       }
       return { handled: true, partial: true, nodes: [], edges: [], terminalWidths: [], diagnostics };
     }
-    if (recordLimited || remainingSteps < 1) return partial("compact-display-budget", "Compact connection display budget exceeded");
+    if (recordLimited || remainingSteps < 1) return partial("compact-display-budget", "Compact connection display budget exceeded",
+      recordLimited ? "records" : "steps");
     const result = index.queryDirect(interval, { maximumQuerySteps: Math.min(50000, remainingSteps) });
     remainingSteps -= result.stats.steps;
-    if (result.partial) return partial("compact-display-budget", "Compact driver lookup could not finish within its budget");
+    if (result.partial) return partial("compact-display-budget", "Compact driver lookup could not finish within its budget", "lookup");
     if (result.segments.some(segment => segment.count > 1)) return partial("compact-display-source-ambiguous", "The selected interval has more than one physical driver");
     if (result.matches.some(match => match.endpoint.unverified)) return partial("compact-display-source-partial", "The selected interval has no verified output direction");
     if (!result.matches.length || result.segments.some(segment => segment.count !== 1)) {
@@ -81,8 +85,9 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
     const needsJoin = plans.length > 1, newJoin = needsJoin && !joins.has(joinKey);
     const newFragments = plans.filter(plan => plan.needsSlice && !fragments.has(plan.key));
     const estimatedEdges = newFragments.length + (needsJoin ? (newJoin ? plans.length : 0) + loads.length : loads.length);
-    if (fragments.size + joins.size + newFragments.length + Number(newJoin) > policy.maximumFragments || emittedEdges.size + estimatedEdges > policy.maximumEdges) {
-      return partial("compact-display-budget", "Compact fragment or display edge budget exceeded");
+    const fragmentLimit = fragments.size + joins.size + newFragments.length + Number(newJoin) > policy.maximumFragments;
+    if (fragmentLimit || emittedEdges.size + estimatedEdges > policy.maximumEdges) {
+      return partial("compact-display-budget", "Compact fragment or display edge budget exceeded", fragmentLimit ? "fragments" : "edges");
     }
     const connections = plans.map((plan, index) => ({ inputPin: String(index + 1), outputPin: "Z",
       ...plan.selected, width: width(plan.selected), position: Math.abs(plan.selected.left - interval.left), sourcePositions: plan.proof.sourcePositions }));
@@ -139,14 +144,16 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
         planned: connect(request.endpoint, request.loads.toSorted((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : a.pin < b.pin ? -1 : a.pin > b.pin ? 1 : 0),
           { exactDriver: request.exactDriver }) }));
     }, stats: () => ({ records: records.length, fragments: fragments.size + joins.size, slices: fragments.size, joins: joins.size,
-    edges: emittedEdges.size, querySteps: policy.maximumQuerySteps - remainingSteps, materializedBits: 0 }) });
+    edges: emittedEdges.size, querySteps: policy.maximumQuerySteps - remainingSteps, materializedBits: 0,
+    ...(Object.values(limits).some(Boolean) && { limits: { ...limits } }) }) });
 }
 
-function rangeFor(endpoint, signalIds) {
-  if (!endpoint?.rootName || !Object.hasOwn(signalIds || {}, endpoint.rootName)) return null;
+function rangeFor(endpoint, getSignalId) {
+  if (!endpoint?.rootName) return null;
   const left = endpoint.bitIndex ?? endpoint.left, right = endpoint.bitIndex ?? endpoint.right;
   if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right) || !Number.isSafeInteger(Math.abs(left - right) + 1)) return null;
-  return { signalId: signalIds[endpoint.rootName], left, right };
+  const signalId = getSignalId(endpoint.rootName);
+  return signalId ? { signalId, left, right } : null;
 }
 function width(interval) { return Math.abs(interval.left - interval.right) + 1; }
 function displayRange(source, selected) {

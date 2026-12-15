@@ -1,3 +1,4 @@
+import { collectionRecordBudget } from "../../netlist/connection_record_budget.js";
 import { createSignalIntervalIndex, readSignalInterval, SIGNAL_INTERVAL_POLICY } from "../../netlist/signal_interval_index.js";
 
 const indexes = new WeakMap();
@@ -9,12 +10,14 @@ export function signalEdgeLookup(graph) {
   const { edges = [], aliases, signalConnections: facts } = graph;
   const identity = [edges, edges.length, aliases, aliases?.length, facts, facts?.signalIds, facts?.signalRanges,
     facts?.drivers, facts?.drivers?.length, facts?.loads, facts?.loads?.length, facts?.conflicts, facts?.conflicts?.length,
+    facts?.recordBudget, facts?.diagnostics, facts?.diagnostics?.length,
     graph.busProjection, graph.busProjection?.displayEdgeIds];
   const previous = indexes.get(graph);
   if (previous && identity.every((item, index) => previous.identity[index] === item)) return previous.lookup;
   const byNet = new Map(), bySignal = new Map(), byId = new Map(), order = new Map();
   const ids = new Set(Object.values(facts?.signalIds || {}));
   const conflicts = new Set((facts?.conflicts || []).map(item => item.signalId));
+  const recordBudget = collectionRecordBudget(facts);
   const sources = new Set();
   function add(map, key, edge) {
     if (!key) return;
@@ -63,15 +66,21 @@ export function signalEdgeLookup(graph) {
       const edge = byId.get(match.recordId);
       if (!edge) return null;
       // A shared target interval alone cannot identify its driver. Require
-      // the actual folded head for ambiguous or single-lane connections.
+      // the actual folded head if conflict records were lost at collection.
       const head = edge.collapsedAliasHead || edge.collapsedAliasNodeIds?.[0];
-      if (edge.logicalEdgeIds?.length > 1 && !conflicts.has(edge.signalSpan.signalId)) return edge;
+      if (!recordBudget && edge.logicalEdgeIds?.length > 1 && !conflicts.has(edge.signalSpan.signalId)) return edge;
       return head && match.aliasIds.includes(head) ? edge : null;
     },
     downstream(range) {
       if (!range || !sources.has(range.signalId)) return empty;
       forward ??= foldedLoads(edges, aliases, facts);
-      return forward.queryLoads(range);
+      const result = forward.queryLoads(range);
+      if (!recordBudget) return result;
+      const warning = { operation: "netlist.connections.collect", code: "interval.record-limit", severity: "warning",
+        reason: "connection-record-budget", partial: true, recordBudget };
+      return { ...result, partial: true,
+        diagnostics: [warning, ...result.diagnostics.slice(0, SIGNAL_INTERVAL_POLICY.maximumDiagnostics - 1)],
+        diagnosticsTruncated: result.diagnosticsTruncated || result.diagnostics.length >= SIGNAL_INTERVAL_POLICY.maximumDiagnostics };
     } };
   indexes.set(graph, { identity, lookup });
   return lookup;
