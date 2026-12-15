@@ -150,9 +150,9 @@ test("Compare pages Related on the object side and clears only the addressed sid
   await command("select", [id], { side: "A" });
   bridge.inspect("right", "input:s");
   panel.click({ reconAction: "left" });
-  detail.click({ reconAction: "related+" });
+  await command("related", ["input:s"], { side: "B", "page-number": "2" });
   assert.equal(currentPage(detail, "related"), "2");
-  detail.click({ reconAction: "related-" });
+  await command("related", ["input:s"], { side: "B", "page-number": "1" });
   assert.equal(currentPage(detail, "related"), "1");
   await bridge.command({ name: "ui page", args: ["analysis-related", "2"], opts: {} });
   assert.equal(currentPage(detail, "related"), "2");

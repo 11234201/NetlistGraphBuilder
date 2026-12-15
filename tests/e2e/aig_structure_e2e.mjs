@@ -205,14 +205,26 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('[data-aig-analysis-status="complete"]').waitFor();
     await page.locator('[data-aig-analysis-category="block"]').click();
     await page.locator("#domainNavigator [data-aig-analysis-select]").click();
-    const pager = page.locator("#domainInspector .inspection-pager");
-    await pager.getByRole("button", { name: "Next" }).focus();
-    for (const [indicator, direction] of [["2 / 3", "Next"], ["3 / 3", "Previous"], ["2 / 3", "Previous"]]) {
-      await page.keyboard.press("Enter");
-      assert.equal(await pager.locator("span").textContent(), indicator);
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), direction);
+    const uses = page.locator('[data-aig-list="detail-uses"]');
+    const go = uses.locator("[data-list-go]");
+    await go.fill("100");
+    await go.press("Enter");
+    for (const [key, number] of [["ArrowDown", 101], ["End", 201], ["ArrowUp", 200]]) {
+      await page.keyboard.press(key);
+      const row = uses.locator(`[data-row-number="${number}"]`);
+      assert.ok(await row.evaluate(row => row.contains(document.activeElement)));
+      assert.match(await row.innerText(), /output port · positive edge[\s\S]*XNOR2/);
     }
-    cases.push("keyboard paging through 201 block output uses retains direction and reverses at the boundary");
+    const byName = uses.locator("[data-list-filter]");
+    await byName.fill("y200");
+    assert.equal(await uses.locator("[data-list-index]").count(), 1);
+    assert.match(await uses.locator("[data-list-index]").innerText(), /y200/);
+    await go.fill("1");
+    await go.press("Enter");
+    assert.equal(await byName.inputValue(), "");
+    assert.ok(await uses.locator('[data-row-number="1"]').evaluate(row => row.contains(document.activeElement)));
+    assert.equal(await page.locator("#domainInspector .inspection-pager").count(), 0);
+    cases.push("keyboard movement, original row numbers, filtering and phase formulas across 201 block uses");
     assert.deepEqual(errors, []);
     await writeFile(join(artifacts, 'results.json'), JSON.stringify({ cases, errors }, null, 2));
     console.log(JSON.stringify({ cases, errors }, null, 2));

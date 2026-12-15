@@ -16,3 +16,9 @@
 - 检视及反例修复了查询追加抢焦点、AIG 页签串位、组外缓冲影响变高表、选中重绘及窄屏返回偏差。1024×600 抽屉隐藏时释放按钮，返回后恢复触发行及原 scrollTop。首轮远程 CLI 需要额外的 NGB_CHROME_BINARY，已补入隔离测试环境。
 - main 下 l1.unit 全套单测 4513 通过、1 跳过、0 失败。后补的窗口用例 l1.window 5/5，l1.focus 43/43。l1.arch 无依赖问题。l1.display6、l1.netlist_reconvergence、l1.aig_list_failure、l1.remote2 均退出 0。真实 ui page 第 3 页只有 1 项，回执及越界通过。aig 下 unit1.log 42/42，interactions.log、browser.log、views1.log、failure.log 退出 0，核对了原异常、去重、重试及导出 JSONL。截图在 aig/dc_runs/aig-workbench-1797345819690。
 - main/l1.stress 的浏览器独立窗口为 300×370，30px 行。1,000 / 10,000 / 100,000 行的挂载峰值均为 21 行。每组首尾跳转预热后 50 次，P95 分别 16.6 / 16.7 / 16.7 ms。滚动帧间隔 P95 为 16.7 / 16.8 / 16.7 ms。此项不含真实图计算。
+
+## L2 · 双领域结构分析
+
+- 接续 5b39727d。Netlist 的 Related、两条路径和并集独立定位。AIG 的重收敛、块、见证、用途及关联项分别保留阅读状态。领域接口从完整集合取页，ui page 对可见结果定位。新增 [长路径及失败注入](../../tests/e2e/netlist_list_e2e.mjs)。
+- 检视修复了筛选构造失败时逻辑页与旧动作不一致、抽屉返回时旧按钮已卸载、关联项返回后焦点转移到页签等问题。注入错误后保留见证和相机，重试不重复记录，原异常与 JSONL 对齐。首次集成漏同步 domain_workbench.js，验证暴露诊断分类不一致，补齐后重跑通过。
+- main 下 l2.f 130/130、l2.finalaig 430/430。l2.long2、l2.nr、l2.fail2、l2.analysis、l2.finaldisp、l2.structure、l2.remote 均退出 0。覆盖真实 15 边长路径、并集、单侧与比较切换、25+25 关联、201 条用途、远程 analysis 组和失败恢复。

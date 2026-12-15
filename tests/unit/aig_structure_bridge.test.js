@@ -10,7 +10,7 @@ import { createArtifactStore } from "../../src/application/artifact_store.js";
 import { createJobCoordinator } from "../../src/application/job_coordinator.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
 
-async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, onResultView, renderPanels = () => {},
+async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, onResultView, positionList, renderPanels = () => {},
   run = async () => ({ status: "complete" }),
   detail = async ({ id }) => ({ id, status: "complete", nodeIds: detailNodes }) } = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
@@ -29,7 +29,7 @@ async function harness(t, results, detailNodes = [], { logProcess, onResultComma
     ["extra", { x: 1000, y: 500, width: 20, height: 20 }]
   ]) };
   const panel = { selectedId: null, category: "block", type: "xor", page: 0 }, focused = [];
-  const bridge = createAigStructureBridge({ jobs, logProcess, onResultCommand, onResultView, mount: { querySelector: () => null }, readWorkspace: () => workspace,
+  const bridge = createAigStructureBridge({ jobs, logProcess, onResultCommand, onResultView, positionList, mount: { querySelector: () => null }, readWorkspace: () => workspace,
     readPanelState: () => panel, readPolicy: () => ({}), renderPanels, persist() {}, focus: (bounds) => focused.push(bounds) });
   t.after(() => bridge.dispose());
   bridge.attach(workspace, new Map()); bridge.action({ aigAnalysisAction: "run" });
@@ -80,10 +80,18 @@ test("one synchronous commit precedes each explicit result transition, and backg
 
 test("following a related result reveals its actual page after changing the filter", async (t) => {
   const results = Array.from({ length: 250 }, (_, i) => ({ id: `block:${i}`, category: "block", kind: i === 150 ? "mux" : "xor" }));
-  const f = await harness(t, results);
-  f.bridge.choose("block:150");
+  const actions = [];
+  const f = await harness(t, results, [], { positionList: (...args) => actions.push(args) });
+  f.bridge.action({ aigAnalysisSelect: "block:150", aigRelated: "" });
   assert.equal(f.panel.type, "all"); assert.equal(f.panel.page, 1);
+  assert.deepEqual(actions.splice(0), [["analysis-block"]]);
   f.bridge.choose("block:249"); assert.equal(f.panel.page, 2);
+  assert.deepEqual(actions, [], "selecting a visible result preserves the current reading position");
+  const resultsPage = number => f.execute({ name: "analysis results", args: ["block"], opts: { "page-number": number } });
+  await resultsPage(2);
+  assert.deepEqual(actions.splice(0), [["analysis-block", { index: 100 }]]);
+  await assert.rejects(resultsPage(4), { code: "PAGE_OUT_OF_RANGE" });
+  assert.deepEqual(actions, []);
 });
 
 test("revealing a filtered result keeps its pages and restores the object's independent related lists on return", async t => {
@@ -128,9 +136,10 @@ test("revealing a filtered result keeps its pages and restores the object's inde
 test("remote detail pages share the visible section, and only explicit retry repeats a failed detail", async t => {
   const path = prefix => ({ nodeIds: Array.from({ length: 102 }, (_, i) => prefix + i), edgeIds: Array(101).fill(prefix) });
   const pair = { id: "pair", category: "reconvergence", paths: [path("a"), path("b")] };
-  const failure = new Error("union worker unavailable"), logs = [];
+  const failure = new Error("union worker unavailable"), logs = [], positions = [];
   let runs = 0, attempts = 0, renders = 0;
   const { bridge, panel, execute, settle } = await harness(t, [pair], [], {
+    positionList(...args) { positions.push(args); },
     renderPanels() { renders++; },
     logProcess(...args) { logs.push(args); },
     run() { runs++; return { status: "complete" }; },
@@ -145,6 +154,7 @@ test("remote detail pages share the visible section, and only explicit retry rep
   assert.equal(renders, 1, "the first synchronous render already shows the requested witness page");
   assert.equal(panel.detailPage, 1);
   const first = await pending;
+  assert.deepEqual(positions.splice(0), [["analysis-reconvergence"], ["detail-path-a", { index: 100 }]]);
   assert.deepEqual(first.entries.map(item => item.nodeId), ["a100", "a101"]);
   assert.equal(bridge.resultId(), pair.id, "witness selection completes independently of the union");
   await settle();
@@ -154,11 +164,13 @@ test("remote detail pages share the visible section, and only explicit retry rep
   assert.equal(logs[0][3].operation, "reconvergence.detail");
   assert.equal(logs[0][3].resultId, pair.id);
   const b = await detail("path-b");
+  assert.deepEqual(positions.splice(0), [["detail-path-b", { index: 100 }]]);
   assert.deepEqual(b.entries.map(item => item.nodeId), ["b100", "b101"]);
   assert.equal(panel.detailSection, "path-b");
   assert.equal(panel.detailPage, 1);
   await assert.rejects(detail("path-a", 3), { code: "PAGE_OUT_OF_RANGE" });
   await assert.rejects(detail("union"), { code: "ANALYSIS_UNAVAILABLE" });
+  assert.deepEqual(positions, []);
   bridge.action({ aigAnalysisAction: "reveal" });
   assert.equal(panel.detailSection, "path-b");
   assert.equal(attempts, 1);

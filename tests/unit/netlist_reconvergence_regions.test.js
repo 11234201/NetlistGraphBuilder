@@ -68,7 +68,7 @@ test("a failed union and its retry preserve the witnesses and their current page
   assert.doesNotMatch(detail.get("union").html, /Worker stopped|retry-detail/);
 });
 
-test("expanding the union restores its toggle and the last page focuses the enabled peer", () => {
+test("expanding the union keeps its toggle and exposes the requested logical slice", () => {
   const { detail, record, state, edges, paint, ownerDocument } = fixture();
   Object.assign(state, { detailStatus: "complete", detail: { edgeIds: edges } });
   paint();
@@ -81,13 +81,11 @@ test("expanding the union restores its toggle and the last page focuses the enab
   record.expanded = true;
   assert.deepEqual(paint(), ["union"]);
   assert.equal(ownerDocument.activeElement, toggle);
-  const next = control("detail+"), previous = control("detail-");
-  next.closest = () => ({ querySelectorAll: () => [control("detail-", true), next] });
-  region.querySelectorAll = () => [previous, control("detail+", true)];
-  next.focus();
   record.pages.detail = 1;
   assert.deepEqual(paint(), ["union"]);
-  assert.equal(ownerDocument.activeElement, previous);
+  assert.equal(ownerDocument.activeElement, toggle);
+  assert.match(region.html, /e12.*e13/);
+  assert.doesNotMatch(region.html, /Previous|Next/);
 });
 
 test("reveal focuses and scrolls the pressed result row into view", () => {

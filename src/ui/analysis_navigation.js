@@ -40,7 +40,7 @@ export function bindAnalysisNavigation({ document, shell, inspector }) {
           .find(button => resultKey(button) === saved.id);
         navigator.scrollTop = saved.position;
         (row || list.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
-      } else {
+      } else if (!target.contains(document.activeElement) || !document.activeElement?.hasAttribute?.("data-aig-related")) {
         target.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
       }
     };

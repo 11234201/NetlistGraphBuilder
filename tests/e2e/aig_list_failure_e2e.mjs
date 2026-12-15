@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { readFailureLog, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 async function inject(page) {
@@ -59,5 +60,38 @@ async function checkFailure({ page }) {
   assert.deepEqual(visible.map(item => item.error.cause.message).sort(), ["Object reader #1", "Object reader #3"]);
 }
 
-await runInspectorCases({ setup: inject, run: checkFailure, viewport: { width: 1600, height: 900 } });
+async function injectAnalysis(page) {
+  await page.route("**/src/ui/aig_structure_panels.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("function resultRow(workspace, result, selectedId, related) {", `$&
+      if (globalThis.failAnalysis) throw new Error("AIG result unavailable", { cause: new Error("Result reader") });`);
+    await route.fulfill({ response, body });
+  });
+}
+
+async function checkAnalysis({ page }) {
+  const buffer = await readFile(new URL("../fixtures/aig/structure_analysis.blif", import.meta.url));
+  await page.evaluate(() => { window.failAnalysis = true; });
+  await page.locator("#aigFileInput").setInputFiles({ name: "test.blif", mimeType: "text/plain", buffer });
+  await page.locator('[data-aig-nav-tab="analysis"]').click();
+  const list = page.locator('[data-aig-list="analysis-reconvergence"]');
+  const retry = list.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await page.evaluate(() => { window.failAnalysis = false; });
+  await retry.click();
+  await list.locator("[data-aig-analysis-select]").first().waitFor();
+  assert.equal(await page.locator("[data-aig-analysis-status]").getAttribute("data-aig-analysis-status"), "complete");
+  const code = "aig.analysis.list.failed";
+  const { visible: [details], entries } = await readFailureLog(page, "warning", code, 1);
+  assert.equal(details.operation, "aig.analysis.list");
+  assert.equal(details.list, "analysis-reconvergence");
+  assert.equal(details.group, "analysis-results");
+  assert.ok(details.sessionId && details.documentId && details.viewScopeId);
+  assert.equal(details.error.cause.message, "Result reader");
+  assert.match(details.error.stack, /resultRow/);
+  assert.deepEqual(entries.filter(row => row.details?.code === code).map(row => row.details), [details]);
+}
+
+const viewport = { width: 1600, height: 900 };
+await runInspectorCases({ setup: inject, run: checkFailure, viewport }, { setup: injectAnalysis, run: checkAnalysis, viewport });
 console.log("AIG list recovery, scope, deduplication and JSONL export passed");

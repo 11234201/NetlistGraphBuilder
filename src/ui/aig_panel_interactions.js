@@ -1,13 +1,14 @@
 import { analysisPagerTarget } from "./analysis_display.js";
 
 const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigCopy", "aigShowSelection",
-  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigPageTarget", "aigCiToggle"];
+  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigPageTarget", "aigCiToggle",
+  "listFilter", "listGo"];
 
 export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter, listViews }) {
   const hosts = [navigatorHost, inspectorHost];
   const filterValues = new Map();
   let composing = null, deferredNavigator;
-  let lastNavigator = null, lastTarget = null, objectScroll = 0;
+  let lastNavigator = null, lastTarget = null, objectScroll = 0, relatedOrigin = null;
 
   function filter(event) {
     const input = event.target;
@@ -21,13 +22,17 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
   for (const host of hosts) {
     host.addEventListener("click", (event) => {
       const action = event.target.closest("button, input, select");
+      if (host === inspectorHost && action?.dataset.aigRelated !== undefined && !lastTarget?.resultId) {
+        relatedOrigin = { list: action.closest("[data-aig-list]").dataset.aigList, key: action.dataset.aigAnalysisSelect };
+      }
       if (action?.dataset.aigClear) onFilter(action.dataset.aigClear, "");
       else if (action && !action.disabled) onAction(action.dataset);
     });
     host.addEventListener("change", filter);
     host.addEventListener("input", (event) => { if (event.target.type === "search") filter(event); });
     host.addEventListener("compositionstart", (event) => {
-      if (event.target.dataset.aigFilter && navigatorHost.contains(event.target)) composing = event.target;
+      if ((event.target.dataset.aigFilter || event.target.dataset.listFilter !== undefined) &&
+          navigatorHost.contains(event.target)) composing = event.target;
     });
     host.addEventListener("compositionend", (event) => {
       if (composing !== event.target) return;
@@ -52,8 +57,10 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     const restore = host.contains(active) ? captureFocus(host, active) : null;
     listViews?.detach(host);
     host.innerHTML = markup;
-    listViews?.attach(host, lists, target);
+    if (host === inspectorHost) host.scrollTop = 0;
+    const positioned = listViews?.attach(host, lists, target);
     restore?.();
+    return positioned;
   }
   function renderNavigator({ navigator, navigatorLists, target }) {
     if (composing && navigatorHost.contains(composing)) {
@@ -71,16 +78,21 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     for (const input of navigatorHost.querySelectorAll("[data-aig-filter]")) filterValues.set(input.dataset.aigFilter, input.value);
   }
   function render({ navigator, navigatorLists, inspector, inspectorLists, target = {} }) {
+    listViews?.prepare(target);
     if (navigator !== undefined) renderNavigator({ navigator, navigatorLists, target });
     const sameObject = lastTarget && target.objectId === lastTarget.objectId && target.scope === lastTarget.scope
       && target.inspectorTab === lastTarget.inspectorTab;
     const sameTarget = sameObject && target.resultId === lastTarget.resultId;
     if (inspector === undefined && (sameTarget || !Object.hasOwn(target, "resultId"))) return;
-    if (!sameObject) objectScroll = 0;
+    if (!sameObject) { objectScroll = 0; relatedOrigin = null; }
     else if (!lastTarget.resultId && target.resultId) objectScroll = inspectorHost.scrollTop;
     const top = sameTarget ? inspectorHost.scrollTop : target.resultId ? 0 : objectScroll;
-    if (inspector !== undefined) replace(inspectorHost, inspector, inspectorLists, target);
-    inspectorHost.scrollTop = top;
+    const positioned = inspector !== undefined && replace(inspectorHost, inspector, inspectorLists, target);
+    if (!positioned) inspectorHost.scrollTop = top;
+    if (relatedOrigin && lastTarget?.resultId && !target.resultId) {
+      listViews?.position(relatedOrigin.list, { key: relatedOrigin.key, focus: true });
+      relatedOrigin = null;
+    }
     lastTarget = target;
   }
   function reset() {
@@ -90,6 +102,7 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     lastNavigator = null;
     lastTarget = null;
     objectScroll = 0;
+    relatedOrigin = null;
     filterValues.clear();
     for (const host of hosts) host.replaceChildren();
   }
@@ -100,7 +113,9 @@ function captureFocus(host, active) {
   const field = focusFields.find((key) => active.dataset?.[key] !== undefined);
   if (!field) return null;
   const value = active.dataset[field];
-  const matches = (element) => element.dataset[field] === value;
+  const listId = active.closest?.("[data-aig-list]")?.dataset.aigList;
+  const matches = (element) => element.dataset[field] === value &&
+    (!listId || element.closest("[data-aig-list]")?.dataset.aigList === listId);
   const ordinal = [...host.querySelectorAll("button, input, select")].filter(matches).indexOf(active);
   const start = active.selectionStart, end = active.selectionEnd;
   return () => {

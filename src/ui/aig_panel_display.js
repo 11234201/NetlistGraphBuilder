@@ -41,7 +41,7 @@ export function aigFilter(name, label, entries, selected) {
 function navigatorInputs(panel, { selectedId, structure, fanoutThreshold }) {
   switch (panel.tab) {
     case "analysis": return [structure.query, structure.status, structure.error, structure.selectedId,
-      structure.category, structure.type, structure.page];
+      structure.category, structure.type];
     case "objects": return [selectedId, fanoutThreshold, panel.type, panel.query, panel.analysisFilter, panel.sort];
     case "names": return [panel.nameQuery, panel.page];
     case "path": return [];
@@ -51,9 +51,9 @@ function navigatorInputs(panel, { selectedId, structure, fanoutThreshold }) {
 
 function inspectorInputs(panel, { structure, fanoutThreshold }) {
   if (structure.selectedId) return [structure.query, structure.status, structure.detail, structure.detailStatus,
-    structure.detailError, structure.detailSection, structure.detailPage, structure.detailPages, structure.resultRelatedPages];
+    structure.detailError, structure.detailSection];
   if (panel.tab === "analysis") return [panel.tab, panel.page, panel.ciExpanded, fanoutThreshold,
-    structure.query, structure.status, structure.objectRelatedPages];
+    structure.query, structure.status];
   return [panel.tab, panel.page];
 }
 
@@ -69,10 +69,11 @@ export function createAigPanelDisplay(commit) {
   return (workspace, panels, options, presenter) => {
     const nav = panels.navigator, details = panels.inspector;
     const objectId = options.selectedId, resultId = options.structure.selectedId;
+    const withLists = (panel, lists) => ({ ...panel, ...options, lists, structure: { ...options.structure, lists } });
     const list = project(navigator, [workspace, nav.tab, ...navigatorInputs(nav, options)],
-      lists => presenter.navigator(workspace, { ...nav, ...options, lists }));
+      lists => presenter.navigator(workspace, withLists(nav, lists)));
     const detail = project(inspector, [workspace, objectId, resultId, ...inspectorInputs(details, options)],
-      lists => presenter.inspector(workspace, { ...details, ...options, lists }));
+      lists => presenter.inspector(workspace, withLists(details, lists)));
     commit({
       navigator: changed(list, navigator) ? list.markup.html : undefined,
       navigatorLists: list.markup.lists,

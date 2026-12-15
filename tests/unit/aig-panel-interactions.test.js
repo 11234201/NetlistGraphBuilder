@@ -163,6 +163,9 @@ test("list changes keep the Inspector mounted and settling a detail preserves th
   f.navigatorPanel.scrollTop = 430;
   structure.page = 1;
   update();
+  assert.deepEqual(builds.splice(0), [], "projecting a scroll position does not invalidate either list");
+  structure.type = "xor";
+  update();
   assert.deepEqual(builds.splice(0), ["nav"]);
   assert.equal(f.inspectorHost.contains(locate), true);
   assert.equal(f.navigatorPanel.scrollTop, 430);

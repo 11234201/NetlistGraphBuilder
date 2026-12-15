@@ -159,8 +159,10 @@ await runBrowserTest(async ({ browser, url }) => {
     await last.press("Home");
     await object("input:s");
     await inspector.locator('[data-inspector-tab="analysis"]').click();
-    await action("related+").click();
-    const id = await result(inspector.locator("[data-recon-result]:visible"));
+    const related = inspector.locator('[data-recon-list="related"]');
+    await related.locator("[data-list-go]").fill("13");
+    await related.locator("[data-list-go]").press("Enter");
+    const id = await result(related.locator('[data-list-index="12"]'));
     await settle();
     assert.equal(await selectedId(), id);
     await filter.fill("missing");

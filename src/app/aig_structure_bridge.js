@@ -1,5 +1,6 @@
 import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
 import { analysisBounds, hasAnalysisResults } from "../ui/analysis_display.js";
+import { AIG_PANEL_PAGE_SIZE } from "../ui/aig_panel_display.js";
 import { createAigStructureCanvas } from "../ui/aig_structure_canvas.js";
 import { serializeSvgPrimitive } from "../render/svg_scene_renderer.js";
 import { aigDetailSection, aigResultList, revealAigStructureSelection } from "../ui/aig_structure_panels.js";
@@ -8,7 +9,7 @@ const pageIndex = value => Math.max(0, Math.floor(Number(value) || 0));
 
 export function createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace, readPanelState, readPolicy,
   renderPanels, persist, focus, onSelectionChange = () => {}, onResultCommand = () => {}, onResultView = () => {},
-  isAnalysisVisible = () => true }) {
+  positionList, isAnalysisVisible = () => true }) {
   let query = null, attaching = false, clearing = false;
   let nodeRoles = null, presentationFailure = null;
   const canvas = createAigStructureCanvas({ mount, serialize: serializeSvgPrimitive,
@@ -72,11 +73,17 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       });
     }
   }
-  function updatePanel(changes) {
+  function updatePanel(changes, afterRender) {
     Object.assign(readPanelState(), changes);
     renderPanels();
+    afterRender?.();
     persist();
     return true;
+  }
+  // Domain commands index the complete result set, independent of temporary
+  // list filters. Generic ui page requests use the mounted list's own index.
+  function positionPage(id, page) {
+    if (page !== undefined) positionList?.(id, { index: page * AIG_PANEL_PAGE_SIZE });
   }
   function showDetailSection(section, requestedPage) {
     const panel = readPanelState(), result = selected();
@@ -88,9 +95,10 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     const detailPages = { ...panel.detailPages, [current]: panel.detailPage };
     const detailPage = pageIndex(requestedPage ?? detailPages[next]);
     delete detailPages[next];
-    return updatePanel({ detailSection: next, detailPage, detailPages });
+    return updatePanel({ detailSection: next, detailPage, detailPages },
+      () => positionPage("detail-" + next, requestedPage));
   }
-  function choose(id, fromCommand = false, section, page) {
+  function choose(id, fromCommand = false, section, page, related = false) {
     const result = query?.get(id);
     if (!result) return;
     onResultCommand();
@@ -98,6 +106,8 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     Object.assign(panel, revealAigStructureSelection(query, panel, result));
     if (section) Object.assign(panel, { detailSection: section, detailPage: page });
     const ready = analysis.detail(result.category === "reconvergence" ? result : null, fromCommand);
+    if (related || fromCommand || section) positionList?.("analysis-" + result.category);
+    if (section) positionPage("detail-" + section, page);
     persist();
     onResultView(true);
     return ready;
@@ -134,11 +144,12 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       try { analysis.bind(workspace); refresh(); } finally { attaching = false; }
     },
     clearSelection,
-    action({ aigAnalysisSelect, aigAnalysisCategory, aigAnalysisType, aigAnalysisSection, aigAnalysisAction,
+    action({ aigAnalysisSelect, aigRelated, aigAnalysisCategory, aigAnalysisType, aigAnalysisSection, aigAnalysisAction,
       aigPage, aigPageTarget }) {
       const page = aigPage === undefined ? undefined : pageIndex(aigPage);
-      if (aigAnalysisSelect) choose(aigAnalysisSelect, false, aigAnalysisSection, page);
-      else if (aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), aigAnalysisCategory, aigAnalysisType, page));
+      if (aigAnalysisSelect) choose(aigAnalysisSelect, false, aigAnalysisSection, page, aigRelated !== undefined);
+      else if (aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), aigAnalysisCategory, aigAnalysisType, page),
+        () => positionPage("analysis-" + aigAnalysisCategory, page));
       else if (aigPageTarget === "analysis-results") return updatePanel({ page });
       else if (aigAnalysisSection || aigPageTarget === "analysis-details") return showDetailSection(aigAnalysisSection, page);
       else if (aigPageTarget === "analysis-related-block" || aigPageTarget === "analysis-related-reconvergence") {
@@ -147,7 +158,8 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
         return updatePanel({ [key]: { ...readPanelState()[key], [category]: page } });
       }
       else if (aigAnalysisAction === "clear-filter") return updatePanel({ type: "all", page: 0 });
-      else if (aigAnalysisAction === "reveal" && selected()) return updatePanel(revealAigStructureSelection(query, readPanelState(), selected()));
+      else if (aigAnalysisAction === "reveal" && selected()) return updatePanel(revealAigStructureSelection(query, readPanelState(), selected()),
+        () => positionList?.("analysis-" + readPanelState().category, { focus: true }));
       else if (aigAnalysisAction === "locate") locate();
       else if (aigAnalysisAction === "retry-detail" && selected()?.category === "reconvergence") analysis.detail(selected());
       else if (aigAnalysisAction === "clear") {

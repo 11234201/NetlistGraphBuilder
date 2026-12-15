@@ -23,6 +23,7 @@ export function mountContinuousList(host, options) {
   const listen = (element, type, fn) => element?.addEventListener(type, fn, { signal: events.signal });
   let count = options.count, matches, heights, total = 0, lastWindow, frame, failed = false, disposed = false;
   let current = page, lastScroll, pending, hidden = false, dirty = true, width = 0, composing = false;
+  let retryFilter;
   const original = pos => matches ? matches[pos] : pos;
   const position = index => matchedPosition(matches, index);
   const getRow = pos => rows.querySelector(':scope > [data-list-position="' + pos + '"]');
@@ -91,6 +92,14 @@ export function mountContinuousList(host, options) {
   function spaces(win) {
     rows.style.setProperty("--list-before", win.before + "px");
     rows.style.setProperty("--list-after", win.after + "px");
+  }
+  function report(error, win) {
+    if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
+    if (!failed) {
+      failed = true;
+      try { onError?.({ error, ref, start: win?.first, end: win?.last }); } catch { /* Keep Retry available. */ }
+    }
+    surface.noteText("Could not display this list.", true);
   }
   function paint(request, remote = false) {
     if (disposed || failed && !request) return;
@@ -162,13 +171,8 @@ export function mountContinuousList(host, options) {
       onRange?.(range);
     } catch (error) {
       if (remote) throw error;
-      if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
       pending = request;
-      if (!failed) {
-        failed = true;
-        try { onError?.({ error, ref, start: win?.first, end: win?.last }); } catch { /* Keep Retry available. */ }
-      }
-      surface.noteText("Could not display this list.", true);
+      report(error, win);
     }
   }
   function schedule() {
@@ -176,11 +180,24 @@ export function mountContinuousList(host, options) {
     frame = requestAnimationFrame(() => { frame = null; paint(); });
   }
   function filter(query, index) {
-    if (state.query === query && index == null) return;
+    if (!failed && state.query === query && index == null) return;
+    const previous = { matches, total, heights, lastWindow, query: state.query, dirty };
     if (!state.query) state.beforeFilter = { index: state.index, inset: state.inset };
     const restore = query ? null : state.beforeFilter;
-    indexRows(query);
-    paint({ pos: Math.max(0, position(index ?? restore?.index ?? original(0) ?? 0)), inset: index == null ? restore?.inset : 0 });
+    let indexed = false;
+    try {
+      indexRows(query);
+      indexed = true;
+      paint({ pos: Math.max(0, position(index ?? restore?.index ?? original(0) ?? 0)), inset: index == null ? restore?.inset : 0 });
+    } catch (error) { report(error); }
+    // Keep navigation and remote pages on the same version as the rows.
+    if (failed && (!indexed || dirty)) {
+      ({ matches, total, heights, lastWindow, dirty } = previous);
+      state.query = previous.query;
+    }
+    retryFilter = failed ? () => filter(query, index) : null;
+    if (failed) return;
+    surface.noteText("");
     if (!query) delete state.beforeFilter;
   }
   function goTo(index, { focus = true } = {}) {
@@ -272,7 +289,7 @@ export function mountContinuousList(host, options) {
   listen(input, "input", event => { if (!composing && !event.isComposing) filter(input.value); });
   listen(clear, "click", () => { filter(""); input.focus({ preventScroll: true }); });
   listen(reveal, "click", () => goTo(selectedIndex));
-  listen(retry, "click", () => paint(pending || { pos: restored() }));
+  listen(retry, "click", () => retryFilter ? retryFilter() : paint(pending || { pos: restored() }));
   listen(root, "scroll", schedule);
   observer.observe(root);
   observer.observe(host);

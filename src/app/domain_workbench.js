@@ -64,8 +64,10 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     isSwitchingStyle: () => switchingStyle, changePresentation, changeStyle: value => focused.changeStyle(value),
     syncFocus: () => focused.sync(), panelEvent: data => panelEvent(data), select, persist, clearSearch, setStatus,
     reportListFailure(error, context) {
+      const operation = context.group?.startsWith("analysis-") ? "aig.analysis.list" : "aig.panel.list";
       diagnostics.emit("warning", "navigation", "Could not display the AIG list.", {
-        ...diagnostics.context(), ...context, operation: "aig.panel.list", code: "aig.panel.list.failed",
+        ...diagnostics.context(), ...context, operation, code: operation + ".failed",
+        viewScopeId: workspace?.analysisScopeLabel,
         recovery: "keep-workspace", error
       });
     } });
@@ -130,7 +132,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     readViewport: () => session()?.viewport || { x: 0, y: 0, scale: 1 },
     writeViewport: (value) => { if (workspace) sessions.updateViewport(workspace.sessionId, value); }, select, save: persist });
   const structure = createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace: () => workspace,
-    readPanelState: () => panels.analysis, readPolicy: policy, renderPanels, persist,
+    readPanelState: () => panels.analysis, readPolicy: policy, renderPanels, positionList: shell.positionList, persist,
     onResultView: open => inspectorHost.dispatchEvent(new Event(open ? "analysis-open" : "analysis-return")),
     onResultCommand: () => { selectionRevision++; },
     isAnalysisVisible: () => panels.navigator.tab === "analysis" || Boolean(panels.analysis.selectedId) || panels.inspector.tab === "analysis",

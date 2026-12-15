@@ -1,6 +1,6 @@
 import { escapeHtml as h } from "./html.js";
 import { getViewportHost } from "./viewport_host.js";
-import { analysisRange, analysisStatusText, hasAnalysisResults } from "./analysis_display.js";
+import { analysisStatusText, hasAnalysisResults } from "./analysis_display.js";
 import { renderReconvergenceConnections } from "./netlist_reconvergence_connections.js";
 import { renderReconvergenceRegions } from "./netlist_reconvergence_regions.js";
 
@@ -18,12 +18,21 @@ export function focusReconvergenceResult(panel) {
   row?.scrollIntoView({ block: "center", inline: "nearest" });
 }
 
-function page(items, number, render, key) {
-  const { page: current, pages, start, end } = analysisRange(items.length, number, NETLIST_ANALYSIS_PAGE_SIZE);
-  const rows = items.slice(start, end).map(render).join("");
-  const title = { list: "Results", related: "Related results", detail: "All connections", path0: "Path 1", path1: "Path 2" }[key];
-  const paging = pages > 1 ? `<nav class="recon-actions" aria-label="${title} pages" data-recon-page="${h(key)}" data-current-page="${current + 1}" data-page-count="${pages}">${button(key + "-", "Previous", current === 0)} ${current + 1} / ${pages} ${button(key + "+", "Next", current === pages - 1)}</nav>` : "";
-  return rows + paging;
+function wiresSection(detail, record, key, label, build) {
+  const { scope } = record;
+  const render = id => wireRow(scope, id);
+  let items;
+  const html = build(ids => {
+    items = ids;
+    return resultHost(detail, record, key, ids, render);
+  });
+  if (!items?.length || !detail.getBoundingClientRect) return html;
+  return { html, attach() {
+    attachResults(detail, record, key, items, {
+      label, render, estimate: 25, restore: false,
+      textAt: items.length > 8 ? i => items[i] + " " + scope.displayEdges.get(items[i]).label : undefined
+    });
+  } };
 }
 
 export function renderNetlistReconvergence({ panel, detail }, record, compare, side, { inspecting, object }) {
@@ -82,19 +91,21 @@ export function renderNetlistReconvergence({ panel, detail }, record, compare, s
   result.paths.forEach((path, i) => {
     const key = "path" + i;
     regions[key] = {
-      inputs: [scope, path, pages[key]],
+      inputs: [scope, path, detail.getBoundingClientRect ? null : pages[key]],
       render() {
         const wires = path.edgeIds.filter(id => scope.displayEdges.has(id));
-        return `<section class="recon-path" data-path-branch="${i}"><h4>Path ${i + 1} <small>· ${path.depth} gates · ${wires.length} edges</small></h4>` +
-          page(wires, pages[key], id => wireRow(scope, id), key) + "</section>";
+        return wiresSection(detail, record, key, "Path " + (i + 1), list =>
+          `<section class="recon-path" data-path-branch="${i}"><h4>Path ${i + 1} <small>· ${path.depth} gates · ${wires.length} edges</small></h4>` +
+          list(wires) + "</section>");
       }
     };
   });
   regions.union = {
-    inputs: [scope, result, state.status, state.detailStatus, state.detailError, state.detail, expanded, pages.detail],
-    render: () => renderReconvergenceConnections({ scope, result, state, expanded,
-      retry: button("retry-detail", "Retry detail"),
-      renderPage: ids => page(ids, pages.detail, id => wireRow(scope, id), "detail") })
+    inputs: [scope, result, state.status, state.detailStatus, state.detailError, state.detail, expanded,
+      detail.getBoundingClientRect ? null : pages.detail],
+    render: () => wiresSection(detail, record, "detail", "All connections", renderPage =>
+      renderReconvergenceConnections({ scope, result, state, expanded,
+        retry: button("retry-detail", "Retry detail"), renderPage }))
   };
   renderReconvergenceRegions(detail, regions);
 }
@@ -109,7 +120,16 @@ function renderRelated(detail, object) {
   renderReconvergenceRegions(detail, {
     object: `<h3>Related reconvergence · ${h(label(object.scope, object.nodeId))}</h3>
       <p class="recon-scope">Witnesses in the visible view · ${h(count)}</p>`,
-    related: page(related, object.pages.related, item => select(item, object.scope, object.selected), "related")
+    related: related.length ? resultHost(detail, object, "related", related,
+      item => select(item, object.scope, object.selected)) : ""
+  });
+  if (related.length) attachResults(detail, object, "related", related, {
+    label: "Related results", selectedIndex: related.findIndex(item => item.id === object.selected),
+    render: item => select(item, object.scope, object.selected), revealLabel: "Show current result",
+    textAt: related.length > 8 ? i => {
+      const { stemId, mergeId } = related[i];
+      return [label(object.scope, stemId), label(object.scope, mergeId), stemId, mergeId].join(" ");
+    } : undefined
   });
 }
 

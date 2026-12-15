@@ -1,7 +1,7 @@
 import { escapeAttr as attr, escapeHtml as html, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
 import { analysisPageOf, analysisStatusText, hasAnalysisResults } from "./analysis_display.js";
-import { AIG_PANEL_PAGE_SIZE, aigFilter, aigPanelPage, aigTabs } from "./aig_panel_display.js";
+import { AIG_PANEL_PAGE_SIZE, aigFilter, aigList, aigTabs } from "./aig_panel_display.js";
 
 const RELATED_SIZE = 20;
 const names = { xor: "XOR2", xnor: "XNOR2", mux: "MUX2" };
@@ -47,21 +47,40 @@ function sectionChoices(entries, current) {
   return `<div class="aig-analysis-actions">${entries.map(([key, text]) =>
     `<button type="button" class="mini-button${key === current ? " is-active" : ""}" data-aig-analysis-section="${key}" aria-pressed="${key === current}">${text}</button>`).join("")}</div>`;
 }
-function detailRange(count, section, view, title) {
-  const requested = view.detailPages?.[section] ?? (!view.detailSection || view.detailSection === section ? view.detailPage : 0);
-  return aigPanelPage(count, requested, "analysis-details", title);
+function detailList(view, section, list) {
+  const page = view.detailPages?.[section] ?? (!view.detailSection || view.detailSection === section ? view.detailPage : 0);
+  return aigList(view, { id: "detail-" + section, ref: "analysis-details", criteria: view.selectedId,
+    tag: "ul", page, section, ...list });
 }
 function limits(data, subject = "Path union") {
   if (!data?.reasons?.length) return "";
   const causes = data.reasons.map(key => reasonNames[key] || key).join(", ");
   return `<p class="details-empty">${subject} limited by ${html(causes)}.</p>`;
 }
-function resultList(workspace, results, selectedId) {
-  return `<ul class="aig-analysis-list">${results.map(result => `<li>
-    <button type="button" class="aig-analysis-result${result.id === selectedId ? " is-current" : ""}" data-aig-analysis-select="${attr(result.id)}"${result.id === selectedId ? ' aria-current="true"' : ""}>
+function signalText(workspace, id) {
+  const signal = workspace.query.nodeById.get(id);
+  return [id, signal?.label, signal?.primaryNameMapping?.name, ...(signal?.nameMappings || []).map(mapping => mapping.name)].join(" ");
+}
+function resultRow(workspace, result, selectedId, related) {
+  return `<li>
+    <button type="button" class="aig-analysis-result${result.id === selectedId ? " is-current" : ""}" data-aig-analysis-select="${attr(result.id)}"${related ? " data-aig-related" : ""}${result.id === selectedId ? ' aria-current="true"' : ""}>
     <strong>${html(heading(workspace, result))}</strong><small>${result.category === "block"
       ? `${result.nodeIds.length} AND nodes`
-      : `Path A: ${result.paths[0].edgeIds.length} edges · Path B: ${result.paths[1].edgeIds.length} edges`}</small></button></li>`).join("")}</ul>`;
+      : `Path A: ${result.paths[0].edgeIds.length} edges · Path B: ${result.paths[1].edgeIds.length} edges`}</small></button></li>`;
+}
+function resultList(workspace, view, results, list) {
+  if (!results.length) return "";
+  const block = list.category === "block";
+  return aigList(view, { tag: "ul", className: "aig-analysis-list", estimate: 58, count: results.length,
+    placeholder: block ? "Filter by root ID or name" : "Filter by stem or merge",
+    keyAt: index => results[index].id, findKey: id => results.findIndex(row => row.id === id),
+    textAt(index) {
+      const result = results[index];
+      return block ? names[result.kind] + " " + signalText(workspace, result.rootId)
+        : signalText(workspace, result.stemId) + " " + signalText(workspace, result.mergeId);
+    },
+    renderRow: index => resultRow(workspace, results[index], view.selectedId, list.related),
+    ...list });
 }
 
 function scopeSummary(workspace) {
@@ -83,9 +102,8 @@ export function renderAigStructureNavigator(workspace, view = {}) {
   const block = settled && view.data?.blocks, recon = settled && view.data?.reconvergence;
   const data = category === "block" ? block : recon;
   const results = settled ? view.query?.list(category, view.type) || [] : [];
-  const range = aigPanelPage(results.length, view.page, "analysis-results", "Analysis results");
-  const visible = results.slice(range.start, range.end);
-  const hidden = settled && view.selectedId && view.query?.get(view.selectedId) && !visible.some(result => result.id === view.selectedId);
+  const selectedIndex = view.selectedId ? results.findIndex(result => result.id === view.selectedId) : -1;
+  const hidden = settled && selectedIndex < 0 && view.query?.get(view.selectedId);
   const filtered = category === "block" && Object.hasOwn(names, view.type);
   const count = part => part ? `${part.results.length}${part.status === "partial" ? " found" : ""}` : "—";
   const roots = view.query?.uniqueRoots;
@@ -100,9 +118,11 @@ export function renderAigStructureNavigator(workspace, view = {}) {
       <p>${filtered ? `${results.length} of ${block.results.length} candidates · ` : ""}${roots ?? "—"} distinct ${roots === 1 ? "root" : "roots"} overall</p>
       ${filtered ? action("clear-filter", "Clear filter") : ""}` : ""}
     ${limits(block, "Blocks")}${limits(recon, "Reconvergence")}
-    ${hidden ? action("reveal", "Show current result") : ""}
-    ${resultList(workspace, visible, view.selectedId)}
-    ${!results.length && settled ? `<p class="details-empty">${empty}</p>` : ""}${range.pager}`;
+    ${hidden ? `<p class="details-empty">Current result outside this list. ${action("reveal", "Show current result")}</p>` : ""}
+    <div class="aig-nav-scroll">${resultList(workspace, view, results, {
+      id: "analysis-" + category, ref: "analysis-results", label: "Analysis results", category,
+      criteria: category === "block" ? view.type : null, page: view.page, selectedIndex, revealLabel: "Show current result"
+    })}${!results.length && settled ? `<p class="details-empty">${empty}</p>` : ""}</div>`;
 }
 
 export function renderAigStructureInspector(workspace, view, objectId) {
@@ -111,7 +131,7 @@ export function renderAigStructureInspector(workspace, view, objectId) {
   const previous = objectId && workspace.query.getObject(objectId);
   const back = previous ? `Back to ${html(previous.label || previous.id)}` : "Clear highlight";
   return `<section class="aig-structure-details" data-aig-analysis-inspected="${attr(selected.id)}">
-    <header class="inspector-object-header">${scopeSummary(workspace)}<h3>${html(heading(workspace, selected))}</h3><div class="aig-analysis-actions">${action("locate", "Locate")}${action("clear", back)}</div></header>
+    <header class="inspector-object-header" data-list-sticky>${scopeSummary(workspace)}<h3>${html(heading(workspace, selected))}</h3><div class="aig-analysis-actions">${action("locate", "Locate")}${action("clear", back)}</div></header>
     ${selected.category === "block" ? blockDetails(workspace, selected, view) : reconDetails(workspace, selected, view)}</section>`;
 }
 function blockDetails(workspace, result, view) {
@@ -139,23 +159,32 @@ function renderBlockUses(workspace, { rootEdges, taps }, view, section, formulas
   const choices = (rootEdges.length && taps.length) || section !== "uses"
     ? sectionChoices([["uses", "All uses"], ["root-uses", `Root (${rootEdges.length})`], ["taps", `Internal (${taps.length})`]], section) : "";
   const roots = section === "taps" ? [] : rootEdges, internal = section === "root-uses" ? [] : taps;
-  const range = detailRange(roots.length + internal.length, section, view, "Block uses");
-  const { start, end } = range;
-  const shown = new Set();
-  const rows = (ids, rootUse) => ids.map((id) => {
-    const edge = workspace.query.edgeById.get(id), phase = edge.inverted ? "inverted" : "positive";
-    const port = workspace.query.nodeById.get(edge.target).kind === "po" ? "output port" : `input ${edge.slot}`;
-    const source = rootUse ? "" : `${node(workspace, edge.source)} → `;
-    const formula = rootUse && !shown.has(phase) ? `<br><code>${formulas[phase]}</code>` : "";
-    if (rootUse) shown.add(phase);
-    return `<li>${source}${node(workspace, edge.target)} · ${port} · ${phase} edge${formula}</li>`;
-  }).join("");
-  const rootRows = rows(roots.slice(start, end), true);
-  const tapRows = rows(internal.slice(Math.max(0, start - roots.length), Math.max(0, end - roots.length)), false);
-  return `${choices}
-    ${section !== "taps" && (rootRows || !roots.length) ? `<h4>Root output uses (${roots.length})</h4><ul class="aig-source-list">${rootRows}</ul>` : ""}
-    ${tapRows || section === "taps" ? `<h4>External uses of internal signals (${internal.length})</h4><ul class="aig-source-list">${tapRows}</ul>` : ""}
-    ${range.pager}`;
+  const count = roots.length + internal.length;
+  const keyAt = i => i < roots.length ? roots[i] : internal[i - roots.length];
+  const edgeAt = i => workspace.query.edgeById.get(keyAt(i));
+  const port = edge => workspace.query.nodeById.get(edge.target).kind === "po" ? "output port" : `input ${edge.slot}`;
+  const phase = edge => edge.inverted ? "inverted" : "positive";
+  const summary = [
+    section !== "taps" && `Root output uses (${roots.length})`,
+    (internal.length || section === "taps") && `External uses of internal signals (${internal.length})`
+  ].filter(Boolean).join(" · ");
+  const list = count ? detailList(view, section, {
+    label: "Block uses", className: "aig-source-list", count, keyAt, estimate: 58,
+    placeholder: "Filter receiver or input slot",
+    textAt(index) {
+      const edge = edgeAt(index);
+      return [signalText(workspace, edge.target), port(edge), edge.slot, phase(edge),
+        index >= roots.length ? signalText(workspace, edge.source) : ""].join(" ");
+    },
+    renderRow(index) {
+      const edge = edgeAt(index), root = index < roots.length;
+      const source = root ? "" : `${node(workspace, edge.source)} → `;
+      // The first use of a phase may be far outside the mounted range.
+      const formula = root ? `<br><code>${formulas[phase(edge)]}</code>` : "";
+      return `<li>${source}${node(workspace, edge.target)} · ${port(edge)} · ${phase(edge)} edge${formula}</li>`;
+    }
+  }) : "";
+  return `${choices}<h4>${summary}</h4>${list}`;
 }
 function reconDetails(workspace, result, view) {
   const detail = view.detail?.id === result.id ? view.detail : null;
@@ -166,18 +195,19 @@ function reconDetails(workspace, result, view) {
   const [a, b] = result.paths;
   const first = section === "path-b" ? 0 : a.nodeIds.length;
   const count = section === "union" ? detail.nodeIds.length : first + (section === "path-a" ? 0 : b.nodeIds.length);
-  const range = detailRange(count, section, view, title);
-  const rows = [];
-  for (let index = range.start; index < range.end; index++) {
-    if (section === "union") {
-      rows.push(`<li>${node(workspace, detail.nodeIds[index])}</li>`);
-      continue;
+  const nodeAt = index => section === "union" ? detail.nodeIds[index] : index < first ? a.nodeIds[index] : b.nodeIds[index - first];
+  const list = detailList(view, section, {
+    label: title, className: "aig-witness-list", count, placeholder: "Filter node ID or name",
+    keyAt: i => section === "union" ? nodeAt(i) : JSON.stringify([i < first ? "A" : "B", i < first ? i : i - first, nodeAt(i)]),
+    textAt: i => signalText(workspace, nodeAt(i)),
+    renderRow(index) {
+      if (section === "union") return `<li>${node(workspace, nodeAt(index))}</li>`;
+      const branch = index < first ? "A" : "B", path = index < first ? a : b;
+      const step = index < first ? index : index - first;
+      const edge = step ? workspace.query.edgeById.get(path.edgeIds[step - 1]) : null;
+      return `<li><span class="aig-path-${branch.toLowerCase()}">${branch} · ${step}</span> ${step ? edge?.inverted ? "⇢ ¬" : "→" : ""}${node(workspace, nodeAt(index))}</li>`;
     }
-    const branch = index < first ? "A" : "B", path = index < first ? a : b;
-    const step = index < first ? index : index - first;
-    const edge = step ? workspace.query.edgeById.get(path.edgeIds[step - 1]) : null;
-    rows.push(`<li><span class="aig-path-${branch.toLowerCase()}">${branch} · ${step}</span> ${step ? edge?.inverted ? "⇢ ¬" : "→" : ""}${node(workspace, path.nodeIds[step])}</li>`);
-  }
+  });
   const retry = view.detailStatus === "error" || view.detailStatus === "cancelled";
   return `<dl class="stats-list">${renderDefinitionRows([["Stem", label(workspace, result.stemId)], ["Merge", label(workspace, result.mergeId)],
     ["Path A / B AND depth", result.paths.map((path) => path.andDepth).join(" / ")], ["Path union", detail ? `${detail.nodeIds.length} nodes · ${detail.edgeIds.length} edges (${detail.status})` : view.detailStatus === "running" ? "Computing…" : "Witness paths only"]])}</dl>
@@ -187,7 +217,7 @@ function reconDetails(workspace, result, view) {
     ${view.detailStatus === "cancelled" ? '<p class="details-empty">Path union cancelled.</p>' : ""}
     ${retry ? action("retry-detail", "Retry detail") : ""}
     ${sectionChoices(choices, section)}
-    <h4>${title}</h4><ol class="aig-witness-list">${rows.join("")}</ol>${range.pager}
+    <h4>${title}</h4>${list}
     ${related(workspace, view, result, "block", detail)}`;
 }
 function related(workspace, view, subject, category, detail) {
@@ -197,11 +227,13 @@ function related(workspace, view, subject, category, detail) {
   const pages = subject.category ? view.resultRelatedPages : view.objectRelatedPages;
   const basis = subject.category === "reconvergence" ? (detail ? "On the path union" : "On the two witness paths")
     : subject.category === "block" ? (category === "block" ? "Same root" : "Witness paths through members or boundary signals") : "";
-  const range = aigPanelPage(results.length, pages?.[category], "analysis-related-" + category, title, RELATED_SIZE);
   return `<h4>${title} (${results.length}${view.status === "partial" ? " found" : ""})</h4>
     ${basis ? `<small>${basis}</small>` : ""}
-    ${resultList(workspace, results.slice(range.start, range.end), view.selectedId)}
-    ${range.pager}`;
+    ${resultList(workspace, view, results, {
+      id: (subject.category ? "result-related-" : "object-related-") + category, related: true,
+      ref: "analysis-related-" + category, category, label: title, criteria: subject.id,
+      page: pages?.[category], pageSize: RELATED_SIZE
+    })}`;
 }
 export function renderAigStructureMembership(workspace, object, view) {
   if (!view?.query) return "";

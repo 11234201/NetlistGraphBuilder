@@ -24,6 +24,10 @@ await runBrowserTest(async ({ browser, url }) => {
   const analysisTab = nav.locator('[data-aig-nav-tab="analysis"]');
   const transform = () => page.locator("#schematicMount .schematic-content").getAttribute("transform");
   const nextFrame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const hit = locator => locator.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
   async function load(name, text, csv = null) {
     if (csv) await page.locator("#fileInput").setInputFiles([file(name, text), file("values.csv", csv)]);
     else await page.locator("#aigFileInput").setInputFiles(file(name, text));
@@ -79,6 +83,10 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.ok(await page.locator('[data-aig-analysis-role="block"]').count());
     await nav.getByRole("button", { name: /show current result/i }).click();
     assert.equal(await currentId(), selected);
+    await nav.locator("[data-list-filter]").fill("not-a-signal");
+    await nav.locator("[data-list-reveal]").click();
+    assert.equal(await nav.locator("[data-list-filter]").inputValue(), "");
+    assert.equal(await currentId(), selected);
     assert.ok(await sameCanvas());
     assert.equal(await transform(), originalTransform);
 
@@ -123,13 +131,26 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator("[data-aig-analysis-role]").count(), 0);
 
     await load("shared.blif", many, 'ci,newCiLv,note\na,005," A  B "');
-    assert.equal(await results.count(), 50);
-    await results.last().evaluate(button => button.scrollIntoView({ block: "center" }));
-    const tabsVisible = await analysisTab.evaluate(tab => {
-      const bounds = tab.getBoundingClientRect();
-      return tab.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
-    });
-    assert.ok(tabsVisible, "primary tabs stay reachable at the end of the list");
+    const analysis = nav.locator('[data-aig-list="analysis-reconvergence"]');
+    assert.equal(await analysis.locator("[data-list-index]").first().getAttribute("aria-setsize"), "50");
+    const filter = analysis.locator("[data-list-filter]");
+    await filter.fill("A X24");
+    assert.equal(await results.count(), 1);
+    assert.match(await results.innerText(), /a → x24/);
+    await nav.locator('[data-aig-analysis-category="block"]').click();
+    const blocks = nav.locator('[data-aig-list="analysis-block"]');
+    await blocks.locator("[data-list-filter]").fill("x23");
+    assert.equal(await results.count(), 1);
+    assert.match(await results.innerText(), /XOR2 · x23/);
+    await nav.locator('[data-aig-analysis-category="reconvergence"]').click();
+    assert.equal(await filter.inputValue(), "A X24");
+    await filter.press("Escape");
+    await results.first().press("End");
+    assert.ok(await analysis.locator('[data-list-index="49"]').evaluate(row => row.contains(document.activeElement)));
+    assert.equal(await inspector.locator("[data-aig-analysis-inspected]").count(), 0);
+    await nextFrame();
+    assert.ok(await hit(analysisTab), "primary tabs stay reachable at the end of the list");
+    assert.ok(await hit(results.last()), "last result stays above the status bar");
     await selectInput("a");
     const fields = inspector.locator("[data-aig-ci-input]");
     const note = fields.getByRole("row").filter({ hasText: "note" });
@@ -142,22 +163,31 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(copied, " A  B ");
     assert.equal(visibleValue, copied);
     assert.match(await note.getByRole("button").getAttribute("aria-label"), /field|value/i);
-    const related = inspector.locator("[data-aig-analysis-select]");
-    const ids = () => related.evaluateAll(rows => rows.map(row => row.dataset.aigAnalysisSelect));
-    const seen = new Set(await ids());
-    assert.equal(seen.size, 40);
-    for (const kind of ["blocks", "reconvergence"]) {
-      const pager = inspector.getByRole("navigation", { name: new RegExp("related " + kind, "i") });
-      await pager.getByRole("button", { name: "Next" }).press("Enter");
-      for (const id of await ids()) seen.add(id);
-      assert.equal(await pager.evaluate(el => el.contains(document.activeElement)), true);
+    const seen = new Set();
+    for (const kind of ["block", "reconvergence"]) {
+      const list = inspector.locator(`[data-aig-list="object-related-${kind}"]`);
+      const go = list.locator("[data-list-go]");
+      await go.fill("1");
+      await go.press("Enter");
+      for (let i = 0; i < 25; i++) {
+        const row = list.locator(`[data-list-index="${i}"]`);
+        assert.ok(await row.evaluate(row => row.contains(document.activeElement)));
+        seen.add(await row.locator("button").getAttribute("data-aig-analysis-select"));
+        if (i < 24) await page.keyboard.press("ArrowDown");
+      }
     }
     assert.equal(seen.size, 50, "all 25 blocks and 25 witness pairs for input a are accessible");
-    await related.last().click();
+    await page.keyboard.press("Enter");
     assert.equal(await currentId(),
       await inspector.locator("[data-aig-analysis-inspected]").getAttribute("data-aig-analysis-inspected"));
     await inspector.locator(".aig-witness-list").waitFor();
     assert.deepEqual(await conflicts(), [], "dense fanout cannot place endpoint labels over another node");
+    const selectedRelated = await currentId();
+    await clear.click();
+    await nextFrame();
+    const returned = inspector.locator("[data-aig-related]:focus");
+    assert.equal(await returned.getAttribute("data-aig-analysis-select"), selectedRelated);
+    assert.ok(await hit(returned), "Back returns to the exact visible related record");
 
     await page.setViewportSize({ width: 1024, height: 768 });
     await nextFrame();

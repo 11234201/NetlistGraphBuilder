@@ -146,18 +146,24 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     const bounds = analysisBounds(witnessNodes(record.scope, result), visibleNodes(record.context.graph));
     if (bounds) locate(record.side, bounds);
   }
-  function changePage(record, group, page, delta = 0) {
+  function changePage(record, group, page) {
     demand(Object.hasOwn(record.pages, group), "INVALID_ARGUMENT", "Unknown analysis pager");
-    record.pages[group] = page ?? record.pages[group] + delta;
+    record.pages[group] = page;
     if (group === "detail") record.expanded = true;
     paint();
-    if (group === "list" && record.side === selectedSide()) positionReconvergence(panel, group, record.pages[group] * pageSize);
+    if (record.side === (group === "related" ? objectSide() : selectedSide())) {
+      positionReconvergence(group === "list" ? panel : detail, group, page * pageSize);
+    }
   }
   function selectResult(record, item, { command = false, witness, page, related } = {}) {
     if (inCompare()) side = record.side;
     inspecting = record;
     const same = record.selected === item.id;
-    if (!same) Object.assign(record, { selected: item.id, expanded: false, pages: initialPages(record.pages.related) });
+    if (!same) {
+      const { list, related: source } = record.listStates || {};
+      Object.assign(record, { selected: item.id, expanded: false, pages: initialPages(record.pages.related),
+        listStates: { list, related: source } });
+    }
     record.pages.list = selectedPage(record);
     if (witness) record.pages[witness] = page;
     const reuse = same && (Boolean(witness) || hasAnalysisResults(record.manager.read().detailStatus));
@@ -165,6 +171,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     const pending = reuse || record.manager.detail(item, command);
     if (command || related || witness) positionReconvergence(panel, "list", record.results.indexOf(item));
     panel.dispatchEvent(new Event("analysis-open"));
+    if (witness) positionReconvergence(detail, witness, page * pageSize);
     return pending;
   }
   function click(event) {
@@ -199,10 +206,6 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
       catch (error) {
         if (readErrorField(error, "name") !== "AbortError") report(record, error, "locate", "Could not locate reconvergence paths");
       }
-    }
-    else if (action?.endsWith("+") || action?.endsWith("-")) {
-      const group = action.slice(0, -1);
-      changePage(record, group, null, action.endsWith("+") ? 1 : -1);
     }
   }
   function clear(record) {
@@ -329,7 +332,11 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     inspecting = null;
     if (id && inCompare()) side = id;
     const record = records.get(selectedSide());
-    if (record?.scope && record.nodeId !== nodeId) { record.nodeId = nodeId; record.pages.related = 0; }
+    if (record?.scope && record.nodeId !== nodeId) {
+      record.nodeId = nodeId;
+      record.pages.related = 0;
+      delete record.listStates?.related;
+    }
     paint();
   } };
 }
