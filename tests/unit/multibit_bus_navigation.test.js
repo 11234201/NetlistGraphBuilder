@@ -530,7 +530,9 @@ test("Inspector resolves the projected Join output only in the selected view and
 
   for (const side of [null, "left"]) {
     inspector.renderNetSelection(trunk.net, side);
-    assert.match(details.innerHTML, /data-selection-label[^>]*>2 bit<\/strong>/);
+    assert.match(details.innerHTML, /data-selection-label[^>]*>u\.B ← \{c, d\}<\/strong>/);
+    assert.match(details.innerHTML, /data-inspector-copy="\{c, d\}" title="Copy expression"/);
+    assert.match(details.innerHTML, /<dt>Kind<\/dt><dd><code>Concatenation<\/code>/);
     assert.match(details.innerHTML, /<code>Join\.out<\/code>/);
     assert.match(details.innerHTML, /<code>u\.B<\/code>/);
     assert.match(details.innerHTML, /data-bus-mapping/);

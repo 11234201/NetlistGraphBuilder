@@ -1,3 +1,4 @@
+import { graphNetEdges } from "../../analysis/inspector_graph_index.js";
 import { createObjectRef } from "../../contracts/object_ref.js";
 import { isImmutableSnapshot } from "../../foundation/immutable_snapshot.js";
 import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from "./expression_objects.js";
@@ -194,7 +195,7 @@ export function findGraphNetEdges(graph, reference) {
 
 export function findGraphSyntheticBusTrunk(graph, reference) {
   if (!graph?.busProjection || typeof reference !== "string" || !reference.startsWith("bus-")) return null;
-  return graph.edges.find(edge => matchesSyntheticBusTrunk(edge, reference)) || null;
+  return graphNetEdges(graph, reference).find(edge => matchesSyntheticBusTrunk(edge, reference)) || null;
 }
 
 function matchesSyntheticBusTrunk(edge, reference) {

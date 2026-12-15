@@ -3,6 +3,8 @@ import { inspectGraphNet, inspectGraphNode, inspectGraphPortGroup } from "../ana
 import { inspectNetAttributes } from "../analysis/inspection_attributes.js";
 import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
+import { adapterTrunk, busAdapterNode, busSelection, resolveBusSignalIdentity, withBusIdentity } from "../domains/netlist/bus_signal_identity.js";
+import { graphNetEdges } from "../analysis/inspector_graph_index.js";
 import { mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
@@ -65,6 +67,41 @@ export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, rea
   };
 }
 
+export function createNetlistAdapterInspection({ readGraph, readDisplayGraph, beginAttributes, logBusTrunkInspectionFailure }) {
+  const warnings = inspectionWarnings(logBusTrunkInspectionFailure);
+  return function inspectAdapter(node, side) {
+    const graph = readGraph(side), display = readDisplayGraph(side);
+    const adapter = inspectNetlistBusAdapter(display, node);
+    const trunk = adapter && adapterTrunk(display, node);
+    if (!trunk) return adapter;
+    const context = { moduleName: graph?.moduleName, nodeId: node.id, netName: trunk.net, signalRange: trunk.logicalSignalRange };
+    const attributes = beginAttributes?.(graph, side, context);
+    let result = { ...adapter, busIdentity: { copyName: null, segments: [] } }, failure;
+    try {
+      const identity = resolveBusSignalIdentity(display, trunk);
+      if (identity) result.busIdentity = { ...identity, segments: [] };
+      const signalRange = identity?.queryRange;
+      const logical = signalRange && graph ? inspectGraphNet(graph, trunk.net, {
+        signalRange, onAttributesFailure: attributes?.onAttributesFailure
+      }) : null;
+      if (logical) {
+        const { attributes, attributeState, attributeCoverage, attributeOrigins } = logical;
+        result = { ...result, attributes, attributeState, attributeCoverage, attributeOrigins };
+      }
+      result = withBusIdentity(result, identity, logical, display);
+    } catch (error) { failure = { error }; }
+    if (readGraph(side) !== graph || readDisplayGraph(side) !== display) return null;
+    attributes?.finish();
+    const key = [side, node.id];
+    if (failure) warnings.warn(display, key, failure.error, {
+      operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable",
+      side, ...context, adapterId: node.id, outcome: "adapter mapping retained"
+    });
+    else warnings.recover(display, key);
+    return result;
+  };
+}
+
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext, beginAttributes,
   onSelection, onFocusGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure, inspectNet = inspectGraphNet }) {
   const trunkWarnings = inspectionWarnings(logBusTrunkInspectionFailure);
@@ -80,8 +117,10 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
       return;
     }
     const trunk = findGraphSyntheticBusTrunk(displayed, netName);
-    const logicalNet = !trunk && graph?.edges.some(edge => edge.net === netName);
-    const signalRange = trunk ? trunk.logicalSignalRange : graph && !logicalNet ? resolveGraphSignalRange(graph, netName) : null;
+    const identity = !trunk && busSelection(displayed, netName);
+    const logicalNet = !trunk && graph && graphNetEdges(graph, netName).length > 0;
+    const signalRange = trunk ? trunk.logicalSignalRange : graph && !logicalNet
+      ? identity?.queryRange || resolveGraphSignalRange(graph, netName) : null;
     const context = { moduleName: graph?.moduleName, netName, signalRange };
     const attributes = beginAttributes?.(graph, side, context);
     let summaryFailure, trunkFailure;
@@ -90,8 +129,9 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
       skipAttributes: Boolean(trunk), onAttributesFailure: attributes?.onAttributesFailure,
       onSummaryFailure(error) { summaryFailure = { error }; }
     });
+    const logical = !trunk && readLogical();
     const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, attributes, readLogical,
-      error => { trunkFailure = { error }; }) : projectConnectionInspection(readLogical());
+      error => { trunkFailure = { error }; }) : projectConnectionInspection(withBusIdentity(logical, identity, logical, displayed));
     if (readGraph(side) !== graph || readDisplayGraph(side) !== displayed) return;
     attributes?.finish();
     const key = [side, netName];
@@ -145,24 +185,24 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
 function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, attributes, readLogical, onFailure) {
   let logical;
   let inspection = inspectGraphNet(graph, trunk.net, { skipAttributes: true });
+  inspection.busIdentity = { copyName: null, segments: [] };
   const signalRange = trunk.logicalSignalRange;
   if (signalRange && fullGraph) {
     inspection = { ...inspection, ...inspectNetAttributes(fullGraph, signalRange,
       { onAttributesFailure: attributes?.onAttributesFailure }) };
   }
   try {
-    const adapter = graph.nodes.find(node => node.id === trunk.busAdapterNodeId);
+    const adapter = busAdapterNode(graph, trunk);
     const adapterInspection = inspectNetlistBusAdapter(graph, adapter);
     if (!adapterInspection) throw new Error("Bus adapter for the selected connection is unavailable");
     inspection = { ...inspection, busMapping: adapterInspection.busMapping,
       signal: adapterInspection.signal || inspection.signal };
-    if (signalRange && fullGraph) {
-      logical = readLogical();
-      if (logical.definitionPresentation) {
-        inspection = { ...inspection, definitionRows: logical.definitionRows,
-          definitionPresentation: logical.definitionPresentation, definitionAdditional: logical.definitionAdditional };
-      }
-    }
+    const identity = resolveBusSignalIdentity(graph, trunk);
+    // Keep a safe label and copy action if a later query fails. The
+    // failed query must not lend formulas or links to the fallback.
+    inspection.busIdentity = { ...identity, segments: [] };
+    if (signalRange && fullGraph) logical = readLogical();
+    inspection = withBusIdentity(inspection, identity, logical, graph);
   } catch (error) {
     onFailure(error);
   }

@@ -247,16 +247,19 @@ export function createInspectorTabsController({
       return;
     }
     const copy = event.target.closest?.("[data-inspector-copy]");
-    if (!copy || !container.contains(copy)) return;
+    if (!copy || copy.disabled || !container.contains(copy)) return;
     const status = container.querySelector("[data-inspector-copy-status]");
     const selectionIdentity = identity;
     try {
       if (typeof copyText !== "function") throw new Error("Clipboard unavailable");
       await copyText(copy.dataset.inspectorCopy);
-      if (status && container.contains(status)) status.textContent = "Canonical name copied.";
+      if (status && container.contains(status)) status.textContent = copy.dataset.busCopy === "expression"
+        ? "Expression copied." : copy.dataset.busCopy ? "Signal copied." : "Canonical name copied.";
     } catch (error) {
       if (disposed || selectionIdentity !== identity) return;
-      if (status && container.contains(status)) status.textContent = "Copy unavailable. Select the name to copy it manually.";
+      if (status && container.contains(status)) status.textContent = copy.dataset.busCopy
+        ? "Copy unavailable. Select and copy manually — " + copy.dataset.inspectorCopy
+        : "Copy unavailable. Select the name to copy it manually.";
       try { onCopyError({ error, selectionIdentity, operation: "inspector.copy", code: "CLIPBOARD_WRITE_FAILED" }); }
       catch { /* The manual-copy fallback also works when the diagnostic sink is unavailable. */ }
     }

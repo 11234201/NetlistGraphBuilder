@@ -68,15 +68,18 @@ function presentSummary(inspection, counts, display) {
   if (inspection.kind !== "net" || (!display && !inspection.connections?.length &&
       !summary.some(([key]) => key === "Driver" || key === "Loads"))) return summary;
   const known = number => counts.partial ? number + " known" : number;
+  const bus = inspection.busIdentity;
+  const coverage = counts.partial ? "partial" : !counts.undriven ? "complete" : counts.drivers ? "partly undriven" : "undriven";
   if (display) return [
-    ["Kind", "Display segment"],
+    ["Kind", bus?.kind || "Display segment"],
     ...(inspection.signal ? [["Width", widthLabel(inspection.signal.width)]] : []),
     ["Display sources", counts.segmentSources], ["Display sinks", counts.segmentSinks],
-    ...(counts.expressions === null ? [] : [["Expression drivers", known(counts.expressions)]])
+    ...(counts.expressions === null ? [] : [["Expression drivers", known(counts.expressions)], ["Coverage", coverage]]),
+    ...(counts.conflict ? [["Driver conflict", "yes"]] : [])
   ];
-  const coverage = counts.partial ? "partial" : !counts.undriven ? "complete" : counts.drivers ? "partly undriven" : "undriven";
   return [
-    ...summary.filter(([key]) => !["Driver", "Loads", "Fanout", "Coverage"].includes(key)),
+    ...summary.filter(([key]) => !["Driver", "Loads", "Fanout", "Coverage"].includes(key))
+      .map(row => row[0] === "Kind" && bus ? ["Kind", bus.kind] : row),
     ["Drivers", known(counts.drivers)], ["Loads", known(counts.loads)], ["Coverage", coverage],
     ...(counts.conflict ? [["Driver conflict", "yes"]] : [])
   ];

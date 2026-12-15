@@ -31,8 +31,14 @@ export function renderObjectDetails(inspection, options = {}) {
   if (!inspection) {
     return "";
   }
-  const label = options.label || inspection.summary.find(([key]) => key === "Label" || key === "Name")?.[1] || "Selected object";
+  const bus = inspection.busIdentity;
+  const label = (inspection.kind === "net" && bus?.title) || options.label ||
+    inspection.summary.find(([key]) => key === "Label" || key === "Name")?.[1] || "Selected object";
   const canonicalName = options.canonicalName || label;
+  const copy = bus ? bus.copyName : inspection.signalCopyName || canonicalName;
+  const copyAction = !copy ? "No unique signal to copy" : bus?.copyExpression ? "Copy expression" :
+    bus && inspection.kind === "wiring" ? "Copy common signal" :
+      bus || inspection.signalCopyName ? "Copy signal" : "Copy canonical name";
   const { rows: connections, summary, displaySegment, expressionDrivers, pinGroups: groups } = readPresentation(inspection);
   const { activeTab = "connections" } = options;
   const pinTable = tab => {
@@ -63,6 +69,7 @@ export function renderObjectDetails(inspection, options = {}) {
   const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}
     ${groups ? "" : renderConnections(connections, options.pages, undefined, { displaySegment })}
     ${renderConnections(expressionDrivers, options.pages, undefined, { expressions: true, offset: connections.length })}
+    ${renderSignalSources(bus?.segments, options.pages)}
     ${displaySegment && inspection.busMapping
       ? `<details class="connection-adapter-details"><summary>Pin mapping</summary>${renderBusMapping(inspection.busMapping, options.pages)}</details>`
       : renderBusMapping(inspection.busMapping, options.pages)}
@@ -71,8 +78,8 @@ export function renderObjectDetails(inspection, options = {}) {
   return `<header class="inspector-object-header" data-inspector-summary data-inspection-origin="${escapeAttr(options.origin || "")}" data-selection-identity="${escapeAttr(options.identity || `${inspection.kind}:${canonicalName}`)}">
     ${options.scope ? `<div class="inspector-object-scope">${escapeHtml(options.scope)}</div>` : ""}
     <div class="inspector-object-name"><strong data-selection-label title="${escapeAttr(label)}">${escapeHtml(label)}</strong>
-      <button class="mini-button inspector-copy-button" type="button" data-inspector-copy="${escapeAttr(canonicalName)}" title="Copy canonical name" aria-label="Copy canonical name">Copy</button></div>
-    ${canonicalName !== label ? `<details class="inspector-canonical-name"><summary>Canonical name</summary><code>${escapeHtml(canonicalName)}</code></details>` : ""}
+      <button class="mini-button inspector-copy-button" type="button" data-inspector-copy="${escapeAttr(copy || "")}" title="${copyAction}" aria-label="${copyAction}"${bus ? ' data-bus-copy="' + (bus.copyExpression ? "expression" : "signal") + '"' : ""}${copy ? "" : " disabled"}>Copy</button></div>
+    ${!bus && canonicalName !== label ? `<details class="inspector-canonical-name"><summary>Canonical name</summary><code>${escapeHtml(canonicalName)}</code></details>` : ""}
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
@@ -203,6 +210,22 @@ const busConnectionStatus = new Map([
   ["outside-view", "Outside view"], ["unused", "Unused"], ["unrouted", "Not routed"]
 ]);
 
+function renderSignalSources(segments, pages = {}) {
+  if (!segments?.length) return "";
+  const { pager, items } = getPage(segments, "signal-sources", pages);
+  const rows = items.map(({ source, from, to, target, position, width, net, reversed }) => {
+    const ref = source && !source.expression ? { kind: "net", name: source.canonical, label: from,
+      signalRange: { signalId: source.signalId, left: source.left, right: source.right } } : null;
+    const destination = target && net && !target.expression && target.label === to ? { kind: "net", name: net, label: to } : null;
+    const slots = position == null ? "—" : width > 1 ? `${position}–${position + width - 1}` : String(position);
+    return `<tr><td>${renderTarget(ref, from)}</td><td>${renderTarget(destination, to)}${reversed ? " (reversed)" : ""}</td>
+      <td>${escapeHtml(slots)}</td></tr>`;
+  }).join("");
+  return `<section class="connection-section" data-signal-sources><h3>Signal sources</h3>
+    <div data-inspection-list="signal-sources">${pager}<table class="connection-table"><thead>
+      <tr><th>Source</th><th>Target</th><th>Position</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
 function renderBusMapping(mapping, pages = {}) {
   if (!mapping?.rows.length) return "";
   const { pager, items } = getPage(mapping.rows, "bus-mapping", pages);
@@ -276,7 +299,8 @@ function bindObjectDetailsPanel(container, inspection, onFailure, blocks) {
   const connectionAt = index => index < primary.length ? primary[index] : expressionDrivers[index - primary.length];
   const totals = {
     connections: rows.length, "expression-drivers": expressionDrivers.length, hierarchy: inspection.hierarchyConnections?.length,
-    "pin-signals": inspection.pinSignals?.length, "bus-mapping": inspection.busMapping?.rows?.length
+    "pin-signals": inspection.pinSignals?.length, "bus-mapping": inspection.busMapping?.rows?.length,
+    "signal-sources": inspection.busIdentity?.segments?.length
   };
   for (const [group, block] of annotations) totals[group] = block.count;
   bindInspectionLists(container, { connectionAt, onFailure, totals,
@@ -291,6 +315,8 @@ function bindObjectDetailsPanel(container, inspection, onFailure, blocks) {
         list.innerHTML = renderPinSignals(inspection.pinSignals, pages, tab === "connections" ? pinGroups : null, expanded);
       } else if (group === "bus-mapping") {
         list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
+      } else if (group === "signal-sources") {
+        list.parentElement.outerHTML = renderSignalSources(inspection.busIdentity.segments, pages);
       } else if (group === "connections") {
         list.parentElement.outerHTML = renderConnections(rows, pages, expanded, { displaySegment });
       } else if (group === "expression-drivers") {

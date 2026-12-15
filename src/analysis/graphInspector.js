@@ -1,4 +1,6 @@
 import { summarizeGraphCone } from "./graphCone.js";
+import { graphNodeIndex, graphNetEdges, firstSignalSpan, graphHasExpressions,
+  hasDriverConflict, incidentEdges, portCandidates } from "./inspector_graph_index.js";
 import { inspectNetAttributes, inspectNodeAttributes, inspectPortAttributes } from "./inspection_attributes.js";
 import { createEndpointReader, createFoldedPinSource, endpointScope, inspectPinGroupEvidence, inspectPortLabels, pinSlotEvidence, qualifyAdapterTarget } from "./inspector_connection_evidence.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
@@ -70,17 +72,17 @@ export function inspectGraphNode(graph, node, options = {}) {
 export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   if (!graph || !["input", "output"].includes(kind)) return null;
   const requestedPath = options.occurrencePath;
-  const members = graph.nodes.filter(node => node.kind === kind && (!requestedPath?.length ||
+  const members = portCandidates(graph, portName).filter(node => node.kind === kind && (!requestedPath?.length ||
     Array.isArray(node.ref?.occurrencePath) && requestedPath.length === node.ref.occurrencePath.length &&
     requestedPath.every((segment, index) => segment === node.ref.occurrencePath[index])) && (node.ref?.parentName === portName ||
     !node.ref?.parentName && node.ref?.name === portName && (node.ref?.range?.width > 1 || node.busWidth > 1)));
   if (!members.length) return null;
-  const byId = indexNodes(graph);
-  const incident = new Map(members.map(node => [node.id, []])), output = kind === "input";
-  for (const edge of graph.edges) incident.get(output ? edge.source : edge.target)?.push(edge);
+  const byId = graphNodeIndex(graph);
+  const output = kind === "input";
   const connections = members.map(node => {
     const name = node.ref?.name || node.label;
-    return describePin(byId, incident.get(node.id), node.label, node.ref?.displayName || name, name,
+    const edges = incidentEdges(graph, node.id).filter(edge => (output ? edge.source : edge.target) === node.id);
+    return describePin(byId, edges, node.label, node.ref?.displayName || name, name,
       output ? "output" : "input");
   });
   const first = members[0], label = first.ref?.rootDisplayName || portName;
@@ -211,12 +213,6 @@ function rawParentBindings({ currentModule, rootModuleName, occurrencePath, desi
   return null;
 }
 
-function indexNodes(graph) {
-  const byId = new Map();
-  for (const node of graph?.nodes || []) byId.set(node.id, node);
-  return byId;
-}
-
 function inspectTraversal(graph, roots, nodeById) {
   return ["fanin", "fanout"].map(direction => {
     const cone = summarizeGraphCone(graph, roots, direction, nodeById);
@@ -237,8 +233,8 @@ export function inspectGraphNet(graph, netName, options = {}) {
     const query = getSignalConnectionQuery(graph);
     if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange), options);
   }
-  const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
-  const hasExpressions = !edges.some(edge => edge.syntheticNet) && graph?.nodes.some(node => node.operatorInfo?.origin === "expression");
+  const edges = graphNetEdges(graph, netName);
+  const hasExpressions = !edges.some(edge => edge.syntheticNet) && graphHasExpressions(graph);
   const query = hasExpressions || !edges.length ? getSignalConnectionQuery(graph) : null;
   const range = query?.resolveRange(netName);
   if (range && !edges.length) {
@@ -247,7 +243,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
       return inspectSignalRange(graph, range, result, options);
     }
   }
-  const nodes = indexNodes(graph);
+  const nodes = graphNodeIndex(graph);
   const label = edges[0]?.label || netName;
   const target = createNetTarget(netName, label);
   const readEndpoint = createEndpointReader();
@@ -272,8 +268,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
     drivers, loads: wireRows(false),
     expressions, statistic: ["Fanout", edges.length]
   });
-  if (graph?.diagnostics?.some(item => item.code === "net-multiple-drivers" && item.net === netName &&
-      item.driverCount > 1)) inspection.driverConflict = true;
+  if (hasDriverConflict(graph, netName)) inspection.driverConflict = true;
   return inspection;
 }
 
@@ -306,10 +301,12 @@ function describeNet(graph, nodes, options, { target, label, selection, signal, 
 }
 
 function inspectSignalRange(graph, signalRange, result, options) {
-  const nodes = indexNodes(graph);
+  const nodes = graphNodeIndex(graph);
   const { signalId } = signalRange;
-  const span = (graph.edges || []).find(edge => edge.signalSpan?.signalId === signalId)?.signalSpan;
-  const displayName = String(span?.rootDisplayName || span?.rootName || signalId || "");
+  const declarations = graph.signalConnections?.declarations;
+  const declaration = Object.hasOwn(declarations || {}, signalId) && declarations[signalId];
+  const span = !declaration?.displayName && firstSignalSpan(graph, signalId);
+  const displayName = String(declaration?.displayName || span?.rootDisplayName || span?.rootName || signalId || "");
   const makeTarget = range => createRangeTarget(signalId, displayName, range);
   const target = makeTarget(signalRange), label = target.label;
   const rows = (matches, driver) => matches.map(match => {
@@ -333,7 +330,24 @@ function inspectSignalRange(graph, signalRange, result, options) {
     statistic: ["Coverage", coverage]
   });
   inspection.signalRange = { ...signalRange };
+  // Escaped vector roots need their Verilog terminator before the selector.
+  if (displayName.startsWith("\\")) inspection.signalCopyName = label;
   inspection.signalConnections = result;
+  const driverRows = inspection.connections.filter(row => row.pin === "driver");
+  const expressionRows = driverRows.filter(row => row.endpoint.origin === "expression");
+  if (expressionRows.length && inspection.definitionPresentation) {
+    // One expression may feed only part of the selection. Its evaluation
+    // width and formula belong to those positions, even on a mixed bus.
+    const mixed = result.partial || expressionRows.length !== driverRows.length ||
+      segments.some(segment => segment.driverCount !== 1);
+    if (mixed && new Set(expressionRows.map(row => row.endpoint.nodeId)).size === 1) {
+      const ranges = expressionRows.slice(0, 20).map(row => row.net);
+      if (expressionRows.length > ranges.length) ranges.push(`+${expressionRows.length - ranges.length} ranges`);
+      const overview = [["Applies to", ranges.join(", ")], ...inspection.definitionPresentation.overview];
+      inspection.definitionRows = overview;
+      inspection.definitionPresentation = { ...inspection.definitionPresentation, overview };
+    }
+  }
   inspection.partial = result.partial;
   inspection.diagnostics = [...result.drivers.diagnostics, ...result.loads.diagnostics];
   if (options.summarizeConnections) {
@@ -367,17 +381,13 @@ function expressionDriverNodes(matches, nodes) {
 function aliasExpressionDriverNodes(graph, endpoints, nodes) {
   const pending = endpoints.map(({ endpoint }) => nodes.get(endpoint.nodeId)), drivers = [], visited = new Set();
   if (!pending.some(node => node?.kind === "assign")) return pending;
-  const incoming = new Map();
-  for (const edge of graph.edges || []) {
-    if (nodes.get(edge.target)?.kind !== "assign") continue;
-    appendToGroup(incoming, edge.target, edge.source);
-  }
   for (let cursor = 0; cursor < pending.length; cursor++) {
     const node = pending[cursor];
     if (!node || visited.has(node.id)) continue;
     visited.add(node.id);
-    if (node.kind === "assign") for (const id of incoming.get(node.id) || []) pending.push(nodes.get(id));
-    else drivers.push(node);
+    if (node.kind === "assign") {
+      for (const edge of incidentEdges(graph, node.id)) if (edge.target === node.id) pending.push(nodes.get(edge.source));
+    } else drivers.push(node);
   }
   return drivers;
 }
@@ -393,7 +403,7 @@ export function readNodeConnections(graph, node) {
 }
 
 function prepareNodeConnections(graph, node, slotEdges) {
-  const nodeById = indexNodes(graph);
+  const nodeById = graphNodeIndex(graph);
   const endpoints = new Map();
   if (node.kind === "cell") {
     for (const lane of node.pinEndpoints || []) appendToGroup(endpoints, lane.rawPin, lane);
@@ -407,7 +417,7 @@ function getNodeConnections(graph, node, nodeById, endpoints, slotEdges) {
   // Index only the selected node's incident pins. Keep edge order and both
   // directions of a self-loop, including multiple nets on the same pin.
   const inputs = new Map(), outputs = new Map();
-  for (const edge of graph?.edges || []) {
+  for (const edge of incidentEdges(graph, node.id)) {
     if (edge.source === node.id) appendToGroup(outputs, edge.sourcePin, edge);
     if (edge.target === node.id) appendToGroup(inputs, edge.targetPin, edge);
   }
@@ -459,7 +469,7 @@ function getNodeConnections(graph, node, nodeById, endpoints, slotEdges) {
 
 function getHubConnections(graph, node, nodes) {
   const groups = new Map();
-  for (const edge of graph?.edges || []) {
+  for (const edge of incidentEdges(graph, node.id)) {
     const incoming = edge.target === node.id;
     if (!incoming && edge.source !== node.id) continue;
     const direction = incoming ? "input" : "output";

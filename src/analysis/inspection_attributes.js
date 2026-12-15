@@ -91,6 +91,17 @@ function coveredRanges(ranges, declaration) {
   return direction?.left > direction?.right ? merged.reverse().map(({ left, right }) => ({ left: right, right: left })) : merged;
 }
 
+// Older annotation tables may carry a display name only. Prefer structural
+// vector bounds when present. A scalar uses slot zero internally.
+function coverageFor(graph, id, declaration, ranges) {
+  const bounds = own(graph.signalConnections?.signalRanges, id);
+  const direction = declaration?.left !== undefined ? declaration
+    : bounds && { left: bounds.msb, right: bounds.lsb };
+  const positions = coveredRanges(ranges, direction);
+  const scalar = declaration && !direction && positions.length === 1 && positions[0].left === 0 && positions[0].right === 0;
+  return { ranges: positions, ...(scalar && { scalar: true }) };
+}
+
 export function inspectNetAttributes(graph, selection, options = {}) {
   return readAttributes(options, selection, () => {
     const table = graph?.netAttributes;
@@ -116,7 +127,7 @@ export function inspectNetAttributes(graph, selection, options = {}) {
         if (!entries.length) continue;
         const declaration = own(graph.attributeDeclarations, id), name = declaration?.name || id;
         attributeCoverage.push({ signalId: id, name, primary: id === selected.signalId,
-          ranges: coveredRanges(coverage.get(id), declaration), start: attributes.length, count: entries.length });
+          ...coverageFor(graph, id, declaration, coverage.get(id)), start: attributes.length, count: entries.length });
         for (const entry of entries) {
           attributes.push(entry);
           attributeOrigins.push(name);

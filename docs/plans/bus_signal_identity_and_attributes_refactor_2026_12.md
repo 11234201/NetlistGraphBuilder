@@ -136,9 +136,11 @@ diagnostics  受影响的来源或位置、部分结果原因、预算摘要
 
 ### S3　统一 Inspector、属性与复制（中，依赖 S2）
 
-- [ ] 由 [graphInspector](../../src/analysis/graphInspector.js) 保留精确行、作用区间和端点证据。在 [接点映射](../../src/domains/netlist/netlist_bus_adapter_inspection.js) 与 [连接展示](../../src/domains/netlist/connection_inspection.js) 共享一次选区解析结果。逻辑来源与邻接端点分组，不把结果直接追加进原始 connections。
-- [ ] [netlist_object_inspection.js](../../src/app/netlist_object_inspection.js) 与 [inspector_controller.js](../../src/app/inspector_controller.js) 对齐线段、接点、单元入口。混合来源分别展示。仅在覆盖整段、无其他来源且方向已证实时允许一个表达式概括整段。即使只有一个表达式，若只覆盖 `y[7:4]` 也必须显示范围。
-- [ ] [objectDetailsPanel.js](../../src/ui/objectDetailsPanel.js) 消费独立的显示标题、复制值和对象身份。使用 [attributesPanel.js](../../src/ui/attributesPanel.js) 的分组、冲突、空状态及转义规则。保持每页最多 100 行、每组最多 20 链接。换文档、实例、侧别、选区或模式时清理旧状态，翻页和切换页签不重新调度计算。
+**实施与复验**　首轮修复了查询失败后残留的公式、接点复制内部键和匿名拼接误认主名的问题。第二轮按图缓存邻接与名字索引，修复复选主干时额外扫描边数组，以及转义切片复制缺少分隔符的问题。新增[覆盖状态测试](../../tests/unit/bus_inspector_identity.test.js)、[索引复选测试](../../tests/unit/inspector_graph_index.test.js)和[属性展示测试](../../tests/unit/bus_attribute_presentation.test.js)。674 项聚焦测试、架构检查、24 个真实点击、主干连接、属性与表达式浏览器回归通过。64 组 A 预热后复选分支、Split 与 Join 均未遍历全图节点、边和别名。
+
+- [x] 由 [graphInspector](../../src/analysis/graphInspector.js) 保留精确行、作用区间和端点证据。在 [接点映射](../../src/domains/netlist/netlist_bus_adapter_inspection.js) 与 [连接展示](../../src/domains/netlist/connection_inspection.js) 共享一次选区解析结果。逻辑来源与邻接端点分组，不把结果直接追加进原始 connections。
+- [x] [netlist_object_inspection.js](../../src/app/netlist_object_inspection.js) 与 [inspector_controller.js](../../src/app/inspector_controller.js) 对齐线段、接点、单元入口。混合来源分别展示。仅在覆盖整段、无其他来源且方向已证实时允许一个表达式概括整段。即使只有一个表达式，若只覆盖 `y[7:4]` 也必须显示范围。
+- [x] [objectDetailsPanel.js](../../src/ui/objectDetailsPanel.js) 消费独立的显示标题、复制值和对象身份。使用 [attributesPanel.js](../../src/ui/attributesPanel.js) 的分组、冲突、空状态及转义规则。保持每页最多 100 行、每组最多 20 链接。换文档、实例、侧别、选区或模式时清理旧状态，翻页和切换页签不重新调度计算。
 
 **通过条件**　逐格核对报告 A 的七个位置和 D 的三个位置，主干与接点默认 Copy 不泄露内部生成键。单个表达式混常量、两个表达式分段、同位冲突、未驱动并存时均能定位各自范围。原 [主干测试](../../tests/unit/multibit_expression_trunk_inspection.test.js) 和 [接点浏览器测试](../../tests/e2e/inspector_segment_connections_e2e.mjs) 的显示端点数、表达式跳转、补位无算子和无 Route net 断言仍成立。
 

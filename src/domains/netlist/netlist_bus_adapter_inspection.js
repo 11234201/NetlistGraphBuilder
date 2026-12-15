@@ -1,13 +1,14 @@
 import { adapterEndpointLabel, qualifyAdapterTarget } from "../../analysis/inspector_connection_evidence.js";
+import { graphNodeIndex, incidentEdges } from "../../analysis/inspector_graph_index.js";
 import { describePinConnection } from "../../netlist/expression_graph.js";
 
 export function inspectNetlistBusAdapter(graph, node) {
   const adapter = node?.busAdapter;
   if (!graph || !adapter || !["join", "split"].includes(node.gateKind)) return null;
 
-  const byId = new Map(graph.nodes.map(candidate => [candidate.id, candidate]));
+  const byId = graphNodeIndex(graph);
   const edgeByPin = new Map();
-  for (const edge of graph.edges) {
+  for (const edge of incidentEdges(graph, node.id)) {
     const pin = edge.source === node.id ? edge.sourcePin : edge.target === node.id ? edge.targetPin : null;
     if (pin === null) continue;
     if (!edgeByPin.has(pin)) edgeByPin.set(pin, []);

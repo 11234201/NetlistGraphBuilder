@@ -13,6 +13,7 @@ endmodule`;
 const span = `module span(input [63:0] data, input [63:0] mask, output [63:0] y, output [7:0] part);
   // net: data[12], type = attr, tag=inside
   // net: data[2], type = attr, tag=outside
+  // net: data[17:10], type = attr, tag=overlap
   wire [63:0] a, b, c;
   assign a=data^mask;
   assign b=a+mask;
@@ -83,6 +84,7 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare,
   const branch = await selectWire("data[15:8]");
   assert.match(branch, /8 bits/);
   assert.match(branch, /inside/);
+  assert.match(branch, /data\[17:10\] · line 4 · Selected data\[15:10\]/);
   assert.doesNotMatch(branch, /outside/);
   assert.match(await selectWire("data[63:0]"), /64 bits/);
   const valuesFor = target => attributes.locator(".attribute-list dt").filter({ hasText: target })
@@ -91,7 +93,9 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare,
   assert.deepEqual(await valuesFor("data[2]"), ["outside"]);
 
   await load("aliases", aliases);
-  await selectWire("alias_w");
+  const folded = await selectWire("alias_w");
+  assert.match(folded, /Declaration[^]*false[^]*Folded alias[^]*true/);
+  assert.doesNotMatch(folded, /Multiple values|alias_w\[0\]|raw\[0\]/);
   assert.deepEqual(await valuesFor("raw"), ["true"]);
   assert.deepEqual(await valuesFor("alias_w"), ["false"]);
   const showAliases = page.locator("#showAliasesInput");
@@ -104,7 +108,7 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare,
   await page.locator("#fitButton").click();
   const visibleAlias = await selectWire("alias_w");
   assert.match(visibleAlias, /false/);
-  assert.doesNotMatch(visibleAlias, /true/);
+  assert.doesNotMatch(visibleAlias, /true|Folded alias/);
   const visibleDriver = await selectWire("raw");
   assert.match(visibleDriver, /true/);
   assert.doesNotMatch(visibleDriver, /false/);

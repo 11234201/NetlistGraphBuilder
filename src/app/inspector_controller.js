@@ -5,7 +5,6 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
-import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { projectConnectionInspection } from "../domains/netlist/connection_inspection.js";
 import { renderCompareDiffHighlights, renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
 import {
@@ -19,7 +18,7 @@ import { renderEmptySelection, mountObjectDetails } from "../ui/objectDetailsPan
 import { renderAdjustPanel } from "../ui/adjustPanel.js";
 import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlistNodeInspection,
+import { createNetlistAdapterInspection, createNetlistFanoutInspection, createNetlistNetInspection, createNetlistNodeInspection,
   createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
@@ -72,6 +71,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   const renderNetSelection = (name, side = null) => inspect(side, "net", name, () =>
     providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side));
   const inspectFanout = createNetlistFanoutInspection({ ...inspectionQueries, reportFailure: logFanoutInspectionFailure });
+  const inspectAdapter = createNetlistAdapterInspection({ ...inspectionQueries, logBusTrunkInspectionFailure });
   const inspectNode = createNetlistNodeInspection({ ...inspectionQueries, reportFailure: logPinSignalsFailure });
 
   function renderStats() {
@@ -209,7 +209,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     inspectAnalysis?.(side, node.id);
     const source = readCompareSource(side);
     const inspection = node.kind === "hub" ? inspectFanout(node, side)
-      : inspectNetlistBusAdapter(displayed, node) || inspectNode(node, side, currentHierarchyInspectionContext(side, source));
+      : node.busAdapter ? inspectAdapter(node, side) : inspectNode(node, side, currentHierarchyInspectionContext(side, source));
     if (!inspection) return;
     services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
     const timingKey = getTimingKey(node);

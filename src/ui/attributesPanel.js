@@ -1,5 +1,6 @@
 import { escapeHtml, renderDefinitionRows } from "./html.js";
-import { bindInspectionPages, clampInspectionPage, focusInspectionPage, getPage, INSPECTION_ROW_PAGE_SIZE } from "./inspection_paging.js";
+import { bindInspectionPages, clampInspectionPage, focusInspectionPage, getPage,
+  INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "./inspection_paging.js";
 
 // Conflicts span the whole declaration. Group only the visible page and
 // retain source order and offsets, including identical repeated rows.
@@ -14,36 +15,91 @@ function conflictingKeys(entries, keyFor) {
   return multiple;
 }
 
-function annotations(source, heading, entries, origins = []) {
+// The query stores each declaration once, in source-index order. Move the
+// primary run first for display without reordering or copying source rows.
+function sourceIndex(index, primary) {
+  if (!primary || index >= primary.start + primary.count) return index;
+  return index < primary.count ? primary.start + index : index - primary.count;
+}
+
+function firstIndex(items, predicate) {
+  let low = 0, high = items.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (predicate(items[mid])) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
+function scopeAt(coverage, index) {
+  const scope = coverage[firstIndex(coverage, run => run.start > index) - 1];
+  return scope && index < scope.start + scope.count ? scope : undefined;
+}
+
+function annotations(source, heading, entries, origins = [], coverage = []) {
   const group = "attributes:" + source;
+  const primary = coverage.find(scope => scope.primary);
   let multiple;
   function keyFor({ key, category, targetRange: range, bitTarget }, index) {
-    return JSON.stringify([category || "attr", origins[index], range?.left, range?.right, range ? null : bitTarget, key]);
+    const id = scopeAt(coverage, index)?.signalId ?? origins[index];
+    return JSON.stringify([category || "attr", id, range?.left, range?.right, range ? null : bitTarget, key]);
   }
   function render(pages) {
     multiple ??= conflictingKeys(entries, keyFor);
     const { items, start, pager } = getPage(entries, group, pages);
     const groups = new Map();
-    items.forEach((entry, offset) => {
+    items.forEach((_, offset) => {
+      const index = sourceIndex(start + offset, primary), entry = entries[index];
       if (!entry?.key) return;
-      const index = start + offset, category = entry.category || "attr";
-      if (!groups.has(category)) groups.set(category, []);
-      groups.get(category).push(renderRow(entry, index, origins[index], multiple.has(keyFor(entry, index))));
+      const scope = scopeAt(coverage, index), category = entry.category || "attr";
+      const id = JSON.stringify([scope?.signalId, category]);
+      const label = scope ? (scope.primary ? "Declaration · " : "Folded alias · ") : "";
+      if (!groups.has(id)) groups.set(id, { category, label, rows: [] });
+      groups.get(id).rows.push(renderRow(entry, index, origins[index] ?? scope?.name, multiple.has(keyFor(entry, index)), scope));
     });
-    return [...groups].map(([category, rows]) => `<div class="attributes-group">
-      <h4><code>${escapeHtml(category)}</code></h4>
+    return [...groups.values()].map(({ category, label, rows }) => `<div class="attributes-group">
+      <h4>${label}<code>${escapeHtml(category)}</code></h4>
       <dl class="stats-list attribute-list">${rows.join("")}</dl>
     </div>`).join("") + pager;
   }
   return { kind: "annotations", group, heading, count: entries.length, render };
 }
 
-function renderRow(entry, index, name, multiple) {
+const suffixFor = (left, right) => `[${left}${left === right ? "" : ":" + right}]`;
+const namedRange = (name, suffix) => name + (suffix && name.startsWith("\\") ? " " : "") + suffix;
+
+// Coverage consists of disjoint spans in declaration order. Locate the first
+// visible span in target order and format just a bounded prefix per row.
+function selectedTarget(entry, name, scope) {
+  const target = entry.targetRange, spans = scope?.ranges;
+  if (!name || scope?.scalar || !spans?.length || (!target && entry.bitTarget)) return "";
+  const descending = spans[0].left > spans.at(-1).right;
+  const reversed = target ? target.left > target.right : descending;
+  const low = target ? Math.min(target.left, target.right) : -Infinity;
+  const high = target ? Math.max(target.left, target.right) : Infinity;
+  const start = target ? firstIndex(spans, ({ left, right }) => descending
+    ? Math.min(left, right) <= high : Math.max(left, right) >= low) : 0;
+  const end = target ? firstIndex(spans, ({ left, right }) => descending
+    ? Math.max(left, right) < low : Math.min(left, right) > high) : spans.length;
+  const labels = [];
+  for (let i = 0; i < Math.min(end - start, INSPECTION_TARGET_PAGE_SIZE); i++) {
+    const { left, right } = spans[descending === reversed ? start + i : end - 1 - i];
+    const a = Math.max(low, Math.min(left, right)), b = Math.min(high, Math.max(left, right));
+    if (target && a === low && b === high) return "";
+    labels.push(reversed ? suffixFor(b, a) : suffixFor(a, b));
+  }
+  const hidden = end - start - labels.length;
+  if (hidden) labels.push(`+${hidden} more ${hidden === 1 ? "range" : "ranges"}`);
+  return labels.length ? "Selected " + namedRange(name, labels.join(", ")) : "";
+}
+
+function renderRow(entry, index, name, multiple, scope) {
   const range = entry.targetRange;
-  const suffix = range ? `[${range.left}${range.left === range.right ? "" : ":" + range.right}]` : "";
+  const suffix = range ? suffixFor(range.left, range.right) : "";
   const target = !range && entry.bitTarget ? entry.bitTarget :
-    name ? name + (suffix && name.startsWith("\\") ? " " : "") + suffix : entry.bitTarget || suffix;
-  const source = [target, entry.line && `line ${entry.line}`].filter(Boolean).join(" · ");
+    name ? namedRange(name, suffix) : entry.bitTarget || suffix;
+  const source = [target, entry.line && `line ${entry.line}`, selectedTarget(entry, name, scope)].filter(Boolean).join(" · ");
   const origin = source ? ` <span class="attribute-origin">· ${escapeHtml(source)}</span>` : "";
   const badge = multiple ? ' <span class="attribute-multiple">Multiple values</span>' : "";
   return `<dt data-attribute-index="${index}">${escapeHtml(entry.key)}${origin}${badge}</dt><dd>${escapeHtml(entry.value ?? entry.rawValue)}</dd>`;
@@ -100,7 +156,8 @@ export function describeAttributeContent(inspection) {
   const { overview = inspection.definitionRows, details } = inspection.definitionPresentation ?? {};
   const additional = inspection.definitionAdditional ?? details;
   if (overview?.length || additional?.length) blocks.push({ kind: "definition", overview, details: additional });
-  const heading = Object.hasOwn(attributeHeadings, inspection.kind) && attributeHeadings[inspection.kind];
+  const heading = inspection.kind === "wiring" && (inspection.attributes || inspection.attributeState) ? attributeHeadings.net
+    : Object.hasOwn(attributeHeadings, inspection.kind) && attributeHeadings[inspection.kind];
   const applicable = heading && !inspection.isExpression;
   const state = inspection.attributeState ?? (!applicable ? "inapplicable"
     : !Array.isArray(inspection.attributes) ? "not-queried"
@@ -109,7 +166,8 @@ export function describeAttributeContent(inspection) {
   else if (state === "not-queried") blocks.push({ kind: "notice", text: "Source attributes were not queried in this view." });
   else if (state === "available" || state === "partial") {
     if (state === "partial") blocks.push({ kind: "notice", text: "Some attributes are unavailable. See Log for details." });
-    if (inspection.attributes.length) blocks.push(annotations("object", heading, inspection.attributes, inspection.attributeOrigins));
+    if (inspection.attributes?.length) blocks.push(annotations("object", heading, inspection.attributes,
+      inspection.attributeOrigins ?? [], inspection.attributeCoverage ?? []));
     if (inspection.referencedModuleName && inspection.moduleAttributes?.length) {
       const name = inspection.referencedModuleDisplayName || inspection.referencedModuleName;
       blocks.push({ ...annotations("module", "Module attributes", inspection.moduleAttributes), module: name });
