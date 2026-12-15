@@ -232,9 +232,13 @@ export function createModuleConnectionResolver(module, options = {}) {
     signalRoots(request.sequence, signalNames, literalNames);
     setDetail(request);
   }
+  const truncatedAssignSources = new Set();
   for (const pair of assignRequestList) {
     if (!pair.lhs.detail && !pair.rhs.detail) continue;
     if (!pair.lhs.sequence.reason && !pair.rhs.sequence.reason) {
+      // The discarded prefix is still an explicit read in the source.
+      // Physical loads alone cannot prove isolation on these signals.
+      if (pair.lhs.sequence.width < pair.rhs.sequence.width) signalRoots(pair.rhs.sequence, truncatedAssignSources);
       pair.rhs.presentationSequence = resizeSignalSequence(pair.rhs.sequence, pair.lhs.sequence.width);
       signalRoots(pair.rhs.presentationSequence, signalNames, literalNames);
     }
@@ -438,6 +442,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     }); },
     maximumMaterializedBits,
     getSignalId: netKey,
+    hasTruncatedAssignRead: name => truncatedAssignSources.has(name),
     getDeclarationRange: name => declarations.get(name)?.range,
     getNamedLogicLiteral,
     parameterEnvironment,

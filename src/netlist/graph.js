@@ -105,6 +105,11 @@ export function buildSchematicGraph(module, options = {}) {
       const directionEvidence = evidencedDirection(direction, kind, pin.pin);
       return { direction: directionEvidence, connectionWidth };
     } });
+  // An expression which was not lowered can still read or write a port
+  // without contributing a physical endpoint to the load/driver indexes.
+  let completeOutputEvidence = !module.providerBinding && !options.preserveLegacyProjection &&
+    (!module.unsupportedAssigns?.length ||
+      lowered?.module.assigns.length === module.assigns.length + module.unsupportedAssigns.length);
   if (lowered) {
     graph.diagnostics = [...lowered.diagnostics, ...graph.diagnostics.slice(module.diagnostics.length)];
     module = lowered.module;
@@ -114,6 +119,7 @@ export function buildSchematicGraph(module, options = {}) {
   const signalFacts = createGraphSignalConnections(module, resolver);
   const endpointByName = new Map();
   const rememberEndpoint = (endpoint) => {
+    if (endpoint?.unresolved) completeOutputEvidence = false;
     if (!endpoint?.name) return;
     const previous = endpointByName.get(endpoint.name);
     if (!previous || previous.unresolved && !endpoint.unresolved) endpointByName.set(endpoint.name, endpoint);
@@ -145,6 +151,9 @@ export function buildSchematicGraph(module, options = {}) {
   }
   for (const ports of expandedPortsByName.values()) ports.forEach(rememberEndpoint);
   graph.diagnostics.push(...resolver.diagnostics);
+  if (!module.ports.some(port => port.direction === "output" && expandedPortsByName.get(port.name).length > 1) ||
+      graph.diagnostics.some(item => item.partial || item.severity === "error")) completeOutputEvidence = false;
+  const excludedPinNets = new Set();
   const nodeIdentityGroups = buildNodeIdentityGroups(module, expandedPortsByName, [...endpointByName.keys()], assignLanes);
   const makeNodeId = (prefix, value) => makeCollisionAwareId(prefix, value, nodeIdentityGroups);
 
@@ -228,6 +237,7 @@ export function buildSchematicGraph(module, options = {}) {
       if (direction !== "output" && direction !== "inout") continue;
       const sequence = resolver.getPinSequence(pin);
       if (pin.connection?.kind === "unsupported" || (sequence.width > 0 && !sequence.reason && !isWritableSignalSequence(sequence))) {
+        completeOutputEvidence = false;
         invalidOutputs.add(pin);
         if (pin.connection?.kind !== "unsupported" && graph.diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) graph.diagnostics.push({
           code: "invalid-output-connection", severity: "warning", instance: cell.instance, pin: pin.pin,
@@ -302,10 +312,13 @@ export function buildSchematicGraph(module, options = {}) {
     for (const pin of cell.pins) {
       if (invalidOutputs.has(pin)) continue;
       const rule = pinDirections[pin.pinDisplayName || pin.pin] || inferPinDirection(pin.pin, cell.type);
-      if (["power", "internal"].includes(rule.role)) continue;
-      if (rule.source !== "fallback-guarantee") {
-        signalFacts?.addPin(node, pin, pinEndpoints.get(pin), rule.direction);
-      }
+      // Fallback guarantees only create drawable edges. The interval query
+      // deliberately cannot certify these pins as drivers or as missing.
+      const skipped = ["power", "internal"].includes(rule.role);
+      if (skipped || rule.source === "fallback-guarantee") {
+        if (completeOutputEvidence) for (const endpoint of pinEndpoints.get(pin)) excludedPinNets.add(endpoint.name);
+        if (skipped) continue;
+      } else signalFacts?.addPin(node, pin, pinEndpoints.get(pin), rule.direction);
       // Share the formal pin across its physical slots. A slot such as Y{0}
       // alone cannot identify the declaration of a concatenated connection.
       const inputPort = rule.source === "module-definition" && rule.direction === "input"
@@ -349,7 +362,10 @@ export function buildSchematicGraph(module, options = {}) {
     });
     applyNodePropertyOverrides(node, overrides);
 
-    if (!lhs || !rhs || connection.unresolved || lhs.unresolved || rhs.unresolved) continue;
+    if (!lhs || !rhs || connection.unresolved || lhs.unresolved || rhs.unresolved) {
+      completeOutputEvidence = false;
+      continue;
+    }
     addLoad(rhs.name, { nodeId: node.id, pin: "I", source: "assign" });
     addDriver(lhs.name, { nodeId: node.id, pin: "Z", source: "assign" });
   }
@@ -455,8 +471,43 @@ export function buildSchematicGraph(module, options = {}) {
   // Use the same qualified root keys as the connection resolver. A full
   // port declaration outlives projection into individual bit terminals.
   collectDeclarationAttributes(graph, module, resolver);
+  if (completeOutputEvidence && graph.signalConnections && !graph.signalConnections.diagnostics.length) {
+    // Unknown pin evidence also invalidates a downstream alias. The set
+    // doubles as a queue, visiting each reachable net once even in a cycle.
+    for (const net of excludedPinNets) for (const load of loads.get(net) || []) {
+      if (load.source === "assign") excludedPinNets.add(nodeById.get(load.nodeId).assignConnections[0].lhs.name);
+    }
+    const facts = partialOutputLoads(expandedPortsByName, resolver, loads, drivers, excludedPinNets, makeNodeId, overrides);
+    if (facts.length) graph.partialOutputLoads = facts;
+  }
 
   return graph;
+}
+
+// Keep raw contact evidence before alias folding. A folded edge can look
+// isolated even when a real assignment reads the same bit. Only consider
+// already materialized ports, never enumerate a compact declaration.
+function partialOutputLoads(expanded, resolver, loads, drivers, excludedPinNets, makeNodeId, overrides) {
+  const facts = [];
+  for (const [name, ports] of expanded) {
+    const first = ports[0], range = first?.range;
+    if (first?.direction !== "output" || ports.length < 2 || ports.length !== range?.width ||
+        resolver.hasTruncatedAssignRead(name) ||
+        !ports.some(port => drivers.has(port.name)) || ports.every(port => drivers.has(port.name))) continue;
+    const step = range.msb < range.lsb ? 1 : -1;
+    if (!ports.every((port, index) => port.bitIndex === range.msb + step * index &&
+        port.parentName === name && port.width === 1 && !port.materializationLimited && !excludedPinNets.has(port.name))) continue;
+    const members = ports.map(({ name: net, bitIndex }) => {
+      const nodeId = makeNodeId("output", net), contacts = loads.get(net);
+      if (contacts?.length === 1 && contacts[0].nodeId === nodeId && !drivers.has(net)) {
+        const sourceId = makeNodeId("implicit", net);
+        if (!overrides.nodeProperties[nodeId] && !overrides.nodeProperties[sourceId]) return { nodeId, bitIndex, sourceId };
+      }
+      return { nodeId, bitIndex };
+    });
+    if (members.some(member => member.sourceId)) facts.push({ signalId: resolver.getSignalId(name), members });
+  }
+  return facts;
 }
 
 function describePortConversion(direction, actualWidth, formalWidth, actualSigned, formalSigned) {
