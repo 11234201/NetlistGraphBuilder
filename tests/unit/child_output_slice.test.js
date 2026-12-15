@@ -18,6 +18,25 @@ const sources = await Promise.all(["input", "output"].map(async direction => {
 }));
 const lowByte = Array.from({ length: 8 }, (_, bit) => `y[${bit}]`);
 
+test("a full-width child output drives only the connected top byte in all three encodings", async () => {
+  for (const suffix of ["direct", "concat", "via_wire"]) {
+    const file = new URL(`../fixtures/multibit/partial_output_${suffix}.v`, import.meta.url);
+    const { modules } = parseVerilog(await readFile(file, "utf8"));
+    const graph = buildWorkspaceGraph(modules[0], { moduleLibrary: modules });
+    const child = graph.nodes.find(node => node.kind === "cell");
+    const pins = child.portDescriptors.filter(pin => pin.rawPin === "y");
+    const width = suffix === "direct" ? 8 : 16;
+    assert.equal(pins.length, width);
+    assert.ok(pins.every(pin => pin.direction === "output" && pin.formalWidth === 16 && pin.actualWidth === width));
+    const ports = new Map(graph.nodes.filter(node => node.kind === "output").map(node => [node.id, node.ref.name]));
+    assert.equal(ports.size, 16);
+    const targets = graph.edges.filter(edge => edge.source === child.id).map(edge => ports.get(edge.target));
+    assert.deepEqual(targets.sort(), lowByte, suffix);
+    const missing = graph.diagnostics.filter(d => d.code === "net-unresolved-driver").map(d => d.net);
+    assert.deepEqual(missing.sort(), Array.from({ length: 8 }, (_, bit) => `y[${bit + 8}]`).sort(), suffix);
+  }
+});
+
 test("a child pin spanning another output and half a top port follows its own file's declaration", async () => {
   const { model } = mergeNetlistSources(sources);
   const before = structuredClone(model);
