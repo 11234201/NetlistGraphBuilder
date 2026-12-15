@@ -64,13 +64,16 @@ test("A: keep assignment positions, unused lanes and the selected branch's attri
 
 test("B: the low four result bits are the independent reference for both LHS spellings", () => {
   for (const key of ["b", "b_explicit"]) {
-    const { full } = project(fixture(key));
+    const { full, display } = project(fixture(key));
     assert.deepEqual(aliasPairs(full), [[span("y", 3, 0), span(expressionResult(full), 3, 0)]]);
+    const split = display.nodes.find(n => n.gateKind === "split");
+    const used = split.busAdapter.taps.filter(t => t.net);
+    assert.deepEqual(used.map(t => [t.rangeLabel, t.sourceSequencePosition]), [["[3:0]", 4]]);
   }
 });
 
-test("C: an explicit slice and the bit view establish the unrelated z annotation control", () => {
-  for (const [key, mode] of [["c_explicit", "bus"], ["c", "bits"]]) {
+test("C: z annotations stay isolated from both spellings of y in both modes", () => {
+  for (const [key, mode] of [["c_explicit", "bus"], ["c", "bits"], ["c", "bus"], ["c_explicit", "bits"]]) {
     const { full } = project(fixture(key), mode);
     assert.deepEqual(inspectNetAttributes(full, "z").attributes.map(a => a.value).sort(), ["B", "Z"]);
   }

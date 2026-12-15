@@ -107,7 +107,8 @@ export function describeAttributeContent(inspection) {
     : inspection.attributes.length || inspection.moduleAttributes?.length ? "available" : "empty");
   if (state === "unavailable") blocks.push({ kind: "notice", text: "Attributes unavailable." });
   else if (state === "not-queried") blocks.push({ kind: "notice", text: "Source attributes were not queried in this view." });
-  else if (state === "available") {
+  else if (state === "available" || state === "partial") {
+    if (state === "partial") blocks.push({ kind: "notice", text: "Some attributes are unavailable. See Log for details." });
     if (inspection.attributes.length) blocks.push(annotations("object", heading, inspection.attributes, inspection.attributeOrigins));
     if (inspection.referencedModuleName && inspection.moduleAttributes?.length) {
       const name = inspection.referencedModuleDisplayName || inspection.referencedModuleName;

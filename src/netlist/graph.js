@@ -136,9 +136,10 @@ export function buildSchematicGraph(module, options = {}) {
       endpoints.forEach(rememberEndpoint);
     }
   }
-  const assignLanes = module.assigns.flatMap((assign) => {
+  const assignIds = assignmentIdentities(module.assigns);
+  const assignLanes = module.assigns.flatMap((assign, assignIndex) => {
     const connections = resolver.getAssignEndpoints(assign);
-    const sourceId = `${assign.lhs}:${assign.rhs}`;
+    const sourceId = assignIds[assignIndex];
     return connections.length
       ? connections.map((connection, index) => ({
         assign, connection, sourceId, identity: connections.length === 1 ? sourceId : `${sourceId}:lane:${index}`
@@ -370,7 +371,7 @@ export function buildSchematicGraph(module, options = {}) {
     addDriver(lhs.name, { nodeId: node.id, pin: "Z", source: "assign" });
   }
   if (signalFacts) {
-    for (const assign of module.assigns) signalFacts.addAssign(assign, `${assign.lhs}:${assign.rhs}`);
+    module.assigns.forEach((assign, index) => signalFacts.addAssign(assign, assignIds[index]));
     graph.signalConnections = signalFacts.finish();
     graph.diagnostics.push(...graph.signalConnections.diagnostics);
     for (const conflict of graph.signalConnections.conflicts) graph.diagnostics.push({
@@ -693,6 +694,26 @@ function uniqueValues(values) {
 export function makeId(prefix, value) {
   const safe = String(value).replace(/[^A-Za-z0-9_:.~-]+/g, "_");
   return `${prefix}:${safe}`;
+}
+
+// Preserve existing IDs except for duplicate spellings and escaped names
+// that can impersonate the structured namespace or a generated lane suffix.
+function assignmentIdentities(assigns) {
+  const keys = assigns.map(assign => `${assign.lhs}:${assign.rhs}`);
+  const seen = new Set(), ambiguous = new Set(), occurrences = new Map();
+  for (const key of keys) {
+    if (seen.has(key) || key.startsWith(":") || /:lane:\d+$/.test(key)) ambiguous.add(key);
+    seen.add(key);
+  }
+  if (!ambiguous.size) return keys;
+  return keys.map((key, index) => {
+    if (!ambiguous.has(key)) return key;
+    const assign = assigns[index];
+    const parts = [assign.lhs, assign.rhs, assign.lhsDisplayName, assign.rhsDisplayName];
+    const pair = JSON.stringify(parts), occurrence = occurrences.get(pair) || 0;
+    occurrences.set(pair, occurrence + 1);
+    return ":" + JSON.stringify([...parts, occurrence]);
+  });
 }
 
 function buildNodeIdentityGroups(module, expandedPortsByName, referencedNets, assignLanes) {

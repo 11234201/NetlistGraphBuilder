@@ -31,17 +31,19 @@ export function createAttributeInspectionLog(report) {
   return function beginAttributes(owner, side, details) {
     let failure;
     return {
-      onAttributesFailure(error, selection) {
+      onAttributesFailure(error, selection, { partial = false, reason } = {}) {
         const { signalId, left, right } = selection || {};
-        failure = { error, signalRange: signalId ? { signalId, left, right } : details.signalRange };
+        failure = { error, partial, reason, signalRange: signalId ? { signalId, left, right } : details.signalRange };
       },
       finish() {
         const key = [side, details.documentId, details.documentRevision, details.moduleName,
           details.occurrencePath, details.nodeId, details.netName, details.portName, details.displayObjectId];
         if (!failure) return warnings.recover(owner, key);
         warnings.warn(owner, key, failure.error, {
-          operation: "netlist.inspector.attributes", code: "netlist.attributes-unavailable",
-          side, ...details, signalRange: failure.signalRange, outcome: "attributes unavailable; other details retained"
+          operation: "netlist.inspector.attributes", side, ...details, signalRange: failure.signalRange,
+          ...(failure.partial
+            ? { code: "netlist.attributes-partial", partial: true, reason: failure.reason, outcome: "known attributes retained" }
+            : { code: "netlist.attributes-unavailable", outcome: "attributes unavailable; other details retained" })
         });
       }
     };

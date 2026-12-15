@@ -37,7 +37,10 @@ async function injectReadFailure(route) {
   await route.fulfill({ response, body: source + `
     export function inspectNetAttributes(graph, selection, ...options) {
       const fault = globalThis.attributeReadFault;
-      if (fault && selection === "y") {
+      if (fault === "pair" && selection === "y") {
+        graph = { ...graph, aliases: [{ nodeId: "broken-pair", lhs: "y", rhs: "a",
+          lhsRange: { signalId: "y", left: 0, right: 0 }, rhsRange: { signalId: "a", left: 1, right: 0 } }] };
+      } else if (fault && selection === "y") {
         graph = new Proxy(graph, {
           get(target, key) {
             if (key !== "netAttributes") return target[key];
@@ -132,7 +135,31 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare,
   assert.match(recovered, /peer_value/);
   assert.doesNotMatch(recovered, /single_value|unavailable/i);
 
+  await setFault("pair");
+  for (let i = 0; i < 2; i++) {
+    const partial = await selectWire("y", right);
+    assert.match(partial, /Some attributes are unavailable/);
+    assert.match(partial, /peer_value/);
+    assert.doesNotMatch(partial, /single_value/);
+  }
+  await setFault(null);
+  assert.doesNotMatch(await selectWire("y", right), /unavailable/i);
+
   if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const partialCode = "netlist.attributes-partial";
+  const partialWarning = page.locator("#processLogList li.level-warning").filter({ hasText: partialCode });
+  await partialWarning.first().waitFor();
+  assert.equal(await partialWarning.count(), 1);
+  await partialWarning.locator("summary").click();
+  const partialDetails = JSON.parse(await partialWarning.locator("pre").innerText());
+  assert.equal(partialDetails.operation, "netlist.inspector.attributes");
+  assert.equal(partialDetails.side, "right");
+  assert.equal(partialDetails.sessionId, "compare:right");
+  assert.equal(partialDetails.netName, "y");
+  assert.equal(partialDetails.reason, "interval.record-invalid");
+  assert.equal(partialDetails.error.code, "ATTRIBUTE_ALIAS_INCOMPLETE");
+  assert.equal(partialDetails.error.diagnostics[0].recordId, "broken-pair");
+  assert.match(partialDetails.error.stack, /inspection_attributes\.js/);
   const code = "netlist.attributes-unavailable";
   const warning = page.locator("#processLogList li.level-warning").filter({ hasText: code });
   await warning.first().waitFor();
@@ -153,6 +180,7 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare,
   await page.locator("#exportProcessLogButton").click();
   const log = (await readFile(await (await download).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   const failures = log.filter(entry => entry.details?.code === code);
+  assert.deepEqual(log.filter(entry => entry.details?.code === partialCode).map(entry => entry.details), [partialDetails]);
   assert.deepEqual(failures.map(entry => entry.details), [details]);
   assert.equal(failures[0].phase, "navigation");
 }, {

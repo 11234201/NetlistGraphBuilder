@@ -144,8 +144,18 @@ export function isWritableSignalSequence(sequence) {
 // Pair intervals by their positions. The number of pairs is at most the sum
 // of both sequences' run counts, regardless of vector width.
 export function mapSignalAssignment(lhs, rhs, maximumSegments = 4096) {
+  if (lhs.reason || rhs.reason) return { connections: [], issue: lhs.reason || rhs.reason };
   const resized = resizeSignalSequence(rhs, lhs.width);
   if (!resized || lhs.width === 0) return { connections: [], issue: "unresolved-assign-width" };
+  // Positions start at the left of each sequence, after expression sizing.
+  // A discarded prefix still belongs to the source read. Added leading bits
+  // have no corresponding position, except for copies of the sign bit.
+  const discardedPrefix = Math.max(0, rhs.width - lhs.width);
+  const extensionWidth = Math.max(0, lhs.width - rhs.width);
+  if (maximumSegments > 0 && resized === rhs && lhs.kind === "reference" && rhs.kind === "reference") {
+    return { connections: [{ lhs, rhs, width: lhs.width, position: 0, sourcePosition: 0,
+      sourceWidth: rhs.width, discardedPrefix }], resized, discardedPrefix, extensionWidth, issue: null };
+  }
   const left = querySignalSequence(lhs, { maximumSegments });
   const right = querySignalSequence(resized, { maximumSegments });
   const issue = left.issue || right.issue;
@@ -160,13 +170,15 @@ export function mapSignalAssignment(lhs, rhs, maximumSegments = 4096) {
     const end = Math.min(targetEnd, sourceEnd), width = end - position;
     const output = sliceSignalSequence(target.segment, position - target.sequencePosition, width);
     if (output?.kind !== "reference") return { connections: [], issue: "invalid-assign-target" };
-    connections.push({
-      position, width, lhs: output,
-      rhs: sliceSignalSequence(source.segment, position - source.sequencePosition, width)
-    });
+    const extension = position < extensionWidth ? (rhs.signed ? "sign" : "fill") : null;
+    const sourcePosition = extension ? (extension === "sign" ? 0 : null) : position + discardedPrefix - extensionWidth;
+    const repeated = !extension && (source.repeated || source.segment.kind === "repeat");
+    connections.push({ position, width, sourcePosition, sourceWidth: rhs.width, discardedPrefix,
+      ...(extension && { extension }), ...(repeated && { repeated }), lhs: output,
+      rhs: sliceSignalSequence(source.segment, position - source.sequencePosition, width) });
     if (targetEnd === end) targetIndex++;
     if (sourceEnd === end) sourceIndex++;
     position = end;
   }
-  return { connections, issue: position === lhs.width ? null : "partial-assign-width" };
+  return { connections, resized, discardedPrefix, extensionWidth, issue: position === lhs.width ? null : "partial-assign-width" };
 }

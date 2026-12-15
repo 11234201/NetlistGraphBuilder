@@ -143,15 +143,11 @@ async function truncation(key, { named, adapter }) {
   } else {
     const z = await named("z", 8);
     assert.equal(z.stats.Coverage, "complete");
-    if (key === "c_explicit") {
-      assert.deepEqual(y.tags, ["Y"]);
-      assert.deepEqual(z.tags.sort(), ["B", "Z"]);
-    }
+    assert.deepEqual(y.tags, ["Y"]);
+    assert.deepEqual(z.tags.sort(), ["B", "Z"]);
   }
-  if (key.endsWith("_explicit")) {
-    checkTap(split.body, "[3:0]", "y[3:0]");
-    assert.equal(y.stats.Coverage, "complete");
-  }
+  checkTap(split.body, "[3:0]", "y[3:0]");
+  assert.equal(y.stats.Coverage, "complete");
 }
 
 async function fanout({ mount }, { wire, named }) {

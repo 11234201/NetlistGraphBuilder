@@ -1,6 +1,5 @@
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
-import { createSignalIntervalIndex } from "../netlist/signal_interval_index.js";
-import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
+import { foldedAttributeCoverage } from "./folded_attribute_coverage.js";
 
 const rows = value => Array.isArray(value) ? value : [];
 const own = (table, key) => table && Object.hasOwn(table, key) ? table[key] : undefined;
@@ -62,57 +61,34 @@ function matchingRows(entries, ranges) {
   });
 }
 
-function resolveInterval(graph, query, name) {
+function resolveInterval(graph, name) {
   const declaration = own(graph.attributeDeclarations, name);
   if (declaration?.left !== undefined) return { signalId: name, left: declaration.left, right: declaration.right };
+  const query = getSignalConnectionQuery(graph);
   if (query) return query.resolveRange(name) || { signalId: name, left: 0, right: 0 };
   // Legacy graphs may have only a bitTarget and a root table. An exact
   // declaration still takes precedence over interpreting a literal suffix.
-  const suffix = !own(graph.netAttributes, name) && name.match(/^(.*)\[(-?\d+)(?::(-?\d+))?\]$/);
-  if (suffix && own(graph.netAttributes, suffix[1])) {
+  const suffix = !Object.hasOwn(graph.netAttributes, name) && name.match(/^(.*)\[(-?\d+)(?::(-?\d+))?\]$/);
+  if (suffix && Object.hasOwn(graph.netAttributes, suffix[1])) {
     return { signalId: suffix[1], left: Number(suffix[2]), right: Number(suffix[3] ?? suffix[2]) };
   }
   return { signalId: name, left: 0, right: 0 };
 }
 
-// Build from the actual folded pairs, never all assign facts. A direct
-// interval lookup in either direction maps only positions in the selection.
-function foldedCoverage(graph, query, selected) {
-  const neighbors = createGraphAliasIndex(graph, { foldedOnly: true });
-  if (!query) return new Map([...expandGraphAliases([selected.signalId], neighbors)]
-    .map(name => [name, name === selected.signalId ? [selected] : []]));
-  const drivers = [], loads = [];
-  for (const { lhs, rhs, nodeId } of graph.aliases) {
-    if (!neighbors.has(lhs) || !neighbors.has(rhs)) continue;
-    const a = resolveInterval(graph, query, lhs), b = resolveInterval(graph, query, rhs);
-    const id = nodeId || JSON.stringify([lhs, rhs]);
-    drivers.push({ ...a, id, source: b });
-    loads.push({ ...b, id, source: a });
+// Store the covered positions once per declaration. Reaching the same
+// position by several paths must not duplicate a row or hide repeated rows
+// written in the source. Keep the original direction of the declaration.
+function coveredRanges(ranges, declaration) {
+  const spans = ranges.map(({ left, right }) => ({ left: Math.min(left, right), right: Math.max(left, right) }))
+    .sort((a, b) => a.left - b.left);
+  const merged = [];
+  for (const span of spans) {
+    const tail = merged.at(-1);
+    if (tail && span.left <= tail.right + 1) tail.right = Math.max(tail.right, span.right);
+    else merged.push(span);
   }
-  const index = createSignalIntervalIndex({ drivers, loads });
-  const pending = [], seen = new Set(), coverage = new Map();
-  function add(range) {
-    const { signalId, left, right } = range;
-    const key = JSON.stringify([signalId, Math.min(left, right), Math.max(left, right)]);
-    if (seen.has(key)) return;
-    seen.add(key);
-    pending.push(range);
-    if (!coverage.has(signalId)) coverage.set(signalId, []);
-    coverage.get(signalId).push(range);
-  }
-  add(selected);
-  let remaining = index.policy.maximumQuerySteps;
-  for (let i = 0; i < pending.length; i++) {
-    for (const kind of ["drivers", "loads"]) {
-      const result = remaining && index.queryDirect(pending[i], { kind, maximumQuerySteps: remaining });
-      if (!result || result.partial) throw Object.assign(new Error("Incomplete folded attribute mapping"), {
-        code: "ATTRIBUTE_ALIAS_INCOMPLETE", diagnostics: result?.diagnostics || []
-      });
-      remaining -= result.stats.steps;
-      for (const match of result.matches) add(match.source);
-    }
-  }
-  return coverage;
+  const direction = declaration?.left !== undefined ? declaration : ranges[0];
+  return direction?.left > direction?.right ? merged.reverse().map(({ left, right }) => ({ left: right, right: left })) : merged;
 }
 
 export function inspectNetAttributes(graph, selection, options = {}) {
@@ -120,20 +96,42 @@ export function inspectNetAttributes(graph, selection, options = {}) {
     const table = graph?.netAttributes;
     if (!table || !selection) return { attributes: [] };
     const folded = graph.aliases?.length > 0;
-    const query = folded || typeof selection === "string" ? getSignalConnectionQuery(graph) : null;
-    const selected = typeof selection === "string"
-      ? resolveInterval(graph, query, selection) : selection;
-    const coverage = folded ? foldedCoverage(graph, query, selected) : new Map([[selected.signalId, [selected]]]);
-    if (!query && typeof selection === "string" && selected.signalId === selection &&
-        !own(graph.attributeDeclarations, selection)) coverage.set(selection, []);
-    const attributes = [], attributeOrigins = [];
-    for (const id of [...coverage.keys()].sort()) {
-      const entries = matchingRows(rows(own(table, id)), coverage.get(id));
-      for (const entry of entries) {
-        attributes.push(entry);
-        attributeOrigins.push(own(graph.attributeDeclarations, id)?.name || id);
+    const resolve = name => resolveInterval(graph, name);
+    const selected = typeof selection === "string" ? resolve(selection) : selection;
+    const wholeLegacySelection = typeof selection === "string" && selected.signalId === selection &&
+      !graph.signalConnections && !own(graph.attributeDeclarations, selection);
+    let coverage = new Map([[selected.signalId, [selected]]]), diagnostics = [], diagnosticsTruncated = false, failure;
+    if (folded) {
+      try { ({ coverage, diagnostics, diagnosticsTruncated } = foldedAttributeCoverage(graph, selected, resolve, wholeLegacySelection)); }
+      catch (error) {
+        if (!options.onAttributesFailure) throw error;
+        failure = { error };
       }
     }
-    return { attributes, attributeOrigins };
+    if (wholeLegacySelection) coverage.set(selection, []);
+    const attributes = [], attributeOrigins = [], attributeCoverage = [];
+    for (const id of [...coverage.keys()].sort()) {
+      try {
+        const entries = matchingRows(rows(own(table, id)), coverage.get(id));
+        if (!entries.length) continue;
+        const declaration = own(graph.attributeDeclarations, id), name = declaration?.name || id;
+        attributeCoverage.push({ signalId: id, name, primary: id === selected.signalId,
+          ranges: coveredRanges(coverage.get(id), declaration), start: attributes.length, count: entries.length });
+        for (const entry of entries) {
+          attributes.push(entry);
+          attributeOrigins.push(name);
+        }
+      } catch (error) {
+        if (!options.onAttributesFailure) throw error;
+        failure ??= { error };
+      }
+    }
+    const result = { attributes, attributeOrigins, attributeCoverage };
+    if (!failure && !diagnostics.length) return result;
+    const error = failure ? failure.error : Object.assign(new Error("Incomplete folded attribute mapping"), {
+      code: "ATTRIBUTE_ALIAS_INCOMPLETE", diagnostics, diagnosticsTruncated
+    });
+    options.onAttributesFailure?.(error, selected, { partial: true, reason: diagnostics[0]?.code || "attribute-read-failed" });
+    return { ...result, attributeState: "partial", attributeDiagnostics: diagnostics, attributeDiagnosticsTruncated: diagnosticsTruncated };
   });
 }

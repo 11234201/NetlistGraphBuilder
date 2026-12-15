@@ -77,7 +77,13 @@ export function readAliasPairs(node) {
     return [{ nodeId: node.id, lhs: node.ref?.lhs, rhs: node.ref?.rhs }];
   }
   return node.assignConnections.filter(({ lhs, rhs, unresolved }) => !unresolved && lhs && rhs && !lhs.unresolved && !rhs.unresolved)
-    .map(({ lhs, rhs }) => ({ nodeId: node.id, lhs: lhs.name, rhs: rhs.name }));
+    .map(({ lhs, rhs, position, lhsRange, rhsRange, equivalent, sourcePosition, sourceWidth, discardedPrefix, extension }) => ({
+      nodeId: node.id, lhs: lhs.name, rhs: rhs.name,
+      ...(position !== undefined && { assignmentId: node.sourceAssignId, position, sourcePosition, sourceWidth, discardedPrefix }),
+      ...(lhsRange && rhsRange && { lhsRange, rhsRange }),
+      ...(equivalent === false && { equivalent }),
+      ...(extension && { extension })
+    }));
 }
 
 export function expandGraphAliases(names, neighbors) {

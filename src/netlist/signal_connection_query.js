@@ -25,8 +25,8 @@ export function createSignalConnectionQuery(graph, options = {}) {
   const declaredRanges = facts.signalRanges || {};
   const wiringById = new Map(), pseudoDrivers = [], pseudoLoads = [];
   const setupDiagnostics = [...(facts.diagnostics || [])].slice(0, policy.maximumDiagnostics);
-  const signalId = sequence => sequence.signalId || (Object.hasOwn(facts.signalIds || {}, sequence.rootName)
-    ? facts.signalIds[sequence.rootName] : null);
+  const signalId = sequence => Object.hasOwn(facts.signalIds || {}, sequence.rootName)
+    ? facts.signalIds[sequence.rootName] : sequence.signalId;
   const ref = sequence => {
     const id = signalId(sequence);
     return id ? { signalId: id, left: sequence.left ?? 0, right: sequence.right ?? 0 } : null;
@@ -157,6 +157,9 @@ export function createSignalConnectionQuery(graph, options = {}) {
             enqueue(ref(run.segment), piece, state, [...proofIds, wiring.id]);
           } else {
             matches.push(boundaryMatch(match, piece, [...proofIds, wiring.id], { reason: run.segment.kind, sequencePosition: run.sequencePosition,
+              ...(wiring.extension && { extension: wiring.extension, assignmentId: wiring.assignmentId,
+                position: wiring.position + run.sequencePosition }),
+              ...(run.segment.kind === "repeat" && run.segment.item.kind === "reference" && { repeatSource: ref(run.segment.item) }),
               ...(run.segment.kind === "repeat" ? { repeat: { count: run.segment.count, width: run.segment.item.width } } : {}),
               ...(run.segment.kind === "fill" || run.segment.kind === "literal" ? { fill: { digits: run.segment.digits, width: run.segment.width } } : {}) }));
             report("signal.wiring-boundary", "The source remains a compact wiring boundary");

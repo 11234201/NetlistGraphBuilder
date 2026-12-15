@@ -114,10 +114,12 @@ diagnostics  受影响的来源或位置、部分结果原因、预算摘要
 
 ### S1　统一尺寸转换并隔离属性查询（大，依赖 S0）
 
-- [ ] 实施 §2.2 第 1–3 步。为紧凑端点保留源起始偏移、有效宽度、原始宽度及补位段。`getAssignEndpoints` 不再以端点数量相同判定等宽。前缀虽被截掉，涉及原信号的读证据必须保留，防止 Whole 误删连接。无细节预算时禁止通过强制逐位展开修复。
-- [ ] 检查 [signal_connection_query.js](../../src/netlist/signal_connection_query.js) 的匹配和端点 proof，核实压缩接线、投影槽位与实际目标交集。旧 `compactAssignReference` 只可接收它能够证明的整根引用。切片或扩展使用有界段记录，不能伪装成完整引用。
-- [ ] [inspection_attributes.js](../../src/analysis/inspection_attributes.js) 按已折叠的精确位置建索引。构造前验证每个记录，把已知局部坏段限定在相关对象。与该段不相交的查询不受影响。全局预算耗尽、无法界定污染面时仍标部分结果。保留 [signal_interval_index.js](../../src/netlist/signal_interval_index.js) 的异宽校验，不得删除诊断以求通过。
-- [ ] 分别提交尺寸转换与属性隔离的可复核差异。若一项延后，另一项必须在上游不完整时能保守返回，界面必须如实呈现查询失败。
+**实施与复验**　真实赋值与模块输入转接共享尺寸转换和源序位。逻辑段与折叠端点携带原赋值标识，补位和重复仅提供单向来源。属性索引隔离局部损坏，同时保留有效属性。第一轮修复内部输入转接误拆、重名赋值碰撞、等宽越界和旧图标量兼容。第二轮修复中等预算下的伪连接、跨拼接目标的符号扩展、截断重复误等价及重复诊断。[位序](../../tests/unit/bus_assignment_positions.test.js)和[属性隔离](../../tests/unit/bus_attribute_isolation.test.js)均有正反例。六输入浏览器的 24 个命中、Compare 的恢复与 JSONL 验证通过。
+
+- [x] 实施 §2.2 第 1–3 步。为紧凑端点保留源起始偏移、有效宽度、原始宽度及补位段。`getAssignEndpoints` 不再以端点数量相同判定等宽。前缀虽被截掉，涉及原信号的读证据必须保留，防止 Whole 误删连接。无细节预算时禁止通过强制逐位展开修复。
+- [x] 检查 [signal_connection_query.js](../../src/netlist/signal_connection_query.js) 的匹配和端点 proof，核实压缩接线、投影槽位与实际目标交集。旧 `compactAssignReference` 只可接收它能够证明的整根引用。切片或扩展使用有界段记录，不能伪装成完整引用。
+- [x] [inspection_attributes.js](../../src/analysis/inspection_attributes.js) 按已折叠的精确位置建索引。构造前验证每个记录，把已知局部坏段限定在相关对象。与该段不相交的查询不受影响。全局预算耗尽、无法界定污染面时仍标部分结果。保留 [signal_interval_index.js](../../src/netlist/signal_interval_index.js) 的异宽校验，不得删除诊断以求通过。
+- [x] 分别提交尺寸转换与属性隔离的可复核差异。若一项延后，另一项必须在上游不完整时能保守返回，界面必须如实呈现查询失败。
 
 **通过条件**　B 两种写法都保留低 4 位，分支覆盖状态一致。4→8 unsigned、signed、1→8 比较的高位可追到实际填充。C 的 z 在两种模式都得到 B、Z，合法转换不再产生 `interval.record-invalid`。注入真实坏段仍有可定位诊断。相关测试从 [resolver](../../tests/unit/multibit_connection_resolver.test.js)、[序列集成](../../tests/unit/multibit_sequences_integration.test.js)、[属性求交](../../tests/unit/inspection_attributes.test.js)和[失败恢复](../../tests/unit/attribute_inspection_failure.test.js)扩展。
 

@@ -267,7 +267,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     generatedNets.push({ name, displayName: target.displayName, declaredKind: "wire", signed: info.evaluationSigned,
       ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
     generatedAssigns.push({ lhs: name, lhsDisplayName: target.displayName, rhs: connection.name || owner.text,
-      lhsConnection: target, rhsConnection: connection, span: owner.span, expressionWiring: true });
+      lhsConnection: target, rhsConnection: connection, span: owner.span, expressionWiring: true, inputConversion: true });
     return target;
   }
 

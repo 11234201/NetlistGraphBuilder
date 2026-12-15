@@ -397,7 +397,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       logPinSignalsFailure: details => logInspectionWarning(state, services,
         "Pin signals unavailable for selected cell", details),
       logAttributesFailure: details => logInspectionWarning(state, services,
-        "Attributes unavailable in Inspector", details),
+        details.partial ? "Some Inspector attributes are unavailable" : "Attributes unavailable in Inspector", details),
       logAdjustSizeFailure(side, nodeId, error) {
         const graph = side ? state.compare.graphs[side] : state.graph;
         writeProcessLogSafely(services.logProcess, "error", "layout", "Could not apply node size", {

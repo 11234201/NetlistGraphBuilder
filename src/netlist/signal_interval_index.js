@@ -187,6 +187,10 @@ export function summarizeSignalIntervalMatches(rangeValue, matches, options = {}
 
 function validId(value) { return typeof value === "string" && value.length > 0; }
 
+// Adapters validating records before insertion must use the same safe
+// inclusive interval, including the overflow check on the total width.
+export { readRange as readSignalInterval };
+
 function readRange(value) {
   if (!validId(value?.signalId) || !Number.isSafeInteger(value.left) || !Number.isSafeInteger(value.right)) return null;
   const width = Math.abs(value.left - value.right) + 1;

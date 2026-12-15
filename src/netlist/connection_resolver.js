@@ -2,7 +2,7 @@ import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { mapSignalAssignment, resolveConnectionSequence } from "./connection_sequences.js";
 import { createParameterEnvironment } from "./parameter_environment.js";
 import { makeSignalLiteral, readSignalLiteralBit } from "./signal_literal.js";
-import { concatSignalSequences, querySignalSequence, resizeSignalSequence } from "./signal_sequence.js";
+import { concatSignalSequences, querySignalSequence } from "./signal_sequence.js";
 import { compactSignalDisplayKey } from "./compact_signal_display.js";
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
@@ -190,12 +190,27 @@ export function createModuleConnectionResolver(module, options = {}) {
     }
     pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)], ignoreSourceSpan), connection));
   }
+  const truncatedAssignSources = new Set();
   for (const assign of module.assigns || []) {
     const lhs = assign.lhsConnection || getStructuralReference({ name: assign.lhs, displayName: assign.lhsDisplayName });
     const rhs = assign.rhsConnection || getStructuralReference({ name: assign.rhs, displayName: assign.rhsDisplayName,
       ...(assign.rhsKind === "literal" ? { literal: true } : {}) });
     const key = "assign:" + JSON.stringify([connectionSignature(lhs), connectionSignature(rhs)], ignoreSourceSpan);
     const pair = { lhs: register(key + ":lhs", lhs), rhs: register(key + ":rhs", rhs), endpoints: null };
+    const mapped = mapSignalAssignment(pair.lhs.sequence, pair.rhs.sequence, MAXIMUM_COMPACT_CONNECTION_SEGMENTS);
+    pair.plan = { lhs: pair.lhs.sequence, rhs: pair.rhs.sequence, ...mapped };
+    if (!mapped.issue) {
+      pair.rhs.presentationSequence = mapped.resized;
+      if (mapped.discardedPrefix) signalRoots(pair.rhs.sequence, truncatedAssignSources);
+      // Lowered submodule input conversions feed a single formal pin. The
+      // compact slice retains that slot unless another use requires detail.
+      if ((mapped.discardedPrefix && !assign.inputConversion) || mapped.extensionWidth) {
+        // A resize is an implicit selection. Reserve detail with the entire
+        // connected group, just as for an explicit source/target slice.
+        signalRoots(pair.lhs.sequence, selectedRoots);
+        signalRoots(pair.rhs.sequence, selectedRoots);
+      }
+    }
     assignRequests.set(assign, pair); assignRequestList.push(pair);
   }
   // Whole-only connections retain their legacy single endpoint. A selector,
@@ -232,18 +247,15 @@ export function createModuleConnectionResolver(module, options = {}) {
     signalRoots(request.sequence, signalNames, literalNames);
     setDetail(request);
   }
-  const truncatedAssignSources = new Set();
   for (const pair of assignRequestList) {
     if (!pair.lhs.detail && !pair.rhs.detail) continue;
-    if (!pair.lhs.sequence.reason && !pair.rhs.sequence.reason) {
-      // The discarded prefix is still an explicit read in the source.
-      // Physical loads alone cannot prove isolation on these signals.
-      if (pair.lhs.sequence.width < pair.rhs.sequence.width) signalRoots(pair.rhs.sequence, truncatedAssignSources);
-      pair.rhs.presentationSequence = resizeSignalSequence(pair.rhs.sequence, pair.lhs.sequence.width);
-      signalRoots(pair.rhs.presentationSequence, signalNames, literalNames);
-    }
+    if (pair.plan.resized) signalRoots(pair.plan.resized, signalNames, literalNames);
     setDetail(pair.lhs, true);
     setDetail(pair.rhs, true);
+    // A scalar comparison or literal may expand to a vector with no vector
+    // root of its own. Reserve it with the target, or a mid-sized budget
+    // could leave a compact high fill driving individually expanded loads.
+    if (pair.rhs.cost && pair.lhs.cost) pair.rhs.assignmentTarget = pair.lhs.sequence;
   }
   // A root named "q[0]" and bit 0 of root "q" are different identities.
   // Resolved connections can introduce roots absent from the declarations.
@@ -279,7 +291,10 @@ export function createModuleConnectionResolver(module, options = {}) {
     return index;
   };
   orderedRequests.forEach((request, index) => {
-    for (const root of request.sequence.reason ? [] : detailedRoots(request.sequence)) {
+    if (request.sequence.reason) return;
+    const roots = detailedRoots(request.sequence);
+    if (request.assignmentTarget) detailedRoots(request.assignmentTarget, roots);
+    for (const root of roots) {
       const group = rootFind(root);
       if (ownerByRoot.has(group)) {
         const left = find(index), right = find(ownerByRoot.get(group));
@@ -455,10 +470,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     getPinSequence(pin) { return getPinRequest(pin).sequence; },
     getPortSequence(port) { return portRequests.get(port)?.sequence || resolve(declarationReference(port)); },
     getAssignSequence(assign) {
-      const request = assignRequests.get(assign);
-      if (!request) return null;
-      return { lhs: request.lhs.sequence, rhs: request.rhs.sequence,
-        ...mapSignalAssignment(request.lhs.sequence, request.rhs.sequence) };
+      return assignRequests.get(assign)?.plan ?? null;
     },
     getPinWidth(pin) {
       const sequence = getPinRequest(pin).sequence;
@@ -493,16 +505,18 @@ export function createModuleConnectionResolver(module, options = {}) {
       const request = assignRequests.get(assign);
       if (!request) return [];
       if (request.endpoints) return request.endpoints;
+      const mapped = request.plan;
       // A wide concatenation can exceed the physical bit-detail budget while
       // still containing independently provable whole-signal assignments.
       // Preserve those compact lanes so a large neighbor does not disconnect
       // an ordinary scalar or whole-bus alias from the display graph.
-      if (!request.lhs.allowed || !request.rhs.allowed) {
-        const mapped = mapSignalAssignment(request.lhs.sequence, request.rhs.sequence);
+      if (!request.lhs.allowed || !request.rhs.allowed || (mapped.discardedPrefix && !request.lhs.detail)) {
         if (!mapped.issue && mapped.connections.length) {
-          const compact = mapped.connections.map(({ lhs, rhs }) => {
-            const left = compactAssignReference(lhs), right = compactAssignReference(rhs);
-            return left && right ? { lhs: left, rhs: right } : null;
+          const resized = mapped.discardedPrefix || mapped.extensionWidth;
+          const compact = mapped.connections.map(segment => {
+            const left = compactAssignReference(segment.lhs) || (resized && compactAssignSegment(segment.lhs));
+            const right = compactAssignReference(segment.rhs) || (resized && compactAssignSegment(segment.rhs));
+            return left && right ? assignLane(left, right, segment, segment.position) : null;
           });
           const proven = compact.filter(Boolean);
           if (proven.length) {
@@ -518,13 +532,19 @@ export function createModuleConnectionResolver(module, options = {}) {
         }
       }
       const lhs = project(request.lhs), rhs = project(request.rhs);
-      if (lhs.length !== rhs.length || lhs.some((item) => item.unresolved) || rhs.some((item) => item.unresolved)) {
+      if (mapped.issue || lhs.length !== rhs.length || lhs.some((item, index) =>
+        item.unresolved || rhs[index].unresolved || item.width !== rhs[index].width)) {
         report("connection-width-mismatch", request.lhs.sequence, "assign-width-unresolved", { lhsWidth: request.lhs.sequence.width, rhsWidth: request.rhs.sequence.width });
         return request.endpoints = [{ lhs: lhs[0], rhs: rhs[0], inputPin: "I", outputPin: "Z", unresolved: true }];
       }
-      return request.endpoints = lhs.map((left, index) => ({ lhs: left, rhs: rhs[index],
-        inputPin: lhs.length > 1 ? `I{${lhs.length - 1 - index}}` : "I",
-        outputPin: lhs.length > 1 ? `Z{${lhs.length - 1 - index}}` : "Z" }));
+      let segment = 0, position = 0;
+      return request.endpoints = lhs.map((left, index) => {
+        while (mapped.connections[segment + 1]?.position <= position) segment++;
+        const lane = assignLane(left, rhs[index], mapped.connections[segment], position);
+        position += left.width;
+        return { ...lane, inputPin: lhs.length > 1 ? `I{${lhs.length - 1 - index}}` : "I",
+          outputPin: lhs.length > 1 ? `Z{${lhs.length - 1 - index}}` : "Z" };
+      });
     },
     getReferenceEndpoints(reference) {
       if (!referenceRequests.has(reference)) {
@@ -543,6 +563,28 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (!sequence.scalar && (!range || sequence.left !== range.msb || sequence.right !== range.lsb)) return null;
     return { ...sequence, name: netKey(sequence.rootName), displayName: sequence.rootDisplayName || sequence.rootName,
       sequenceIndex: 0, ...(sequence.width > 1 ? { materializationLimited: true } : {}) };
+  }
+
+  function compactAssignSegment(segment) {
+    // At most one physical lane per run. A repeated sign bit carries its
+    // multiplicity explicitly. Never expand a compound repetition here.
+    // A concatenated target may split the sign run into slice(repeat(bit)).
+    const run = segment.kind === "slice" ? segment.item : segment;
+    const item = run.kind === "repeat" ? run.item : run;
+    if (!["reference", "literal", "fill"].includes(item.kind) &&
+        !(item.kind === "slice" && item.item.kind === "literal")) return null;
+    const endpoints = compactConnectionEndpoints(segment);
+    return endpoints?.length === 1 ? endpoints[0] : null;
+  }
+
+  function assignLane(lhs, rhs, segment, position) {
+    const { sourceWidth, discardedPrefix, extension } = segment;
+    const sourcePosition = extension ? segment.sourcePosition : segment.sourcePosition + (position - segment.position);
+    const range = item => ({ signalId: netKey(item.rootName), left: item.bitIndex ?? item.left, right: item.bitIndex ?? item.right });
+    const equivalent = !extension && !segment.repeated && segment.rhs.kind === "reference" && lhs.width === rhs.width && !rhs.literal;
+    return { lhs, rhs, position, sourcePosition, sourceWidth, discardedPrefix,
+      ...(extension && { extension }),
+      ...(equivalent ? { lhsRange: range(lhs), rhsRange: range(rhs) } : { equivalent: false }) };
   }
 }
 

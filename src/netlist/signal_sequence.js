@@ -57,20 +57,20 @@ export function querySignalSequence(sequence, { start = 0, width = sequence.widt
   visit(sequence, start, width, start, 0);
   return { runs, issue };
 
-  function visit(item, offset, length, sequencePosition, depth) {
+  function visit(item, offset, length, sequencePosition, depth, repeated = false) {
     if (!length || issue) return;
     if (depth > 128 || runs.length >= limit) {
       issue = "sequence-segment-budget";
       return;
     }
     if (item.kind === "slice") {
-      visit(item.item, item.start + offset, length, sequencePosition, depth + 1);
+      visit(item.item, item.start + offset, length, sequencePosition, depth + 1, repeated);
     } else if (item.kind === "concat") {
       const end = offset + length;
       let childOffset = 0;
       for (const child of item.items) {
         const from = Math.max(offset, childOffset), to = Math.min(end, childOffset + child.width);
-        if (to > from) visit(child, from - childOffset, to - from, sequencePosition + from - offset, depth + 1);
+        if (to > from) visit(child, from - childOffset, to - from, sequencePosition + from - offset, depth + 1, repeated);
         childOffset += child.width;
         if (issue || childOffset >= end) break;
       }
@@ -82,10 +82,13 @@ export function querySignalSequence(sequence, { start = 0, width = sequence.widt
       }
       const firstOffset = offset % period;
       const firstWidth = firstOffset ? Math.min(length, period - firstOffset) : 0;
-      if (firstWidth) visit(item.item, firstOffset, firstWidth, sequencePosition, depth + 1);
+      // Selecting a single copy gives an exact driver, but still carries
+      // replication provenance and cannot establish a two-way alias.
+      const copy = repeated || item.count > 1;
+      if (firstWidth) visit(item.item, firstOffset, firstWidth, sequencePosition, depth + 1, copy);
       const fullCopies = Math.floor((length - firstWidth) / period);
       const fullWidth = fullCopies * period;
-      if (fullCopies === 1) visit(item.item, 0, period, sequencePosition + firstWidth, depth + 1);
+      if (fullCopies === 1) visit(item.item, 0, period, sequencePosition + firstWidth, depth + 1, copy);
       else if (fullCopies > 1 && !issue) {
         if (runs.length >= limit) issue = "sequence-segment-budget";
         else runs.push({
@@ -94,9 +97,9 @@ export function querySignalSequence(sequence, { start = 0, width = sequence.widt
         });
       }
       const tailWidth = length - firstWidth - fullWidth;
-      if (tailWidth) visit(item.item, 0, tailWidth, sequencePosition + firstWidth + fullWidth, depth + 1);
+      if (tailWidth) visit(item.item, 0, tailWidth, sequencePosition + firstWidth + fullWidth, depth + 1, copy);
     } else {
-      runs.push({ segment: sliceSignalSequence(item, offset, length), sequencePosition });
+      runs.push({ segment: sliceSignalSequence(item, offset, length), sequencePosition, ...(repeated && { repeated }) });
     }
   }
 }

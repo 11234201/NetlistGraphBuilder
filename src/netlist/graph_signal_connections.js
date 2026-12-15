@@ -99,13 +99,13 @@ export function createGraphSignalConnections(module, resolver) {
         report("connection-assignment-unresolved", resolved.issue, assign.span);
         return;
       }
-      for (const { lhs, rhs, position } of resolved.connections) {
+      for (const { lhs, rhs, position, sourcePosition, sourceWidth, discardedPrefix, extension, repeated } of resolved.connections) {
         const id = JSON.stringify([sourceId, position, lhs.rootName, lhs.left, lhs.right]);
-        const target = range(lhs);
-        if (rhs.kind === "reference") push(aliases, { id, lhs: target, rhs: range(rhs) });
+        const segment = { id, assignmentId: sourceId, lhs: range(lhs), position, sourcePosition, sourceWidth, discardedPrefix };
+        if (rhs.kind === "reference" && !extension && !repeated) push(aliases, { ...segment, rhs: range(rhs) });
         else {
           rememberWiringSignals(rhs);
-          push(wiring, { id, lhs: target, rhs, span: assign.span });
+          push(wiring, { ...segment, rhs, ...(extension && { extension }), ...(repeated && { repeated }), span: assign.span });
         }
       }
     },
