@@ -58,9 +58,94 @@ test("supervisor enforces separate process, case and Linux memory limits", async
     assert.equal(memory.failure, "rss-limit");
     assert.ok(memory.peakRssKiB > 1024);
   }
+  assert.equal((await run(wait, { timeoutMs: 1 })).failure, "timeout");
+  assert.equal((await run("send('done');", { timeoutMs: 2 ** 31 - 1 })).failure, null);
+  await assert.rejects(run(wait, { timeoutMs: 0 }), RangeError);
   await assert.rejects(run(wait, { timeoutMs: 2 ** 31 }), RangeError);
   await assert.rejects(run(wait, { caseTimeoutMs: NaN }), RangeError);
   await assert.rejects(run(wait, { rssMiB: 0 }), RangeError);
+});
+
+test("the parent records one clock for receipt and enforces the earliest deadline including ties", async () => {
+  for (const [timeoutMs, received, expected] of [
+    [30000, 10999.75, null], [30000, 11000, "case-timeout"], [30000, 11001, "case-timeout"],
+    [11000, 11000, "timeout"], [10500, 10999.75, "timeout"]
+  ]) {
+    let ms = 0;
+    const records = [];
+    const outcome = await run("send('ready');" + start + "send('result', 'alpha'); send('done');", {
+      now: () => 45000 + ms, timeoutMs, caseTimeoutMs: 10000,
+      onEvent({ event }, processMs, { pid, caseDeadlineMs }) {
+        records.push({ event, processMs, pid, caseDeadlineMs });
+        if (event === "ready") ms = 1000;
+        if (event === "start") ms = received;
+      }
+    });
+    assert.equal(outcome.failure, expected);
+    assert.equal(outcome.deadlineMs, timeoutMs);
+    assert.equal(outcome.elapsedMs, received);
+    assert.ok(outcome.pid > 0 && records.every(row => row.pid === outcome.pid));
+    assert.deepEqual(records.map(row => row.event), expected ? ["ready", "start"] : ["ready", "start", "result", "done"]);
+    assert.equal(records[1].processMs, 1000);
+    assert.equal(records[1].caseDeadlineMs, 11000);
+    if (expected) {
+      assert.equal(outcome.details.code, expected);
+      assert.equal(outcome.details.jobId, outcome.pid);
+      assert.equal(outcome.details.caseDeadlineMs, 11000);
+      assert.equal(outcome.details.deadlineMs, timeoutMs);
+      assert.equal(outcome.details.caseName, "alpha");
+      assert.equal(outcome.details.error.message, expected);
+    } else {
+      assert.equal(records[2].processMs, received);
+      assert.equal(records[2].caseDeadlineMs, 11000);
+      assert.equal(records[3].caseDeadlineMs, null);
+    }
+  }
+});
+
+test("the close deadline still applies after done and excludes post-close sink work", async () => {
+  for (const ms of [9999.75, 10000, 10001]) {
+    let time = 0;
+    const outcome = await run(start + "send('result', 'alpha'); send('done');", {
+      now: () => time, onEvent(row) { if (row.event === "done") time = ms; }
+    });
+    assert.equal(outcome.elapsedMs, ms);
+    assert.equal(outcome.failure, ms < 10000 ? null : "timeout");
+    assert.equal(outcome.activeName, null);
+  }
+  let time = 0;
+  const trailing = await run("process.stdout.write(JSON.stringify({ event: 'done' }));", {
+    now: () => time, onEvent() { time = 10001; }
+  });
+  assert.equal(trailing.failure, null);
+  assert.equal(trailing.elapsedMs, 0);
+  assert.equal(time, 10001);
+});
+
+test("cancellation stops only the active worker and discards buffered events without logging an error", async () => {
+  const controller = new AbortController();
+  const seen = [];
+  const cancelled = await run(start + "send('result', 'alpha'); send('done');" + wait, {
+    signal: controller.signal, onEvent(row) {
+      seen.push(row.event);
+      controller.abort();
+    }
+  });
+  assert.equal(cancelled.failure, "cancelled");
+  assert.equal(cancelled.details, null);
+  assert.equal(cancelled.activeName, "alpha");
+  assert.ok(cancelled.pid > 0);
+  assert.deepEqual(seen, ["start"]);
+  const skipped = await run(wait, { signal: controller.signal });
+  assert.equal(skipped.failure, "cancelled");
+  assert.equal(skipped.pid, null);
+  assert.equal(skipped.details, null);
+  const stale = await run(start + `console.log(JSON.stringify({ event: "result", name: "alpha",
+    pid: process.pid + 1 })); send("done");`);
+  assert.equal(stale.failure, "invalid-output");
+  assert.equal(stale.details.caseName, "alpha");
+  assert.equal(stale.details.jobId, stale.pid);
+  assert.equal((await run(start + "send('result', 'alpha'); send('done');")).failure, null);
 });
 
 test("memory timeline measures child procfs reads without mixing them into the case protocol",
@@ -138,6 +223,12 @@ test("a delayed timer cannot accept a result behind a blocked event sink", async
 
 test("a worker high-water sample preserves its phase and enforces the limit between polls",
   { skip: !linux }, async () => {
+    const exact = await run(start + `
+      console.log(JSON.stringify({ event: "phase", memory: { processPeakRssKiB: 4194304 } }));
+      send("result", "alpha"); send("done");
+    `, { rssMiB: 4096 });
+    assert.equal(exact.peakRssKiB, 4194304);
+    assert.equal(exact.failure, null);
     const records = [];
     const result = await run(start + `
       console.log(JSON.stringify({ event: "phase", phase: "orientGraph",

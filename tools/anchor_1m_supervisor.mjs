@@ -36,28 +36,42 @@ function checkTimeout(value) {
 // One worker, no shell or process tree. The caller owns persistence via a
 // synchronous onEvent and checks the manifest. A clean exit can include
 // individual failed cases. RSS/maps are samples, not allocation hard limits.
-export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onSample, caseTimeoutMs }) {
+export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onSample, caseTimeoutMs,
+  signal, now = () => performance.now() }) {
   checkTimeout(timeoutMs);
   if (caseTimeoutMs != null) checkTimeout(caseTimeoutMs);
   if (rssMiB != null && (!Number.isFinite(rssMiB) || rssMiB <= 0)) throw new RangeError("Invalid RSS limit");
-  const started = performance.now();
-  const result = { code: null, signal: null, failure: null, details: null, stderr: "", stderrTruncated: false,
+  if (signal != null && !(signal instanceof AbortSignal)) throw new TypeError("Invalid cancellation signal");
+  const started = now();
+  const elapsed = () => now() - started;
+  const result = { pid: null, deadlineMs: timeoutMs, code: null, signal: null,
+    failure: null, details: null, stderr: "", stderrTruncated: false,
     peakRssKiB: null, peakMaps: null, state: null, activeName: null };
-  let child;
+  let child, caseDeadline = Infinity;
   function fail(code, error) {
     if (result.failure) return;
     result.failure = code;
-    result.details = sanitizeLogDetails({ operation: "benchmark.anchor-1m.supervise", code,
-      jobId: child?.pid, caseName: result.activeName, error: error ?? new Error(code) });
+    if (code !== "cancelled") {
+      result.details = sanitizeLogDetails({ operation: "benchmark.anchor-1m.supervise", code,
+        jobId: result.pid, caseName: result.activeName, deadlineMs: timeoutMs,
+        caseDeadlineMs: Number.isFinite(caseDeadline) ? caseDeadline : null, error: error ?? new Error(code) });
+    }
     if (child?.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
+  if (signal?.aborted) return { ...result, failure: "cancelled", elapsedMs: 0 };
   try {
     child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    result.pid = child.pid ?? null;
   } catch (error) {
     fail("spawn-error", error);
-    return { ...result, elapsedMs: performance.now() - started };
+    return { ...result, elapsedMs: elapsed() };
   }
-  const closed = new Promise(resolve => child.once("close", (code, signal) => resolve({ code, signal })));
+  // Capture close itself. Parsing a trailing record and flushing the parent
+  // log must not extend an already closed worker's measured lifetime.
+  const closed = new Promise(resolve => child.once("close", (code, signal) =>
+    resolve({ code, signal, elapsedMs: elapsed() })));
+  const cancel = () => fail("cancelled");
+  signal?.addEventListener("abort", cancel, { once: true });
   child.once("error", error => fail("spawn-error", error));
   child.stdout.on("error", error => fail("invalid-output", error));
   child.stderr.on("error", error => fail("monitor-error", error));
@@ -84,11 +98,11 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
     }
     const root = "/proc/" + child.pid;
     try {
-      const observed = performance.now();
+      const observed = now();
       const status = readFileSync(root + "/status", "utf8");
       if (reads) {
         reads.statusReads++;
-        reads.statusMs += performance.now() - observed;
+        reads.statusMs += now() - observed;
       }
       const state = /^State:\s+(\S)/m.exec(status)?.[1];
       if (state) result.state = state;
@@ -98,21 +112,21 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
         observePeak(Math.max(Number(peak?.[1] ?? 0), Number(rss?.[1] ?? 0)));
         if (result.failure) return;
       }
-      if (forceMaps || performance.now() >= nextMaps) {
-        const beforeMaps = performance.now();
+      if (forceMaps || now() >= nextMaps) {
+        const beforeMaps = now();
         const maps = countMaps(root + "/maps", buffer);
         if (reads) {
           reads.mapsReads++;
-          reads.mapsMs += performance.now() - beforeMaps;
+          reads.mapsMs += now() - beforeMaps;
         }
         result.peakMaps = Math.max(result.peakMaps ?? 0, maps);
-        nextMaps = performance.now() + mapsIntervalMs;
+        nextMaps = now() + mapsIntervalMs;
         // The two procfs reads span an interval, not an atomic snapshot. A
         // zombie can have no maps or Vm fields during the final poll.
         if (onSample && maps && rss && peak) {
           const size = /^VmSize:\s+(\d+)/m.exec(status);
           const sample = { event: "memory", pid: child.pid, processMs: observed - started,
-            readMs: performance.now() - observed, maps, rssKiB: Number(rss[1]), hwmKiB: Number(peak[1]),
+            readMs: now() - observed, maps, rssKiB: Number(rss[1]), hwmKiB: Number(peak[1]),
             vmSizeKiB: size ? Number(size[1]) : null };
           try { onSample(sample); }
           catch (error) { fail("event-error", error); }
@@ -125,17 +139,26 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
   }
   child.once("spawn", sample);
   const sampler = setInterval(sample, sampleMs);
-  const deadline = started + timeoutMs;
-  let caseTimer, caseDeadline = Infinity, done = false, ready = false;
-  // A busy pipe or synchronous sink can delay timers until after a late
-  // result has arrived. Check the same deadlines before accepting records.
-  const expire = () => fail(caseDeadline < deadline ? "case-timeout" : "timeout");
-  function checkDeadline() {
-    if (performance.now() >= Math.min(deadline, caseDeadline)) expire();
+  let timer, done = false, ready = false;
+  // All deadlines and event times share the same parent-relative clock.
+  // Timers can wake early or be delayed by a busy pipe or synchronous sink.
+  function checkDeadline(processMs) {
+    if (processMs >= Math.min(timeoutMs, caseDeadline)) {
+      fail(caseDeadline < timeoutMs ? "case-timeout" : "timeout");
+    }
   }
-  const timer = setTimeout(expire, Math.max(1, Math.ceil(deadline - performance.now())));
-  function receive(line) {
-    checkDeadline();
+  function scheduleDeadline() {
+    clearTimeout(timer);
+    if (result.elapsedMs !== undefined) return;
+    const remaining = Math.min(timeoutMs, caseDeadline) - elapsed();
+    timer = setTimeout(() => {
+      checkDeadline(elapsed());
+      if (!result.failure) scheduleDeadline();
+    }, Math.max(1, Math.ceil(remaining)));
+  }
+  scheduleDeadline();
+  function receive(line, processMs = elapsed()) {
+    checkDeadline(processMs);
     if (result.failure) return;
     let event;
     try { event = JSON.parse(line); }
@@ -145,20 +168,19 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
         stack: error.stack?.match(/\n    at [\s\S]*/)?.[0] });
       return fail("invalid-output", error);
     }
-    if (done) return fail("invalid-output");
+    if (done || (event?.pid !== undefined && event.pid !== result.pid)) return fail("invalid-output");
     const kind = event?.event;
     switch (kind) {
       case "ready":
         if (ready || result.activeName !== null) return fail("invalid-output");
         ready = true;
-        sample(true);
         break;
       case "start":
         if (!validName(event.name) || result.activeName !== null) return fail("invalid-output");
         result.activeName = event.name;
         if (caseTimeoutMs != null) {
-          caseDeadline = performance.now() + caseTimeoutMs;
-          caseTimer = setTimeout(expire, caseTimeoutMs);
+          caseDeadline = processMs + caseTimeoutMs;
+          scheduleDeadline();
         }
         break;
       case "phase":
@@ -168,25 +190,33 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
         break;
       case "result":
         if (result.activeName === null || event.name !== result.activeName) return fail("invalid-output");
-        clearTimeout(caseTimer);
-        caseDeadline = Infinity;
         break;
       case "done":
         if (result.activeName !== null) return fail("missing-result");
         done = true;
-        sample(true);
         break;
       default: return fail("invalid-output");
+    }
+    if ((kind === "ready" || kind === "done") && result.elapsedMs === undefined) {
+      sample(true);
+      processMs = elapsed();
+      checkDeadline(processMs);
     }
     if (result.failure) return;
     // The last reported worker high-water mark can fall between polls.
     // Preserve the phase record even if it is what trips the RSS limit.
     const peak = kind === "phase" ? event.memory?.processPeakRssKiB : null;
-    // Parent receipt time and worker phase durations use separate clocks.
-    try { onEvent?.(event, performance.now() - started); }
+    const caseDeadlineMs = Number.isFinite(caseDeadline) ? caseDeadline : null;
+    try { onEvent?.(event, processMs, { pid: result.pid, caseDeadlineMs }); }
     catch (error) { return fail("event-error", error); }
     if (Number.isSafeInteger(peak) && peak > 0) observePeak(peak);
-    if (kind === "result") result.activeName = null;
+    if (kind === "result" && !result.failure) {
+      result.activeName = null;
+      if (caseDeadlineMs !== null) {
+        caseDeadline = Infinity;
+        scheduleDeadline();
+      }
+    }
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -206,24 +236,24 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onS
     } catch (error) { fail("invalid-output", error); }
   });
   Object.assign(result, await closed);
+  signal?.removeEventListener("abort", cancel);
   clearInterval(sampler);
   clearTimeout(timer);
-  checkDeadline();
+  checkDeadline(result.elapsedMs);
   if (!result.failure) {
     if (result.signal) fail("signal");
     else if (result.code !== 0) fail("exit");
     else {
       try {
         pending += decoder.decode();
-        if (pending) receive(pending);
+        if (pending) receive(pending, result.elapsedMs);
       } catch (error) { fail("invalid-output", error); }
       if (result.activeName !== null) fail("missing-result");
       else if (!done) fail("missing-done");
       else if (rssMiB != null && !result.peakRssKiB) fail("monitor-error");
     }
   }
-  clearTimeout(caseTimer);
-  return { ...result, elapsedMs: performance.now() - started };
+  return result;
 }
 
 function distribution(values) {

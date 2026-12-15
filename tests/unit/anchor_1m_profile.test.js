@@ -48,6 +48,118 @@ test("1M input inventory rejects changed sources, quotas, missing and duplicate 
   await assert.rejects(readSpec(manifest, "small"), /Hash mismatch/);
 });
 
+const pair = `
+  module alpha(input a, output y); BUF_X1 first (.A(a),.Z(y)); endmodule
+  module beta(input b, output z); BUF_X1 second (.A(b),.Z(z)); endmodule`;
+
+test("1M shard attempts stamp receipt and close on the parent clock and keep independent retries separate",
+  { skip: process.platform !== "linux" }, async t => {
+    const input = fixture(t, pair);
+    Object.assign(input.spec, { kind: "modules", names: ["alpha", "beta"], shards: 2, caseTimeoutMs: 10000 });
+    input.save();
+    const { data, summary } = await replayCase(input, "shards", true);
+    assert.equal(summary.passed, 2, JSON.stringify(summary));
+    assert.equal(data[0].v8, process.versions.v8);
+    assert.ok(Number.isFinite(data[0].preflightMs) && data[0].preflightMs >= 0);
+    for (const [shard, name] of input.spec.names.entries()) {
+      const rows = data.filter(row => row.shard === shard);
+      assert.deepEqual(rows.map(row => row.event), ["ready", "start", "result", "done", "process"]);
+      const [ready, start, result, done, end] = rows;
+      assert.ok(end.pid > 0 && rows.every(row => row.pid === end.pid && row.attempt === 1));
+      assert.equal(end.deadlineMs, input.spec.timeoutMs);
+      assert.equal(start.name, name);
+      assert.equal(result.name, name);
+      assert.equal(start.caseDeadlineMs, start.processMs + input.spec.caseTimeoutMs);
+      assert.equal(result.caseDeadlineMs, start.caseDeadlineMs);
+      assert.ok(0 <= ready.processMs && ready.processMs <= start.processMs && start.processMs <= result.processMs);
+      assert.ok(result.processMs < result.caseDeadlineMs && result.processMs <= done.processMs);
+      assert.ok(done.processMs <= end.elapsedMs && end.elapsedMs < end.deadlineMs);
+    }
+    const output = join(input.root, "independent");
+    const options = { manifest: input.manifest, key: "small", output, plain: true, timeoutMs: "30000" };
+    await assert.rejects(profile(options), /require --only/);
+    assert.equal((await profile({ ...options, only: "beta" })).passed, 1);
+    const rows = readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(rows[0].spec.shards, 1);
+    assert.equal(rows[0].spec.heapMiB, input.spec.heapMiB);
+    assert.equal(rows[0].spec.rssMiB, input.spec.rssMiB);
+    assert.equal(Object.hasOwn(rows[0].spec, "caseTimeoutMs"), false);
+    assert.equal(rows[2].caseDeadlineMs, null);
+    assert.equal(rows[3].caseDeadlineMs, null);
+    assert.equal(rows[5].deadlineMs, 30000);
+    assert.equal(rows[3].sha, data.find(row => row.event === "result" && row.name === "beta").sha);
+  });
+
+test("1M resumes only unstarted modules and rejects stale worker metadata or cancellation without a retry",
+  { skip: process.platform !== "linux" }, t => {
+    const { manifest, root, spec, save } = fixture(t, pair);
+    Object.assign(spec, { kind: "modules", names: ["alpha", "beta"], caseTimeoutMs: 10000 });
+    save();
+    const preload = join(root, "first_worker.mjs");
+    // Replace only the first child. A resumed shard must use the real worker,
+    // recheck the complete inventory and start with beta.
+    writeFileSync(preload, `
+      import cp from "node:child_process";
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const { spawn } = cp, { appendFileSync } = fs;
+      cp.spawn = (cmd, args, options) => {
+        const job = JSON.parse(args[2]);
+        if (job.names[0] === "beta") {
+          if (process.env.SCENARIO === "sink") return spawn(cmd, ["-e", "setInterval(() => {}, 1000)"], options);
+          return spawn(cmd, args, options);
+        }
+        const rows = [{ event: "ready", modules: 2, provider: job.providerId },
+          { event: "start", name: job.names[0] }];
+        if (process.env.SCENARIO === "stale") rows.push({ event: "result", name: "alpha", attempt: 9 });
+        const body = "for (const row of " + JSON.stringify(rows) + ") console.log(JSON.stringify(row));";
+        return spawn(cmd, ["-e", body + "process.exitCode = 7;"], options);
+      };
+      fs.appendFileSync = (file, line) => {
+        if (process.env.SCENARIO === "sink" && JSON.parse(line).shard === 0) throw new Error("failed shard write");
+        appendFileSync(file, line);
+        if (process.env.SCENARIO === "cancel" && JSON.parse(line).event === "start") process.emit("SIGTERM");
+      };
+      syncBuiltinESMExports();
+    `);
+    for (const scenario of ["resume", "stale", "cancel", "sink"]) {
+      if (scenario === "sink") {
+        spec.shards = 2;
+        save();
+      }
+      const output = join(root, scenario);
+      const child = spawnSync(process.execPath, ["--import", preload, "tools/profile_anchor_1m.mjs",
+        "--manifest", manifest, "--key", "small", "--plain", "--output", output],
+        { encoding: "utf8", timeout: 30000, env: { ...process.env, SCENARIO: scenario } });
+      assert.equal(child.status, scenario === "cancel" ? 143 : 1, child.stderr || child.error?.message);
+      const rows = readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+      const attempts = rows.filter(row => row.event === "process");
+      const [failed] = attempts;
+      if (scenario === "sink") {
+        assert.equal(JSON.parse(child.stderr).error.message, "failed shard write");
+        assert.equal(failed.shard, 1);
+        assert.equal(failed.failure, "cancelled");
+        assert.equal(failed.details, null);
+        assert.equal(failed.signal, "SIGKILL");
+        continue;
+      }
+      assert.equal(child.stderr, "");
+      assert.equal(failed.failure, { resume: "exit", stale: "event-error", cancel: "cancelled" }[scenario]);
+      assert.equal(failed.activeName, "alpha");
+      assert.deepEqual(rows.filter(row => row.event === "interrupted").map(row => [row.attempt, row.pid, row.name]),
+        [[1, failed.pid, "alpha"]]);
+      if (scenario === "cancel") assert.equal(failed.details, null);
+      if (scenario === "stale") assert.match(failed.details.error.stack, /Unexpected worker timing or attempt/);
+      const resumed = scenario === "resume";
+      assert.deepEqual(attempts.map(row => row.attempt), resumed ? [1, 2] : [1]);
+      assert.deepEqual(rows.filter(row => row.event === "result").map(row => [row.name, row.attempt, row.pid]),
+        resumed ? [["beta", 2, attempts[1].pid]] : []);
+      assert.deepEqual(rows.at(-1).missing, resumed ? [] : ["beta"]);
+      assert.equal(rows.at(-1).failedProcesses, 1);
+      assert.equal(rows.at(-1).passed, resumed ? 1 : 0);
+    }
+  });
+
 test("1M worker reports incomplete physical wires once at verification and publishes no fingerprint", async t => {
   const { root, manifest, spec } = fixture(t);
   const preload = join(root, "bad_wire.mjs");
