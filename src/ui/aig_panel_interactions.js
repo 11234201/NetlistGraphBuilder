@@ -1,7 +1,5 @@
-import { analysisPagerTarget } from "./analysis_display.js";
-
-const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigCopy", "aigShowSelection",
-  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigPageTarget", "aigCiToggle",
+const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigMappingIndex", "aigSelect", "aigCiField", "aigCopy", "aigShowSelection",
+  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigCiToggle", "aigConnectionDirection",
   "listFilter", "listGo"];
 
 export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter, listViews }) {
@@ -81,7 +79,7 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     listViews?.prepare(target);
     if (navigator !== undefined) renderNavigator({ navigator, navigatorLists, target });
     const sameObject = lastTarget && target.objectId === lastTarget.objectId && target.scope === lastTarget.scope
-      && target.inspectorTab === lastTarget.inspectorTab;
+      && target.inspectorTab === lastTarget.inspectorTab && target.direction === lastTarget.direction;
     const sameTarget = sameObject && target.resultId === lastTarget.resultId;
     if (inspector === undefined && (sameTarget || !Object.hasOwn(target, "resultId"))) return;
     if (!sameObject) { objectScroll = 0; relatedOrigin = null; }
@@ -121,7 +119,7 @@ function captureFocus(host, active) {
   return () => {
     const controls = [...host.querySelectorAll("button, input, select")];
     const candidates = controls.filter(matches);
-    let target = field === "aigPageTarget" ? analysisPagerTarget(candidates, ordinal) : candidates[ordinal] || candidates[0];
+    let target = candidates[ordinal] || candidates[0];
     if (!target && field === "aigAnalysisAction") {
       if (value === "reveal") target = host.querySelector('[data-aig-analysis-select][aria-current="true"]');
       if (value === "clear-filter") target = controls.find(element => element.dataset.aigFilter === "structureType");

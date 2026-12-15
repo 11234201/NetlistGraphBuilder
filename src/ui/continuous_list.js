@@ -7,7 +7,7 @@ export { continuousListAt, disposeContinuousLists } from "./list_surface.js";
 const clamp = (i, n) => Math.max(0, Math.min(i, n - 1));
 const control = "button:not(:disabled),a,input,summary,[tabindex]";
 function focusRow(row) {
-  const target = row?.matches(control) ? row : row?.querySelector(control);
+  const target = row?.matches(control) ? row : row?.querySelector("[data-list-primary]:not(:disabled)") || row?.querySelector(control);
   target?.focus({ preventScroll: true });
 }
 
@@ -133,13 +133,13 @@ export function mountContinuousList(host, options) {
         surface.resize();
         hidden = false;
       }
-      const { y, height } = surface.metrics();
+      const { y, height, zoom } = surface.metrics();
       const target = total && request ? clamp(request.pos, total) : null;
       win = listWindow(heights, total, y, height, target, lastWindow);
       if (dirty || win.first !== lastWindow?.first || win.last !== lastWindow?.last) commit(win);
       const anchor = target ?? clamp(win.start, total);
       const oldOffset = heights.offset(anchor);
-      const measured = Array.from(rows.children, row => [Number(row.dataset.listPosition), row.getBoundingClientRect().height]);
+      const measured = Array.from(rows.children, row => [Number(row.dataset.listPosition), row.getBoundingClientRect().height / zoom]);
       let changed = false;
       for (const [pos, size] of measured) changed = heights.measure(pos, size) || changed;
       const correction = heights.offset(anchor) - oldOffset;

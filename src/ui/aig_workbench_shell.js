@@ -28,6 +28,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
   let highlightedSelectionId = null;
   let highlightedDepth = null;
   let connectionControl = null;
+  let connectionDirection = "all", directionOwner = null, mapping = null;
   function onFilter(field, value) {
     if (!readWorkspace()) return;
     const panels = readPanels();
@@ -39,14 +40,32 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     onFilter(field, "");
     setStatus("Cleared the name filter to show the requested row.");
   } });
+  function onAction(data) {
+    if (data.aigConnectionDirection) {
+      connectionDirection = data.aigConnectionDirection;
+      renderPanels();
+      return;
+    }
+    if (data.aigSourceSection) return listViews.position(data.aigSourceSection, { resume: true, focus: true });
+    if (data.aigShowMapping !== undefined) {
+      onFilter("nameQuery", "");
+      return listViews.position("names", { index: Number(data.aigShowMapping), focus: true });
+    }
+    if (data.aigMappingIndex !== undefined) mapping = { index: Number(data.aigMappingIndex), owner: data.aigSelect };
+    return panelEvent(data);
+  }
   const panelInteractions = createAigPanelInteractions({ document, navigatorHost, navigatorPanel: get("navigatorPanel"),
-    inspectorHost, onAction: panelEvent, onFilter, listViews });
+    inspectorHost, onAction, onFilter, listViews });
   let display = createAigPanelDisplay(panelInteractions.render);
   function renderPanels() {
     const workspace = readWorkspace();
     if (!workspace) return;
     const panels = readPanels();
-    const options = { selectedId: selectedId(), fanoutThreshold: policy().fanoutThreshold, structure: readStructure() };
+    const id = selectedId();
+    if (directionOwner !== id) { connectionDirection = "all"; directionOwner = id; }
+    if (mapping?.owner !== id) mapping = null;
+    const options = { selectedId: id, fanoutThreshold: policy().fanoutThreshold, structure: readStructure(),
+      connectionDirection, mappingIndex: mapping?.index };
     display(workspace.presentation, panels, options, present());
     const pathSection = get("pathPanel");
     if (pathSection) pathSection.hidden = panels.navigator.tab !== "path";
@@ -92,6 +111,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       get("focusedViewButton").classList.remove("is-active");
     } else {
       panelInteractions.reset();
+      mapping = null;
+      directionOwner = null;
       display = createAigPanelDisplay(panelInteractions.render);
       delete inspectorHost.dataset.analysisResult;
       connectionControl?.closeEditor();
@@ -185,7 +206,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     persist();
     if (event.detail?.focusSearch) get("pathFind")?.focus?.();
   });
-  return { renderPanels, positionList: listViews.position, selectObject, indexObjects, clearObjects, switchShell, applyShapeStyles,
+  return { renderPanels, positionList: listViews.position, resetCi: listViews.resetCi,
+    selectObject, indexObjects, clearObjects, switchShell, applyShapeStyles,
     syncPolicyControls, refreshSelectionHighlights, selectionPolicy, inspectorHost,
     setPendingStyle: value => { toolbar.querySelector('[data-domain-policy="viewStyle"]').value = value; }
   };

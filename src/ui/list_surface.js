@@ -92,10 +92,12 @@ export function createSurface(host, root, options) {
   }
   function metrics() {
     const fixed = paddingTop + inset + (toolsBar?.offsetHeight || 0) + (head?.offsetHeight || 0);
-    const top = root.getBoundingClientRect().top + root.clientTop + fixed;
-    const y = top - rows.getBoundingClientRect().top;
+    // DOMRect reflects CSS zoom. scrollTop and offsetHeight use local pixels.
+    const zoom = root.currentCSSZoom || 1;
+    const top = root.getBoundingClientRect().top + (root.clientTop + fixed) * zoom;
+    const y = (top - rows.getBoundingClientRect().top) / zoom;
     const height = Math.max(1, root.clientHeight - fixed - paddingBottom - (foot?.offsetHeight || 0));
-    return { y, height, top };
+    return { y, height, top, zoom };
   }
   function noteText(message, failed = false) {
     note.hidden = !message;
@@ -103,15 +105,18 @@ export function createSurface(host, root, options) {
     retry.hidden = !failed;
   }
   function status({ start, end, total }, count, showReveal, fullHeight, height) {
-    empty.hidden = !!total || !count;
-    if (reveal) reveal.hidden = !showReveal;
-    if (clear) clear.hidden = !input.value;
+    const hideEmpty = !!total || !count;
+    if (empty.hidden !== hideEmpty) empty.hidden = hideEmpty;
+    if (reveal && reveal.hidden === showReveal) reveal.hidden = !showReveal;
+    if (clear && clear.hidden === !!input.value) clear.hidden = !input.value;
     if (foot) {
-      foot.hidden = !total || (fullHeight <= height + foot.offsetHeight && !input?.value && !options.filter);
+      const hideFoot = !total || (fullHeight <= height + foot.offsetHeight && !input?.value && !options.filter);
+      if (foot.hidden !== hideFoot) foot.hidden = hideFoot;
       const first = Math.min(start + 1, total);
       const text = total ? (first + "–" + Math.max(end, first) + " / " + total) : "";
       if (range.textContent !== text) range.textContent = text;
-      range.title = total + " / " + count + " " + label;
+      const title = total + " / " + count + " " + label;
+      if (range.title !== title) range.title = title;
     }
   }
   return { rows, input, clear, go, retry, reveal, status, metrics, resize, noteText, toolsBar, category: find("[data-list-category]") };

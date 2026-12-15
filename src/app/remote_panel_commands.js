@@ -1,4 +1,3 @@
-import { openInspectionPage } from "../ui/objectDetailsPanel.js";
 import { demand } from "./structure_command_results.js";
 import { panelLists, panelDisclosures } from "../ui/list_registry.js";
 
@@ -37,8 +36,8 @@ const isOpen = value => {
 const visible = element => element && !element.closest("[hidden],[inert]");
 const field = (object,key) => Object.hasOwn(object,key) ? object[key] : undefined;
 
-export function createPanelCommands({document:doc, windowTarget, context, readShell, domainWorkbench, quickInput, processLogController:log,
-    runPathCommand, runNetlistAnalysisCommand, openPage = openInspectionPage}) {
+export function createPanelCommands({document:doc, windowTarget, context, readShell, quickInput, processLogController:log,
+    runPathCommand}) {
   const get = id => doc.getElementById(id);
   function tabs(panel) {
     demand(["navigator","inspector"].includes(panel),"INVALID_ARGUMENT","Unknown tab panel");
@@ -77,22 +76,6 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
   }
   function lists() {
     const result = new Map();
-    for (const el of doc.querySelectorAll("[data-page-count]")) {
-      if (!visible(el)) continue;
-      if (el.dataset.reconPage) {
-        result.set("analysis-" + el.dataset.reconPage,{el,pages:Number(el.dataset.pageCount),page:Number(el.dataset.currentPage)});
-        continue;
-      }
-      const button = el.querySelector("[data-aig-page-target],[data-inspection-page-group]");
-      if (!button) continue;
-      const ref = button.dataset.aigPageTarget || button.dataset.inspectionPageGroup;
-      // The same list name can occur on several inspector tabs. Resolve
-      // the owner here, while visibility and limits refer to this pager.
-      const list = button.dataset.aigPageTarget ? null : el.closest("[data-inspection-list]");
-      if (!button.dataset.aigPageTarget && (!list || list.dataset.inspectionList !== ref ||
-          (!list.closest("[data-inspector-section]") && !list.closest("[data-module-attribute-panel]")) || list.closest("details:not([open])"))) continue;
-      result.set(ref,{el,button,list,pages:Number(el.dataset.pageCount),page:Number(el.dataset.currentPage)});
-    }
     for (const list of panelLists(doc)) if (list.pages > 1) result.set(list.ref, list);
     return result;
   }
@@ -178,13 +161,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
         const pager = demand(lists().get(target),"UNAVAILABLE","List is unavailable or has only one page");
         const page = Number(value);
         demand(Number.isSafeInteger(page) && page >= 1 && page <= pager.pages,"PAGE_OUT_OF_RANGE","Choose an existing list page");
-        if (pager.openPage) {
-          pager.openPage(page);
-          return {list:target,page};
-        }
-        if (pager.el.dataset.reconPage) return runNetlistAnalysisCommand(job);
-        if (pager.button.dataset.aigPageTarget) return domainWorkbench.runInspectionCommand(job);
-        openPage(pager.list,page);
+        pager.openPage(page);
         return {list:target,page};
       }
       case "ui help": {

@@ -91,6 +91,15 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator("#exportSvgButton").isDisabled(), true);
     await page.reload(); await indexed.waitFor();
     assert.equal(await calls(), 0, "restoring the indexed workspace skips Graphviz");
+    const namesTab = page.locator('[data-aig-nav-tab="names"]');
+    if (!await namesTab.isVisible()) await page.locator("#toggleNavigatorButton").click();
+    await namesTab.click();
+    await page.locator('[data-aig-filter="nameQuery"]').fill("demo/neither");
+    assert.equal(await page.locator('[data-aig-list="names"] [data-aig-select]').count(), 2);
+    await page.locator('[data-aig-nav-tab="objects"]').click();
+    await page.locator('[data-aig-filter="sort"]').selectOption("fanout");
+    assert.equal(await calls(), 0, "browsing indexed Names and Objects never schedules a layout");
+    if (await namesTab.isVisible()) await page.locator("#toggleNavigatorButton").click();
 
     await page.evaluate(() => { window.failLayout = true; });
     await page.locator("#wholeViewButton").click();

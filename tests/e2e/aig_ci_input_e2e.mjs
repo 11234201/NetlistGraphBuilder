@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { aigPanelCommand } from "./aig_panel_commands.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
@@ -151,30 +152,51 @@ await runBrowserTest(async ({ browser, url }) => {
     const toggleFields = page.locator("[data-aig-ci-toggle]");
     assert.equal(await toggleFields.getAttribute("aria-expanded"), "false");
     assert.equal(await fields.isVisible(), false);
+    assert.equal(await fields.count(), 0, "folded fields allocate no hidden rows");
+    const jump = number => aigPanelCommand(page, "ui page", "inspector", String(number));
+    const controls = await aigPanelCommand(page, "ui controls");
+    assert.ok(controls.some(item => item.command === "ui page" && item.ref === "inspector" && item.pages === 3));
+    assert.ok(controls.some(item => item.command === "ui disclosure" && item.ref === "aigCiFields" && !item.open));
+    assert.deepEqual(await jump(4), { code: "PAGE_OUT_OF_RANGE" });
+    assert.equal(await toggleFields.getAttribute("aria-expanded"), "false");
     await toggleFields.press("Enter");
     assert.equal(await fields.isVisible(), true);
-    assert.equal(await fields.locator("tr").count(), 100);
-    await toggleFields.click();
-    await page.locator('[data-aig-page-target="inspector"]').filter({ hasText: "Next" }).click();
+    assert.equal(await fields.locator("..").getAttribute("aria-rowcount"), "208");
+    assert.deepEqual(await aigPanelCommand(page, "ui disclosure", "aigCiFields", "close"), { ref: "aigCiFields", open: false });
+    assert.equal(await fields.count(), 0);
+    assert.deepEqual(await jump(2), { list: "inspector", page: 2 });
     assert.equal(await toggleFields.getAttribute("aria-expanded"), "true");
-    assert.equal(await fields.locator("tr").count(), 100);
-    await page.locator('[data-aig-page-target="inspector"]').filter({ hasText: "Next" }).click();
-    assert.equal(await fields.locator("tr").count(), 7);
+    assert.ok(await fields.locator('[data-list-index="100"]').evaluate(row => row.contains(document.activeElement)));
+    await page.keyboard.press("ArrowUp");
+    assert.ok(await fields.locator('[data-list-index="99"]').evaluate(row => row.contains(document.activeElement)));
+    const search = page.locator("#aigCiFields [data-list-filter]");
+    await search.fill("extra204");
+    assert.equal(await fields.locator("tr").count(), 1);
+    assert.equal(await fields.locator("th").getAttribute("data-row-number"), "207");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText(value) { window.copiedField = value; }
+    } }));
+    await fields.locator('[data-aig-ci-field="206"]').click();
+    assert.equal(await page.evaluate(() => window.copiedField), "value204");
+    await page.evaluate(() => { delete navigator.clipboard; });
+    await search.press("Escape");
+    assert.deepEqual(await jump(3), { list: "inspector", page: 3 });
+    assert.ok(await fields.locator('[data-list-index="200"]').evaluate(row => row.contains(document.activeElement)));
     assert.match(await fields.textContent(), /value204/);
     for (const tab of ["connections", "source", "analysis"]) {
       await page.locator(`[data-aig-inspector-tab="${tab}"]`).click();
     }
     assert.equal(await fields.isVisible(), true);
-    assert.equal(await fields.locator("tr").count(), 7);
+    assert.ok(await fields.locator('[data-list-index="200"]').count());
     await mkdir(new URL("../../dc_runs/ci_input/", import.meta.url), { recursive: true });
     await page.screenshot({ path: fileURLToPath(new URL("../../dc_runs/ci_input/inspector.png", import.meta.url)) });
     await page.reload();
     await loaded("ci.blif", "wide.tsv");
     assert.equal((await select("30"))["Source CI"], "node_30");
-    assert.equal(await fields.locator("tr").count(), 7);
+    assert.ok(await fields.locator('[data-list-index="200"]').count(), "restore uses the existing zero-based inspector page");
     await select("clk");
     await select("30");
-    assert.equal(await fields.locator("tr").count(), 100);
+    assert.equal(await fields.locator("tr").count(), 0);
     assert.equal(await toggleFields.getAttribute("aria-expanded"), "false");
     await choose("addAigInput", file("another.blif", blif));
     await switchGraph("another.blif");
@@ -294,6 +316,6 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.deepEqual(saved.focus.focusedRootNodeIds, [restoredIds.newId]);
     assert.deepEqual(saved.focus.showPath.starts, [restoredIds.newId]);
     assert.deepEqual(errors, []);
-    console.log("CI source matching, source hover titles, metadata-only geometry, both views/SVG, Inspector paging, invalid headers, current/stale file reads, failure details/JSONL, mixed-whitespace paste, replacement, multi-graph restore and v1 identity migration passed.");
+    console.log("CI source matching, source hover titles, metadata-only geometry, both views/SVG, continuous fields and remote disclosure, invalid headers, current/stale file reads, failure details/JSONL, mixed-whitespace paste, replacement, multi-graph restore and v1 identity migration passed.");
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { aigPanelCommand } from "./aig_panel_commands.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -22,6 +23,101 @@ async function panel(page, name, open) {
 
 async function activeData(page, field) {
   return page.evaluate((field) => document.activeElement?.dataset[field] ?? null, field);
+}
+
+async function checkObjectLists(page) {
+  const mappings = Array.from({ length: 205 }, (_, i) => "# b top/path" + String(i).padStart(3, "0"));
+  const source = ["# a top/signal", ...mappings, "# n777 unused/name", ".model lists", ".inputs a b",
+    ".outputs both b_out " + outputs.join(" "), ".names a a both", "10 1", ".names b b_out", "0 1",
+    ...outputs.flatMap(name => [".names a " + name, "1 1"]), ".end"].join("\n");
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await load(page, "lists.blif", source);
+  await panel(page, "Navigator", true);
+  await panel(page, "Inspector", true);
+  const sourceTab = page.locator('[data-aig-inspector-tab="source"]');
+  const names = page.locator('[data-aig-list="names"]');
+  const filter = page.locator('[data-aig-filter="nameQuery"]');
+  await page.locator('[data-aig-nav-tab="names"]').click();
+  await filter.fill("UNUSED");
+  assert.match(await names.innerText(), /No corresponding node[\s\S]*Undeclared/);
+  assert.equal(await names.locator("[data-aig-select]").count(), 0);
+  await filter.fill("b PATH204");
+  assert.match(await names.innerText(), /conflicting names/);
+  const mapping = names.locator("[data-aig-select]");
+  assert.equal(await mapping.getAttribute("data-aig-mapping-index"), "205");
+  const nodeId = await mapping.getAttribute("data-aig-select");
+  await mapping.click();
+  await filter.fill("top/signal");
+  await page.locator("[data-aig-show-mapping]").click();
+  assert.equal(await filter.inputValue(), "");
+  assert.equal(await activeData(page, "aigMappingIndex"), "205");
+  assert.equal(await activeData(page, "aigSelect"), nodeId);
+  await sourceTab.click();
+  const jump = number => aigPanelCommand(page, "ui page", "inspector", String(number));
+  const refs = page.locator('[data-aig-list="source-refs"]');
+  const mapped = page.locator('[data-aig-list="source-mappings"]');
+  const openGroup = group => page.locator(`[data-aig-source-section="source-${group}"]`).click();
+  assert.deepEqual(await jump(3), { list: "inspector", page: 3 });
+  assert.ok(await mapped.locator('[data-list-index="200"]').evaluate(el => el.contains(document.activeElement)));
+  assert.ok(await refs.locator("li").count(), "short group survives navigation into long mappings");
+  await openGroup("refs");
+  assert.ok(await refs.evaluate(el => el.contains(document.activeElement)));
+  await openGroup("mappings");
+  assert.ok(await mapped.evaluate(el => el.contains(document.activeElement)));
+  await mapped.locator("[data-list-filter]").fill("PATH204");
+  assert.equal(await mapped.locator("[data-aig-copy]").getAttribute("data-aig-copy"), "top/path204");
+  assert.deepEqual(await jump(1), { code: "UNAVAILABLE" });
+  await filter.fill("top/signal");
+  await names.locator("[data-aig-select]").click();
+  assert.deepEqual(await jump(3), { list: "inspector", page: 3 });
+  assert.ok(await refs.locator('[data-list-index="200"]').evaluate(el => el.contains(document.activeElement)));
+  assert.equal(await mapped.locator("[data-list-filter]").inputValue(), "");
+  assert.equal(await mapped.locator("[data-aig-copy]").getAttribute("data-aig-copy"), "top/signal");
+  cases.push("Names preserves mapping occurrences and Source routes the legacy page to either long group");
+
+  await page.locator('[data-aig-inspector-tab="connections"]').click();
+  const direction = value => page.locator(`[data-aig-connection-direction="${value}"]`).click();
+  await direction("fanin");
+  assert.match(await page.locator("#domainInspector").innerText(), /No connections/);
+  await direction("fanout");
+  const outgoing = page.locator('[data-aig-list="connections-fanout"]');
+  assert.deepEqual(await jump(3), { list: "inspector", page: 3 });
+  assert.ok(await outgoing.locator('[data-list-index="200"] [data-list-primary]').evaluate(el => el === document.activeElement));
+  await page.locator('[data-aig-nav-tab="objects"]').click();
+  const jumpObjects = page.locator('[data-aig-list="objects"] [data-list-go]');
+  await jumpObjects.fill("101");
+  await jumpObjects.press("Enter");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const reveal = page.locator('[data-aig-list="objects"] [data-list-reveal]');
+  assert.ok(await reveal.isVisible());
+  const start = page.locator('[data-aig-list="objects"] [data-list-index="100"]');
+  assert.ok((await start.boundingBox()).y >= await reveal.evaluate(el => el.parentElement.getBoundingClientRect().bottom),
+    "Show selection leaves the first visible row unobstructed");
+  await page.locator("#navigatorPanel").screenshot({ path: "dc_runs/continuous_lists/aig_objects.png" });
+  await page.locator("#inspectorPanel").screenshot({ path: "dc_runs/continuous_lists/aig_connections.png" });
+  await page.screenshot({ path: "dc_runs/continuous_lists/aig_workspace.png" });
+  await outgoing.locator("[data-list-filter]").fill("both");
+  const rows = outgoing.locator("tbody tr");
+  assert.equal(await rows.count(), 2);
+  assert.match(await outgoing.innerText(), /Positive/);
+  assert.match(await outgoing.innerText(), /Inverted/);
+  const slots = rows.locator(".aig-connection-meta [data-aig-select]");
+  const edges = await slots.evaluateAll(nodes => nodes.map(node => node.dataset.aigSelect));
+  assert.equal(new Set(edges).size, 2);
+  const target = rows.first().locator("td").last().locator(":scope > [data-aig-select]").last();
+  const gate = await target.getAttribute("data-aig-select");
+  await target.click();
+  const current = page.locator("[data-aig-inspected-id]");
+  assert.equal(await current.getAttribute("data-aig-inspected-id"), gate);
+  await direction("fanin");
+  const incoming = page.locator('[data-aig-list="connections-fanin"]');
+  for (const id of edges) {
+    await incoming.locator(`[data-aig-select="${id}"]`).click();
+    assert.equal(await current.getAttribute("data-aig-inspected-id"), id);
+    await page.locator(`#domainInspector [data-aig-select="${gate}"]`).click();
+    await direction("fanin");
+  }
+  cases.push("Connections filters the entire fanout and opens both slots with opposite polarity independently");
 }
 
 await runBrowserTest(async ({ browser, url }) => {
@@ -202,6 +298,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.ok(Math.abs(resizePanEnd.screenX - resizePanStart.screenX - 60) < 0.1, JSON.stringify({ resizePanStart, resizePanEnd }));
   assert.ok(Math.abs(resizePanEnd.screenY - resizePanStart.screenY - 30) < 0.1, JSON.stringify({ resizePanStart, resizePanEnd }));
   cases.push("pan takes over a pending window resize with exact pointer displacement");
+  await checkObjectLists(page);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ cases, errors, zoomResize, panBeforeResize, panAfterResize, resizeZoom, resizePanStart, resizePanEnd }));
 }, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_CHROMIUM_PATH });

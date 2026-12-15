@@ -168,6 +168,46 @@ test("AIG inspector preserves each duplicate slot and independent polarity/criti
   assert.match(edge, /data-aig-select="and:0"/);
 });
 
+test("AIG directional readers preserve edge identity, polarity, and the original combined archive offsets", () => {
+  const workspace = createWorkspace(220);
+  workspace.visibleEdgeIds = new Set(["edge:0"]);
+  const lists = [];
+  for (const connectionDirection of ["all", "fanin", "fanout"]) {
+    const markup = renderAigInspector(workspace, { lists, selectedId: "and:0", connectionDirection, page: 1 });
+    assert.doesNotMatch(markup, /data-aig-page|<tr>/);
+    assert.match(markup, new RegExp(`data-aig-connection-direction="${connectionDirection}" aria-pressed="true"`));
+  }
+  const [all, incoming, outgoing] = lists;
+  assert.deepEqual(lists.map(({ count, page, archiveOffset }) => [count, page, archiveOffset]),
+    [[223, 1, 0], [2, 0, 0], [221, 0, 2]]);
+  const keys = view => Array.from({ length: view.count }, (_, i) => view.keyAt(i));
+  assert.deepEqual(keys(all), [...keys(incoming), ...keys(outgoing)]);
+  assert.equal(new Set(keys(all)).size, 223);
+  assert.match(incoming.textAt(1), /slot 1 inverted/);
+  assert.match(incoming.renderRow(1), /outside Focused/);
+  assert.match(outgoing.textAt(220), /output_0219/);
+  assert.match(outgoing.renderRow(220), /data-aig-select="fanout:219"/);
+});
+
+test("the legacy Source page restores just one applicable group and retains every short-group record", () => {
+  for (const [sources, mappings] of [[205, 2], [2, 205], [205, 205]]) {
+    const workspace = createWorkspace();
+    const object = workspace.query.getObject("and:0");
+    object.sourceRefs = Array.from({ length: sources }, (_, i) => ({ id: "ref-" + i, label: "same", line: i + 1 }));
+    object.nameMappings = Array.from({ length: mappings }, (_, i) => ({ signalId: "n1", name: "alias-" + i, line: i + 1 }));
+    const lists = [];
+    renderAigInspector(workspace, { selectedId: object.id, tab: "source", page: 2, lists });
+    const [refs, names] = lists;
+    assert.deepEqual(lists.map(group => group.page), sources > 200 ? [2, 0] : [0, 2]);
+    assert.equal(refs.count, sources);
+    assert.equal(names.count, mappings);
+    assert.notEqual(refs.keyAt(0), refs.keyAt(1));
+    assert.notEqual(names.keyAt(0), names.keyAt(1));
+    assert.match(refs.renderRow(1), /data-aig-copy="ref-1"/);
+    assert.match(names.renderRow(1), /data-aig-copy="alias-1"/);
+  }
+});
+
 test("AIG inspector renders bounded connections, full source aliases, analysis and missing selection", () => {
   const workspace = createWorkspace(220);
   const first = renderAigInspector(workspace, { selectedId: "and:0" });
@@ -216,7 +256,7 @@ test("AIG edge source details distinguish original literal polarity from alias-n
   assert.doesNotMatch(nodeSource, /Source edge polarity/);
 });
 
-test("BLIF Names navigation paginates, filters, escapes design names and retains outside-Focused mappings", () => {
+test("BLIF Names exposes the full ordered mapping index, filters, escapes design names and retains outside-Focused mappings", () => {
   const signals = Array.from({ length: 120 }, (_, index) => `n${index}`);
   const comments = signals.map((id) => `# ${id} top/cell[${id}]<&"`);
   const imported = importAigSource(comments.concat([".model mapped", ".inputs " + signals.join(" "),
@@ -226,12 +266,21 @@ test("BLIF Names navigation paginates, filters, escapes design names and retains
   const options = { tab: "names" };
   const first = renderAigNavigator(workspace, options);
   assert.equal((first.match(/data-aig-select=/g) || []).length, AIG_PANEL_PAGE_SIZE);
-  assert.match(first, /Page 1 \/ 2/);
+  assert.doesNotMatch(first, /data-aig-page/);
   assert.match(first, /121 mappings/);
   assert.match(first, /outside Focused/);
   const last = renderAigNavigator(workspace, { ...options, page: 1 });
   assert.equal((last.match(/data-aig-select=/g) || []).length, 21);
   const filtered = renderAigNavigator(workspace, { ...options, nameQuery: "CELL[N0]" });
+  const lists = [];
+  renderAigNavigator(workspace, { ...options, nameQuery: "TOP CELL[N119]", lists });
+  const [matches] = lists;
+  assert.equal(matches.count, 1);
+  assert.equal(matches.maxNumber, 121);
+  const original = model.nameMappings.findIndex(row => row.signalId === "n119") + 1;
+  assert.equal(matches.rowNumber(0), original);
+  assert.equal(matches.findNumber(original), 0);
+  assert.equal(matches.findNumber(1), -1);
   assert.match(filtered, /2 mappings/);
   assert.match(filtered, /data-aig-copy="top\/cell\[n0\]&lt;&amp;&quot;"/);
   assert.match(filtered, /Output port/);

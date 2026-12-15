@@ -50,7 +50,8 @@ test("AIG Connections, CI fields and Source keep separate pages across clicks, u
   function show(tab, page) {
     panelEvent({ aigInspectorTab: tab });
     const html = renderAigInspector(workspace, { selectedId, ...panels.inspector });
-    assert.match(html, new RegExp(`data-current-page="${page}" data-page-count="3"`), tab);
+    assert.equal(panels.inspector.page, page - 1, tab);
+    assert.doesNotMatch(html, /data-aig-page/);
     return html;
   }
   show("connections", 1);

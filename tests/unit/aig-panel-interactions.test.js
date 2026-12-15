@@ -56,19 +56,15 @@ test("panel redraw preserves activated tabs, selected objects and filter carets"
   }
 });
 
-test("panel pager focus follows the same direction and moves to the enabled button at a boundary", () => {
+test("changing direction keeps the chosen control focused and resets the old list offset", () => {
   const f = fixture();
-  const pager = (page, last = false) => [
-    { disabled: page === 0, dataset: { aigPage: String(page - 1), aigPageTarget: "navigator" } },
-    { disabled: last, dataset: { aigPage: String(page + 1), aigPageTarget: "navigator" } }
-  ];
-  f.controller.render({ navigator: pager(0), inspector: [] });
-  f.navigatorHost.querySelectorAll("controls")[1].focus();
-  f.controller.render({ navigator: pager(1), inspector: [] });
-  assert.equal(f.document.activeElement.dataset.aigPage, "2");
-  f.controller.render({ navigator: pager(2, true), inspector: [] });
-  assert.equal(f.document.activeElement.dataset.aigPage, "1");
-  assert.equal(f.document.activeElement.disabled, false);
+  const inspector = ["all", "fanin", "fanout"].map(aigConnectionDirection => ({ dataset: { aigConnectionDirection } }));
+  f.controller.render({ inspector, target: { direction: "all" } });
+  f.inspectorHost.scrollTop = 5000;
+  f.inspectorHost.querySelectorAll("controls")[1].focus();
+  f.controller.render({ inspector, target: { direction: "fanin" } });
+  assert.equal(f.document.activeElement.dataset.aigConnectionDirection, "fanin");
+  assert.equal(f.inspectorHost.scrollTop, 0);
 });
 
 test("show-selection focus follows its revealed object and removed inspector controls fall back to its active tab", () => {

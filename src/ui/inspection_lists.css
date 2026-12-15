@@ -1,11 +1,19 @@
 /* Inspector list windows share the panel's scrollport. Keep long, escaped
    names readable when the two narrowest docks are used. */
 :is(#selectionDetails, #moduleAttributes) [data-continuous-list] { min-width: 0; overflow-anchor: none; }
+#selectionDetails:has([data-continuous-list]) { contain: layout paint; }
 #selectionDetails:has([data-continuous-list]) .inspector-object-header {
   box-shadow: 0 -12px var(--ui-surface), 0 6px var(--ui-surface);
 }
 #selectionDetails[data-analysis-result] .inspector-tabs { box-shadow: 0 -12px var(--ui-surface); }
 #selectionDetails :is(.list-foot,.list-note) { box-shadow: 0 12px var(--ui-surface); }
+/* Leave at least one usable row between the sticky table and its footer
+   on short displays. The summary remains scrollable to read every field. */
+@media (max-height: 700px) {
+  #selectionDetails:has([data-continuous-list]) .inspector-object-header {
+    max-height: clamp(54px, 100vh - 540px, 145px);
+  }
+}
 #selectionDetails [data-continuous-list] .connection-table { table-layout: fixed; width: 100%; }
 #selectionDetails [data-continuous-list] .connection-table :is(td, th, code) { white-space: normal; overflow-wrap: anywhere; }
 #selectionDetails [data-continuous-list] .connection-table code { white-space: break-spaces; }

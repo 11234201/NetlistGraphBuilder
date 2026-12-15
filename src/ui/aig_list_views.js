@@ -1,4 +1,43 @@
 import { mountContinuousList } from "./continuous_list.js";
+import { registerDisclosureProvider, registerListProvider } from "./list_registry.js";
+
+// A folded field table has no mounted rows. Its existing Inspector command
+// expands the section synchronously and continues against the real list.
+function bindFields(container, list, mark, position) {
+  const section = container.closest("[data-aig-ci-input]");
+  const toggle = section.querySelector("[data-aig-ci-toggle]");
+  const setOpen = open => { if (section.isConnected && open === list.folded) toggle.click(); };
+  const disclosure = registerDisclosureProvider(section, () => [{ ref: "aigCiFields", open: !list.folded, setOpen }]);
+  const pages = mark.pages ?? Math.ceil(list.count / list.pageSize);
+  const page = Math.min(pages, (mark.page ?? list.page ?? 0) + 1);
+  const provider = list.folded && registerListProvider(section, () => [{ ref: list.ref, page, pages,
+    openPage(number) {
+      if (!section.isConnected) return;
+      setOpen(true);
+      position(list.id, { page: number });
+    }
+  }]);
+  return () => { disclosure(); if (provider) provider(); };
+}
+
+// Legacy Source queries use the longer of two independent groups. A request
+// for a page the active group lacks can still be answered by its sibling.
+function bindSources(host, entries, anchor) {
+  let active = anchor || entries[0];
+  const section = host.querySelector('[data-aig-inspector-content="source"]');
+  const remove = registerListProvider(section, () => [{
+    ref: "inspector", page: active.controller.page, pages: Math.max(...entries.map(item => item.controller.pages)),
+    openPage(number) {
+      if (active.controller.pages < number) active = entries.find(item => item.controller.pages >= number);
+      active.controller.openPage(number);
+    }
+  }]);
+  entries[0].dispose = remove;
+  for (const entry of entries) {
+    entry.activate = () => { active = entry; };
+    entry.active = () => active === entry;
+  }
+}
 
 // These bookmarks stay in the mounted workbench. Only the logical page is
 // projected back to the existing panel fields for an eventual archive.
@@ -15,7 +54,7 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
     let mark = bookmarks.get(list.id);
     if (!mark || mark.criteria !== list.criteria) {
       const owner = list.related ? (target.resultId ? "resultId" : "objectId")
-        : list.ref === "analysis-details" ? "resultId" : null;
+        : list.ref === "analysis-details" ? "resultId" : list.owner;
       const state = list.ref === "analysis-results" && mark ? { query: mark.state.query } : {};
       mark = { criteria: list.criteria, filter: list.filter, state, owner,
         analysis: list.ref.startsWith("analysis-"), scope: target.scope };
@@ -30,11 +69,12 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
   }
 
   function projectPage(list, mark, page) {
-    const { analysis, navigator } = readPanels();
+    const { analysis, navigator, inspector } = readPanels();
     // Built-in text filters are transient. The old archive always refers
     // to the unfiltered sequence, unlike the UI command's current page.
-    const original = Math.floor(mark.state.index / list.pageSize);
+    const original = Math.floor((mark.state.index + (list.archiveOffset || 0)) / list.pageSize);
     if (list.ref === "navigator") navigator.page = page;
+    else if (list.ref === "inspector") inspector.page = original;
     else if (list.ref === "analysis-results") analysis.page = original;
     else if (list.ref === "analysis-details") {
       if (analysis.detailSection && analysis.detailSection !== list.section) {
@@ -46,23 +86,37 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
     }
   }
 
-  function position(id, { page, index, key, focus = false } = {}) {
+  function position(id, { page, index, key, resume, focus = false } = {}) {
     const current = mounted.get(id);
-    if (!current) return;
+    if (!current?.controller) return;
+    current.activate?.();
+    if (resume) {
+      if (current.mark.empty) {
+        const filter = current.container.querySelector("[data-list-filter]");
+        filter?.scrollIntoView({ block: "center" });
+        filter?.focus({ preventScroll: true });
+        return;
+      }
+      index = current.mark.state.index ?? 0;
+    }
     if (page != null) return current.controller.openPage(page);
     const target = key === undefined ? index ?? current.list.selectedIndex : current.list.findKey?.(key);
     if (target >= 0) current.controller.goTo(target, { focus });
   }
   function attach(host, lists, target) {
-    const entries = lists.map(list => ({ list, mark: bookmark(list, target) }));
+    const entries = lists.map(list => ({ host, list, mark: bookmark(list, target) }));
     // Sibling sections share one scrollport. Only its last visible anchor
     // may move the viewport, including when a union adds new related rows.
-    const anchor = entries.find(({ mark }) => (!mark.owner || mark.visible) && mark.state.index > 0) ??
-      entries.find(({ list, mark }) => list.page > 0 && mark.state.index == null);
-    for (const { list, mark } of entries) {
+    const anchor = entries.find(({ list, mark }) => !list.folded && (!mark.owner || mark.visible) && mark.state.index > 0) ??
+      entries.find(({ list, mark }) => !list.folded && list.page > 0 && mark.state.index == null);
+    if (entries[0]?.list.sourceGroup) bindSources(host, entries, anchor);
+    for (const record of entries) {
+      const { list, mark } = record;
       const container = host.querySelector(`[data-aig-list="${list.id}"]`);
-      const record = { host, list };
+      record.container = container;
       mounted.set(list.id, record);
+      if (list.disclosure) record.dispose = bindFields(container, list, mark, position);
+      if (list.folded) continue;
       function onError({ error, start, end }) {
         if (mounted.get(list.id) !== record || mark.failed) return;
         mark.failed = true;
@@ -70,10 +124,21 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
           objectId: target.objectId, resultId: target.resultId });
       }
       record.controller = mountContinuousList(container, {
-        ...list, state: mark.state, onError, restore: anchor?.list === list,
-        onRange({ start, total }) { mark.failed = false; mark.visible = start > 0 && start < total; },
+        ...list, ref: list.sourceGroup ? undefined : list.ref, state: mark.state, onError, restore: anchor === record,
+        onRange({ start, total }) {
+          mark.failed = false;
+          mark.visible = start > 0 && start < total;
+          mark.empty = !total;
+          mark.pages = Math.max(1, Math.ceil(total / list.pageSize));
+          if (record.activate && mark.visible && !record.active()) {
+            record.activate();
+            if (mark.state.index != null) projectPage(list, mark, mark.page);
+          }
+        },
         onPage(page) {
-          if (mounted.get(list.id) === record) projectPage(list, mark, page);
+          if (mounted.get(list.id) !== record) return;
+          mark.page = page;
+          if (!record.active || record.active()) projectPage(list, mark, page);
         },
         onMissingNumber(number) {
           clearFilter(list.filterField);
@@ -87,8 +152,10 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
     for (const [id, record] of mounted) {
       if (host && record.host !== host) continue;
       mounted.delete(id);
+      record.dispose?.();
       record.controller?.destroy();
     }
   }
-  return { prepare, attach, detach, position, reset() { detach(); bookmarks.clear(); } };
+  return { prepare, attach, detach, position, resetCi() { bookmarks.delete("ci-fields"); },
+    reset() { detach(); bookmarks.clear(); } };
 }

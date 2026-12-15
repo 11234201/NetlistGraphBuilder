@@ -32,3 +32,10 @@
 ### L3 补充复核
 
 - 9986b8b0 后复核重选时的展开状态，补齐 Pin mapping 的打开标志和短位表下远程对端的父键。inspector/l3-unit.log 151/151。同目录的 l3-*-final.log 覆盖连接、属性、列表失败、总线身份，全部退出 0。
+
+## L4 · AIG 普通对象及首批联验
+
+- 接续 200b683c。AIG Objects、Names、方向及端点、两组 Source、CI 原字段均使用真实列表。ui controls / ui page 仅读取登记的活动组，保留 Path 独立分派。登记服务覆盖未展开 CI 及独立来源组。保留 Slot 和端点两个动作，键盘定位优先聚焦对端。复核了 205 条冲突映射、206+1 与 2+205 两种来源、212 扇出、反相双槽、207 原字段、旧存档及替换 Level。
+- 真实抽屉检查发现 1024×600 时固定区覆盖正文，125% CSS 缩放时测量单位混用。限制短窗口的摘要高度，统一滚动与测量坐标，修复底部漏字。新增 [连续往返用例](../../tests/e2e/continuous_list_stability.mjs)，测 760、1024、1366、1440、1600、1920，Inspector 320/336/560。均能命中 100、201、206 行，另测 125% 下的 101 行。这里用 CSS zoom 模拟缩放，不代表操作系统缩放设置。
+- main/l4.stress5 在 1920×1080，560px Inspector，206 引脚加 21 个接收端。50 轮跳首尾、进入第 21 个目标、返回原行并切换两次页签。第 5、25、50 轮 GC 后均为 1 文档、14518 DOM 节点、292 监听，JS 堆约 12.33 / 12.54 / 12.12 MB。除前五轮，首行、尾行、打开、返回 P95 为 35.5 / 54.2 / 59.7 / 67.9 ms。减少重复样式写入并隔离绘制后，150 个帧间隔中位 16.7 ms、P95 33.4 ms，较初测 50 ms 改善，仍略超 33 ms 建议值，留到集成阶段复测。
+- main/l4.unit 431/431，aig/aig4.log 432/432。l4.browser、l4.final、l4.views、l4.scoped、l4.analysis、l4.remote（navigation,analysis）、l4.stress5、l4.attrs、l4.pins、l4.trace5 全部退出 0。pins.json 与 L0 一致。截图 main/dc_runs/continuous_lists/aig_{workspace,objects,connections}.png 和 main/dc_runs/list_trace/。远端本阶段仍用 L0 隔离底本，工作区同期有独立 LIM 系列提交，联测时再核对合并版本。

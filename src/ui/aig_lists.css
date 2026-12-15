@@ -46,3 +46,31 @@
 }
 [data-aig-list] .aig-analysis-list { margin: 0; }
 [data-aig-list] .aig-analysis-list > li[data-row-number] { margin: 0; padding-block: 3px; }
+
+#domainNavigator .aig-name-records, #domainInspector [data-aig-list] table {
+  table-layout: fixed;
+  min-width: 0;
+  max-width: 100%;
+}
+#domainNavigator .aig-name-records td { border-bottom: 1px solid var(--ui-border); }
+#domainNavigator .aig-name-records small { color: var(--ui-muted); font-size: 11px; }
+#domainNavigator .aig-name-records tr:has([aria-current="true"]) { background: var(--ui-accent-soft); }
+#domainInspector .aig-section-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 6px;
+}
+#domainInspector .aig-section-actions [aria-pressed="true"] { background: var(--ui-accent-soft); color: var(--ui-accent); }
+#domainInspector [data-aig-list] .aig-connections th:first-child { width: 7em; }
+#domainInspector [data-aig-list] .aig-connections td:first-child { white-space: normal; }
+#domainInspector [data-aig-list] .selection-link { max-width: 100%; overflow-wrap: anywhere; }
+#domainInspector [data-aig-inspector-content="source"] .aig-source-list > li[data-row-number] {
+  display: block;
+  border-bottom: 1px solid var(--ui-border);
+  padding-block: 7px;
+}
+#domainInspector [data-aig-list] .aig-ci-value { white-space: break-spaces; }
+/* The sticky footer sits above the Inspector's 10px bottom padding. */
+#domainInspector [data-aig-list] :is(.list-foot,.list-note) { box-shadow: 0 10px var(--ui-surface); }

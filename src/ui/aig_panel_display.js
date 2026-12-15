@@ -11,20 +11,11 @@ export function aigList(options, list) {
     options.lists.push({ pageSize, ...list });
     return `<div data-aig-list="${escapeAttr(list.id)}"></div>`;
   }
+  if (list.folded) return "";
   const { start, end } = analysisRange(count, page, pageSize);
   const rows = Array.from({ length: end - start }, (_, offset) => list.renderRow(start + offset)).join("");
   return `<${tag} class="${escapeAttr(className)}" data-aig-total="${count}">${header}` +
     (tag === "table" ? `<tbody>${rows}</tbody>` : rows) + `</${tag}>`;
-}
-
-export function aigPanelPage(count, requested, target, name, size = AIG_PANEL_PAGE_SIZE) {
-  const range = analysisRange(count, requested, size);
-  const { page, pages } = range;
-  if (!target || pages === 1) return { ...range, pager: "" };
-  const button = (text, next) => `<button type="button" data-aig-page="${next}" data-aig-page-target="${escapeAttr(target)}"${next < 0 || next >= pages ? " disabled" : ""}>${text}</button>`;
-  const pager = `<nav class="inspection-pager" aria-label="${escapeAttr(name || "AIG " + target)} pages" data-current-page="${page + 1}" data-page-count="${pages}">
-    ${button("Previous", page - 1)}<span>${name ? "" : "Page "}${page + 1} / ${pages}</span>${button("Next", page + 1)}</nav>`;
-  return { ...range, pager };
 }
 
 export function aigTabs(field, name, entries, current) {
@@ -38,23 +29,23 @@ export function aigFilter(name, label, entries, selected) {
     `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
 }
 
-function navigatorInputs(panel, { selectedId, structure, fanoutThreshold }) {
+function navigatorInputs(panel, { selectedId, structure, fanoutThreshold, mappingIndex }) {
   switch (panel.tab) {
     case "analysis": return [structure.query, structure.status, structure.error, structure.selectedId,
       structure.category, structure.type];
     case "objects": return [selectedId, fanoutThreshold, panel.type, panel.query, panel.analysisFilter, panel.sort];
-    case "names": return [panel.nameQuery, panel.page];
+    case "names": return [panel.nameQuery, selectedId, mappingIndex];
     case "path": return [];
     default: return [fanoutThreshold];
   }
 }
 
-function inspectorInputs(panel, { structure, fanoutThreshold }) {
+function inspectorInputs(panel, { structure, fanoutThreshold, connectionDirection }) {
   if (structure.selectedId) return [structure.query, structure.status, structure.detail, structure.detailStatus,
     structure.detailError, structure.detailSection];
-  if (panel.tab === "analysis") return [panel.tab, panel.page, panel.ciExpanded, fanoutThreshold,
+  if (panel.tab === "analysis") return [panel.tab, panel.ciExpanded, fanoutThreshold,
     structure.query, structure.status];
-  return [panel.tab, panel.page];
+  return [panel.tab, panel.tab === "connections" && connectionDirection];
 }
 
 export function createAigPanelDisplay(commit) {
@@ -80,6 +71,7 @@ export function createAigPanelDisplay(commit) {
       inspector: changed(detail, inspector) ? detail.markup.html : undefined,
       inspectorLists: detail.markup.lists,
       target: { objectId, resultId, scope: workspace.analysisScopeId, inspectorTab: details.tab,
+        direction: details.tab === "connections" ? options.connectionDirection : null,
         navigatorTab: nav.tab, category: nav.tab === "analysis" ? options.structure.category : null }
     });
     navigator = list;

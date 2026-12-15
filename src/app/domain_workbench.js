@@ -186,6 +186,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       workspace.presentation = { ...next, document: next.document.model };
       workspace.positionedNodes = new Map(next.geometry.nodes.map((node) => [node.id, node]));
       panels = normalizePanels(nextPanels, { resetCi: updatingLevels });
+      if (updatingLevels) shell.resetCi();
       if (!sameGraph) { switchShell(true); focused.reset(); }
       else if (scopeChanged || (!keepCurrentSelection && restore?.restoreSelection)) panels.analysis.selectedId = null;
       if (sameGraph && scopeChanged) {

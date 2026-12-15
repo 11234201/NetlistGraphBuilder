@@ -33,17 +33,27 @@ test("CI Inspector preserves ordered raw values and escaped prototype-like field
   assert.doesNotMatch(renderAigInspector(value, { selectedId: pi(value).id, tab: "source" }), /data-aig-ci-input/);
 });
 
-test("CI Inspector pages every imported field without truncating the source data", () => {
+test("a long CI table stays folded until requested and exposes every original field by index", () => {
   const names = ["ci", "newCiLv", ...Array.from({ length: 205 }, (_, i) => `metric${i}`)];
   const values = ["node_30", "2", ...Array.from({ length: 205 }, (_, i) => `value${i}`)];
   const value = workspace(`${names.join(",")}\n${values.join(",")}`);
   const selected = pi(value);
+  const lists = [];
+  const collapsed = renderAigInspector(value, { selectedId: selected.id, tab: "analysis" });
+  assert.doesNotMatch(collapsed, /scope="row"|data-aig-page/);
+  renderAigInspector(value, { selectedId: selected.id, tab: "analysis", lists, ciExpanded: true });
+  const [list] = lists;
+  assert.equal(list.count, 207);
+  assert.equal(list.folded, false);
+  assert.equal(list.keyAt(206), 206);
+  assert.match(list.textAt(206), /metric204 value204/);
+  assert.match(list.renderRow(206), /data-aig-ci-field="206"/);
   const rendered = [];
   for (let page = 0; page < 3; page++) {
-    const html = renderAigInspector(value, { selectedId: selected.id, tab: "analysis", page });
+    const html = renderAigInspector(value, { selectedId: selected.id, tab: "analysis", page, ciExpanded: true });
     const matches = [...html.matchAll(/scope="row">([^<]+)<\/th>/g)].map(match => match[1]);
     assert.ok(matches.length <= 100);
-    assert.match(html, new RegExp(`Page ${page + 1} / 3`));
+    assert.match(html, /data-aig-total="207"/);
     rendered.push(...matches);
   }
   assert.deepEqual(rendered, names);
