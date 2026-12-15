@@ -274,11 +274,16 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator("#aigFileInput").setInputFiles({ name: "scroll.blif", mimeType: "text/plain", buffer: Buffer.from(ports) });
     await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded scroll.blif"));
     await page.locator('[data-aig-nav-tab="objects"]').click();
-    const scrollBefore = await page.locator("#navigatorPanel").evaluate((panel) => { panel.scrollTop = 400; return panel.scrollTop; });
+    const objectWindow = page.locator('#domainNavigator [data-aig-nav-content="objects"] .aig-nav-scroll');
+    const scrollBefore = await objectWindow.evaluate(async panel => {
+      panel.scrollTop = 400;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return panel.scrollTop;
+    });
     assert.ok(scrollBefore > 0, "the fixture must exercise a scrolled sidebar");
     await page.evaluate(() => { window.__retainedNavigator = document.querySelector('[data-aig-filter="query"]'); });
     await switchStyle("standard");
-    assert.equal(await page.locator("#navigatorPanel").evaluate((panel) => panel.scrollTop), scrollBefore);
+    assert.equal(await objectWindow.evaluate(panel => panel.scrollTop), scrollBefore);
     assert.equal(await page.evaluate(() => window.__retainedNavigator.isConnected), true);
     cases.push("same-document layout preserves the navigator scroll position");
 

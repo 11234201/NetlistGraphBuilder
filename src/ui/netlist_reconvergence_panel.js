@@ -4,7 +4,8 @@ import { analysisRange, analysisStatusText, hasAnalysisResults } from "./analysi
 import { renderReconvergenceConnections } from "./netlist_reconvergence_connections.js";
 import { renderReconvergenceRegions } from "./netlist_reconvergence_regions.js";
 
-export const NETLIST_ANALYSIS_PAGE_SIZE = 12;
+import { attachResults, resultHost, NETLIST_ANALYSIS_PAGE_SIZE } from "./reconvergence_lists.js";
+export { NETLIST_ANALYSIS_PAGE_SIZE };
 const button = (action, label, disabled = false) =>
   `<button class="mini-button" type="button" data-recon-action="${h(action)}"${disabled ? " disabled" : ""}>${h(label)}</button>`;
 const select = (result, scope, selected) => `<button class="recon-result" type="button" data-recon-result="${h(result.id)}" aria-pressed="${result.id === selected}">
@@ -46,7 +47,6 @@ export function renderNetlistReconvergence({ panel, detail }, record, compare, s
   const summary = `${view}${context.unitId}${occurrence} · ${context.graph.view?.mode || "whole"}${context.graph.path ? " · Path" : ""} · ${scope.visibleCount} visible nodes`;
   const endpoints = result && `${label(scope, result.stemId)} → ${label(scope, result.mergeId)}`;
   const status = analysisStatusText(state.status);
-  const offPage = result && pages.list !== Math.floor(index / NETLIST_ANALYSIS_PAGE_SIZE);
   const count = settled ? " · " + results.length + (results.length === 1 ? " result" : " results") +
     (state.status === "partial" ? " found" : "") : "";
   renderReconvergenceRegions(panel, {
@@ -55,10 +55,17 @@ export function renderNetlistReconvergence({ panel, detail }, record, compare, s
     <div class="recon-status-row"><span role="status" data-recon-status="${h(state.status)}">${h(status)}${count}</span>
     ${state.status === "running" ? button("cancel", "Cancel") : button("run", "Run again")}</div>` +
       (state.error || reasons ? `<p class="recon-note">${h(state.error || reasons)}</p>` : ""),
-    actions: (result && !inspecting ? `<div class="recon-actions">Highlighted · ${h(endpoints)} ${button("clear", "Clear")}</div>` : "") +
-      (offPage ? button("reveal", "Show current result") : ""),
-    list: results.length ? page(results, pages.list, (item) => select(item, scope, selected), "list") :
+    actions: result && !inspecting ? `<div class="recon-actions">Highlighted · ${h(endpoints)} ${button("clear", "Clear")}</div>` : "",
+    list: results.length ? resultHost(panel, record, "list", results, item => select(item, scope, selected)) :
       settled ? "<p>No reconvergence found in the analyzed portion of this view.</p>" : ""
+  });
+  if (results.length) attachResults(panel, record, "list", results, {
+    label: "Results", placeholder: "Filter stem or merge…", selectedIndex: index, revealLabel: "Show current result",
+    render: item => select(item, scope, record.selected),
+    textAt: i => {
+      const { stemId, mergeId } = results[i];
+      return [label(scope, stemId), label(scope, mergeId), stemId, mergeId].join(" ");
+    }
   });
   if (!result || !inspecting) return renderRelated(detail, object);
 

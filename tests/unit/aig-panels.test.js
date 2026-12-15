@@ -45,7 +45,8 @@ test("AIG navigator escapes source names and defaults to bounded PI/PO browsing"
   assert.equal((objects.match(/data-aig-select=/g) || []).length, AIG_PANEL_PAGE_SIZE);
   assert.match(objects, /input&lt;&amp;&quot;雪/);
   assert.doesNotMatch(objects, /data-aig-select="and:0"/);
-  assert.match(objects, /Page 1 \/ 2/);
+  assert.match(objects, /132 objects/);
+  assert.doesNotMatch(objects, /data-aig-page/);
   const pathNav = renderAigNavigator(workspace, { tab: "path" });
   assert.match(pathNav, /data-aig-nav-tab="path"[^>]*aria-selected="true"/);
   assert.doesNotMatch(pathNav, /data-aig-nav-content=/);
@@ -84,14 +85,30 @@ test("AIG object and edge panels use topology levels for designs with input offs
   assert.match(analysis, /Target topology level<\/dt><dd><code>4/);
 });
 
-test("AIG navigator exposes a selected object on another page without changing the requested page", () => {
+test("AIG navigator provides the full object reader and an offscreen selection without stepping the camera", () => {
   const workspace = createWorkspace(230);
   const options = { tab: "objects", type: "po", query: "output_", sort: "name", page: 0, selectedId: "extra:229" };
-  const html = renderAigNavigator(workspace, options);
-  assert.match(html, /Current selection is on another page/);
-  assert.match(html, /data-aig-show-selection="extra:229"/);
-  assert.match(html, /Page 1 \/ 3/);
-  assert.doesNotMatch(html, /data-aig-select="extra:229"/);
+  const lists = [];
+  const html = renderAigNavigator(workspace, { ...options, lists });
+  assert.doesNotMatch(html, /data-aig-page|data-aig-select=/);
+  const [view] = lists;
+  assert.equal(view.count, 230);
+  assert.equal(view.page, 0);
+  assert.equal(view.selectedIndex, 229);
+  assert.equal(view.revealLabel, "Show selection");
+  assert.equal(view.maxNumber, 231);
+  assert.equal(view.findNumber(1), -1);
+  assert.match(view.renderRow(229), /data-aig-select="extra:229"[^>]*aria-current="true"/);
+  const searches = workspace.searches;
+  for (let i = 0; i < view.count; i++) {
+    assert.equal(view.keyAt(i), "extra:" + i);
+    assert.equal(view.rowNumber(i), i + 2);
+    assert.equal(view.findNumber(i + 2), i);
+    assert.match(view.renderRow(i), new RegExp(`data-aig-select="extra:${i}"`));
+  }
+  assert.equal(workspace.searches, searches);
+  renderAigNavigator(workspace, { tab: "objects", type: "pi", query: "input" });
+  assert.equal(view.keyAt(0), "extra:0", "a newer projection cannot retarget mounted rows");
 });
 
 test("revealing an off-page selection preserves filters and sort and reuses cached positions", () => {
@@ -103,7 +120,7 @@ test("revealing an off-page selection preserves filters and sort and reuses cach
   const html = renderAigNavigator(workspace, { ...revealed, selectedId: "extra:229" });
   assert.match(html, /data-aig-select="extra:229"[^>]*aria-current="true"/);
   assert.doesNotMatch(html, /data-aig-show-selection/);
-  assert.equal(workspace.searches, 1, "finding the selection page reuses the filtered/sorted index");
+  assert.equal(workspace.searches, 2, "one base index and one text search, no scan on reveal");
 });
 
 test("revealing a filtered-out selection clears excluding filters and opens its actual page", () => {
@@ -116,7 +133,15 @@ test("revealing a filtered-out selection clears excluding filters and opens its 
   const html = renderAigNavigator(workspace, { ...revealed, selectedId: "extra:229" });
   assert.match(html, /data-aig-select="extra:229"[^>]*aria-current="true"/);
   assert.doesNotMatch(html, /data-aig-show-selection/);
-  assert.equal(workspace.searches, 2, "only clearing the filters builds a new result index");
+  assert.equal(workspace.searches, 3, "only clearing the filters builds a new result index");
+});
+
+test("AIG reveal only relaxes filters excluding the selected node", () => {
+  const workspace = createWorkspace(230);
+  const options = { tab: "objects", type: "po", query: "no match", analysisFilter: "all", sort: "name" };
+  assert.deepEqual(revealAigNavigatorSelection(workspace, options, "extra:229"), { ...options, query: "", page: 2 });
+  assert.deepEqual(revealAigNavigatorSelection(workspace, { ...options, type: "pi", query: "output_" }, "extra:229"),
+    { ...options, type: "all", query: "output_", page: 2 });
 });
 
 test("revealing selection uses the active fanout threshold without storing it in panel filters", () => {

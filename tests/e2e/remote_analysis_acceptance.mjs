@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {readFile, writeFile} from "node:fs/promises";
 
 // The caller supplies the launcher-specific CLI. This suite observes each
 // change independently through the real browser, including exported downloads.
@@ -17,6 +17,18 @@ export async function verifyAnalysisAcceptance({run,page,root,outputDir}) {
     boundary.add(argv.slice(0,2).join(" "));
     return result.error.code;
   }
+  const many = outputDir + "/navigator.blif";
+  const names = Array.from({length:200}, (_, i) => "pin_" + String(i).padStart(3,"0"));
+  await writeFile(many, [".model list", ".inputs " + names.join(" "), ".outputs q", ".names pin_000 q", "1 1", ".end"].join("\n"));
+  await ok("aig","open",many);
+  await ok("ui","panel","navigator","open");
+  await ok("ui","tab","navigator","objects");
+  assert.deepEqual(await ok("ui","page","navigator","3"), {list:"navigator", page:3});
+  assert.equal((await ok("ui","controls")).find(item => item.ref === "navigator" && item.command === "ui page").page, 3);
+  assert.equal(await fails("ui","page","navigator","4"), "PAGE_OUT_OF_RANGE");
+  const tail = await ok("aig","objects","--type","ports","--page-number","3");
+  assert.equal(tail.entries.length, 1);
+  assert.equal(await page.locator('#domainNavigator [data-list-index="200"] [data-aig-select]').getAttribute("data-aig-select"), tail.entries[0].id);
   await ok("aig","open",root + "/examples/aig_mapped_names.blif");
   await ok("path","open");
   const find = await ok("path","find","n0");

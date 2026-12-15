@@ -6,7 +6,7 @@ const blockTypes = {all:"all",xor:"xor",xor2:"xor",xnor:"xnor",xnor2:"xnor",mux:
 const overlays = {critical:"critical",fanout:"fanout","block-labels":"structureLabels","dim-outside":"structureDim"};
 
 export function createAigInspectionCommands({read, readPanels, selectedId, policy, changePresentation,
-    changeStyle, panelEvent, structure, renderPanels, syncControls, persist}) {
+    changeStyle, panelEvent, structure, renderPanels, positionList, syncControls, persist}) {
   return async ({name,args,opts}) => {
     const workspace = demand(read(), "DOMAIN_MISMATCH", "Open an AIG first");
     const owner = workspace.document;
@@ -45,7 +45,10 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
       const next = {...panels.navigator,...values,tab,page:requested - 1,fanoutThreshold:policy().fanoutThreshold};
       const result = readAigNavigatorPage(workspace.presentation,next);
       demand(result.page === requested,"PAGE_OUT_OF_RANGE","Navigator page is out of range");
-      Object.assign(panels.navigator,values,{tab,page:requested - 1}); render();
+      Object.assign(panels.navigator,values,{tab,page:requested - 1});
+      renderPanels();
+      positionList?.(tab, { page: requested });
+      persist();
       return result;
     }
     if (name === "aig reveal-selection") {

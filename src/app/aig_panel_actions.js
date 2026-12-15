@@ -4,7 +4,7 @@ import { selectAigInspectorTab } from "./aig_panel_state.js";
 
 // The delegated buttons and remote "ui page" share the same list owner.
 export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThreshold, readClipboard,
-  structureAction, renderPanels, persist, select, selectedId, setStatus, diagnostics }) {
+  structureAction, renderPanels, positionList, persist, select, selectedId, setStatus, diagnostics }) {
   let latestCopy = 0;
   async function copySourceText(workspace, text, fieldIndex) {
     const ticket = ++latestCopy;
@@ -34,7 +34,10 @@ export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThr
     if (structureAction(data)) return;
     if (data.aigSelect) return select(data.aigSelect);
     if (data.aigCopy !== undefined) return copySourceText(workspace, data.aigCopy, data.aigCiField);
-    if (data.aigNavTab) panels.navigator.tab = data.aigNavTab;
+    if (data.aigNavTab) {
+      if (panels.navigator.tab !== data.aigNavTab) panels.navigator.page = 0;
+      panels.navigator.tab = data.aigNavTab;
+    }
     else if (data.aigInspectorTab) panels.inspector = selectAigInspectorTab(panels.inspector, data.aigInspectorTab);
     else if (data.aigCiToggle !== undefined) panels.inspector.ciExpanded = !panels.inspector.ciExpanded;
     else if (data.aigPage !== undefined) {
@@ -44,9 +47,9 @@ export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThr
       if (target === "inspector" && panels.inspector.tab === "analysis") panels.inspector.ciExpanded = true;
     } else if (data.aigShowSelection) {
       panels.navigator = revealAigNavigatorSelection(workspace.presentation, panels.navigator, data.aigShowSelection, readFanoutThreshold());
-      select(data.aigShowSelection);
     } else return;
     renderPanels();
+    if (data.aigShowSelection) positionList?.("objects", { focus: true });
     persist();
   };
 }

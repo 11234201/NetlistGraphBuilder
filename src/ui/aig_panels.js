@@ -1,6 +1,6 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
-import { AIG_PANEL_PAGE_SIZE, aigFilter, aigPanelPage, aigTabs } from "./aig_panel_display.js";
+import { AIG_PANEL_PAGE_SIZE, aigFilter, aigList, aigPanelPage, aigTabs } from "./aig_panel_display.js";
 import { renderAigStructureNavigator, renderAigStructureInspector, renderAigStructureMembership } from "./aig_structure_panels.js";
 
 export { AIG_PANEL_PAGE_SIZE };
@@ -48,10 +48,13 @@ export function renderAigInspector(workspace, options = {}) {
 
 export function revealAigNavigatorSelection(workspace, options, selectedId, fanoutThreshold = options?.fanoutThreshold) {
   let next = { ...options, tab: "objects" };
-  let { context } = getObjectView(workspace, { ...next, fanoutThreshold });
+  let { context, type, analysisFilter, threshold } = getObjectView(workspace, { ...next, fanoutThreshold });
   if (!context.query.nodeById.has(selectedId)) return next;
   if (!context.objectPositions.has(selectedId)) {
-    next = { ...next, type: "all", query: "", analysisFilter: "all" };
+    const node = context.query.nodeById.get(selectedId);
+    if (!matchesType(type, node.kind)) next.type = "all";
+    if (!matchesAnalysis(workspace, analysisFilter, threshold, node)) next.analysisFilter = "all";
+    if (next.query && !context.matchingIds.has(selectedId)) next.query = "";
     ({ context } = getObjectView(workspace, { ...next, fanoutThreshold }));
   }
   return { ...next, page: Math.floor(context.objectPositions.get(selectedId) / AIG_PANEL_PAGE_SIZE) };
@@ -93,6 +96,11 @@ function renderDesign(workspace, options) {
   ])}</dl>`;
 }
 
+const matchesType = (type, kind) => type === "all" || type === kind || type === "ports" && ["pi", "po"].includes(kind);
+const matchesAnalysis = (workspace, filter, threshold, entry) =>
+  (filter !== "critical" || workspace.query.criticalNodes.has(entry.id)) &&
+  (filter !== "fanout" || (workspace.document.analysis.fanout[entry.id] || 0) >= threshold);
+
 function getObjectView(workspace, options) {
   const context = getIndexes(workspace);
   const { analysis } = workspace.document;
@@ -101,18 +109,27 @@ function getObjectView(workspace, options) {
   const analysisFilter = ["critical", "fanout"].includes(options.analysisFilter) ? options.analysisFilter : "all";
   const sort = ["depth", "fanout"].includes(options.sort) ? options.sort : "name";
   const threshold = thresholdOf(options);
-  const key = JSON.stringify([type, query, analysisFilter, sort, threshold]);
+  const baseKey = JSON.stringify([type, analysisFilter, sort, threshold]);
+  const key = JSON.stringify([baseKey, query]);
   if (key !== context.objectsKey) {
-    context.objects = workspace.search(query, Number.MAX_SAFE_INTEGER).filter((entry) => {
-      return (type === "all" || type === "ports" && ["pi", "po"].includes(entry.kind) || type === entry.kind)
-        && (analysisFilter !== "critical" || context.query.criticalNodes.has(entry.id))
-        && (analysisFilter !== "fanout" || (analysis.fanout[entry.id] || 0) >= threshold);
-    }).sort((left, right) => {
+    const compare = (left, right) => {
       const difference = sort === "depth" ? context.query.nodeById.get(right.id).level - context.query.nodeById.get(left.id).level
         : sort === "fanout" ? (analysis.fanout[right.id] || 0) - (analysis.fanout[left.id] || 0) : 0;
       return difference || compareText(left.label, right.label) || compareText(left.id, right.id);
-    });
-    context.objectPositions = new Map(context.objects.map(({ id }, index) => [id, index]));
+    };
+    const positions = rows => new Map(rows.map(({ id }, index) => [id, index]));
+    // The existing search can change a display label to a matched alias. Keep
+    // its sort order and use the unfiltered identity index for the # column.
+    if (baseKey !== context.baseKey) {
+      context.base = workspace.search("", Number.MAX_SAFE_INTEGER).filter(entry =>
+        matchesType(type, entry.kind) && matchesAnalysis(workspace, analysisFilter, threshold, entry)).sort(compare);
+      context.basePositions = positions(context.base);
+      context.baseKey = baseKey;
+    }
+    const matches = query ? workspace.search(query, Number.MAX_SAFE_INTEGER) : null;
+    context.matchingIds = matches && new Set(matches.map(entry => entry.id));
+    context.objects = matches ? matches.filter(entry => context.basePositions.has(entry.id)).sort(compare) : context.base;
+    context.objectPositions = matches ? positions(context.objects) : context.basePositions;
     context.objectsKey = key;
   }
   return { context, type, query, analysisFilter, sort, threshold };
@@ -121,26 +138,35 @@ function getObjectView(workspace, options) {
 function renderObjects(workspace, options) {
   const { context, type, query, analysisFilter, sort, threshold } = getObjectView(workspace, options);
   const { analysis, levelFile } = workspace.document;
-  const { pager, start, end } = aigPanelPage(context.objects.length, options.page, "navigator");
+  const { objects, base, objectPositions, basePositions } = context;
   const selected = context.query.nodeById.get(options.selectedId);
-  const selectedPosition = context.objectPositions.get(selected?.id);
+  const selectedPosition = objectPositions.get(selected?.id);
   const excluded = selected && selectedPosition === undefined;
-  const offPage = selected && !excluded && (selectedPosition < start || selectedPosition >= end);
-  const rows = context.objects.slice(start, end).map((entry) => {
+  function renderObject(index) {
+    const entry = objects[index];
     const node = context.query.nodeById.get(entry.id);
     const current = entry.id === options.selectedId;
     return `<li><button type="button" class="module-hierarchy-link${current ? " is-current" : ""}" data-aig-select="${escapeAttr(entry.id)}" title="${escapeAttr(entry.label)}"${current ? ' aria-current="true"' : ""}>
       <span>${escapeHtml(entry.label)}</span> <small>${entry.detail ? escapeHtml(entry.detail) + " · " : ""}${escapeHtml(kindLabel(entry.kind))} · ${levelFile ? "topology level" : "depth"} ${escapeHtml(node.level)} · fanout ${escapeHtml(analysis.fanout[entry.id] || 0)}${outsideScope(workspace.visibleNodeIds, node.id, workspace.path?.nodeIds)}</small>
     </button></li>`;
-  }).join("");
+  }
+  const rows = aigList(options, {
+    id: "objects", ref: "navigator", label: "Objects", page: options.page,
+    tag: "ul", className: "module-hierarchy-tree aig-object-list", estimate: 44,
+    count: objects.length, keyAt: i => objects[i].id, renderRow: renderObject,
+    selectedIndex: selectedPosition ?? -1, revealLabel: "Show selection",
+    criteria: context.baseKey, filter: query, filterField: "query",
+    maxNumber: base.length, rowNumber: i => basePositions.get(objects[i].id) + 1,
+    findNumber: n => objectPositions.get(base[n - 1]?.id) ?? -1
+  });
   return `<div class="aig-object-filters">
     <label>Name or source ID <input type="search" data-aig-filter="query" value="${escapeAttr(query)}" autocomplete="off"></label>
     ${aigFilter("type", "Type", [["ports", "Inputs / outputs"], ["all", "All objects"], ["pi", "Inputs"], ["po", "Outputs"], ["and", "AND"], ["constant", "Constants"]], type)}
     ${aigFilter("analysisFilter", "Analysis", [["all", "All"], ["critical", "Critical path"], ["fanout", `Fanout ≥ ${threshold}`]], analysisFilter)}
     ${aigFilter("sort", "Sort", [["name", "Name"], ["depth", levelFile ? "Topology level (highest first)" : "Depth (highest first)"], ["fanout", "Fanout (highest first)"]], sort)}
-  </div>${excluded || offPage ? `<p class="details-empty">${excluded ? "Current selection is outside the filter." : "Current selection is on another page."} <button type="button" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
-  <p>${context.objects.length} objects</p><ul class="module-hierarchy-tree aig-object-list">${rows}</ul>
-  ${context.objects.length ? pager : '<p class="details-empty">No matching objects.</p>'}`;
+    ${excluded ? `<p class="details-empty">Current selection is outside the filter. <button type="button" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
+    <p>${objects.length} objects${query ? ' of ' + base.length + ' <button type="button" class="selection-link" data-aig-clear="query">Clear filter</button>' : ""}</p>
+  </div><div class="aig-nav-scroll">${objects.length ? "" : '<p class="details-empty">No matching objects.</p>'}${rows}</div>`;
 }
 
 function outsideScope(visible, id, path) {

@@ -63,7 +63,11 @@ await runBrowserTest(async ({ browser, url }) => {
       await page.waitForFunction(() => /Connections between endpoints\s*complete/i.test(
         document.querySelector("#netlistAnalysisDetail")?.textContent));
       await settle();
-      assert.equal(await selectedId(), expected);
+      if (await nav.isVisible()) assert.equal(await selectedId(), expected);
+      else {
+        assert.equal(await results.count(), 0, "Hidden drawers release their rows");
+        assert.equal(JSON.parse(await detail.getAttribute("data-result-key"))[1], expected);
+      }
       assert.equal(await detail.locator("[data-path-branch]:visible").count(), 2);
       return expected;
     };
@@ -143,25 +147,28 @@ await runBrowserTest(async ({ browser, url }) => {
 
   await scenario(many, "inv0", 1600, 680, async ({ page, q, nav, inspector, detail, action, object, results, result, selectedId, summary, settle }) => {
     const svg = await q("#schematicMount svg").elementHandle();
-    assert.equal(await results.count(), 12);
-    await action("list+").press("Enter");
+    const filter = nav.locator("[data-list-filter]");
+    await filter.fill("merge12");
+    assert.equal(await results.count(), 1);
+    await filter.press("Escape");
+    await results.first().press("End");
     await settle();
-    const listPage = () => nav.locator('[data-recon-page="list"]').getAttribute("data-current-page");
-    assert.equal(await listPage(), "2");
-    assert.ok(await action("list-").evaluate(el => el === document.activeElement));
-    await action("list-").click();
+    const last = nav.locator('[data-list-index="12"]');
+    assert.ok(await last.evaluate(el => el === document.activeElement));
+    assert.equal(await nav.locator('[data-recon-result][aria-pressed=true]').count(), 0);
+    await last.press("Home");
     await object("input:s");
     await inspector.locator('[data-inspector-tab="analysis"]').click();
     await action("related+").click();
     const id = await result(inspector.locator("[data-recon-result]:visible"));
     await settle();
-    assert.equal(await listPage(), "2");
     assert.equal(await selectedId(), id);
-    await action("list-").click();
+    await filter.fill("missing");
+    assert.equal(await results.count(), 0);
     await nav.getByRole("button", { name: /show current result/i }).click();
     await settle();
     assert.equal(await selectedId(), id);
-    await action("list-").click();
+    await last.press("Home");
     await result(results.first());
     await inspector.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await settle();
@@ -179,8 +186,9 @@ await runBrowserTest(async ({ browser, url }) => {
   });
 
   await scenario(many, "inv0", 1024, 600, async ({ q, page, results, result, action, settle }) => {
-    const row = results.last();
-    await row.scrollIntoViewIfNeeded();
+    await results.first().press("End");
+    const row = q('#netlistAnalysis [data-list-index="12"]');
+    await settle();
     const scroll = () => q("#navigatorPanel").evaluate(el => el.scrollTop);
     const original = await scroll();
     await result(row);
@@ -191,7 +199,10 @@ await runBrowserTest(async ({ browser, url }) => {
     await action("clear").click();
     await settle();
     assert.ok(await q("#navigatorPanel").isVisible());
-    assert.ok(await row.evaluate(el => el === document.activeElement));
+    assert.ok(await row.evaluate(el => el === document.activeElement), JSON.stringify(await page.evaluate(() => ({
+      focus: document.activeElement.outerHTML.slice(0,200), scroll: document.querySelector("#navigatorPanel").scrollTop,
+      rows: [...document.querySelectorAll("#netlistAnalysis [data-recon-result]")].map(r => r.dataset.listIndex)
+    }))));
     assert.equal(await scroll(), original);
   });
 

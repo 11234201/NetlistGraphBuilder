@@ -1,0 +1,55 @@
+/* The containing panel is the vertical scrollport for every section. */
+[data-continuous-list] { min-width: 0; overflow-anchor: none; --list-top: 0px; }
+:is(#navigatorPanel, #domainInspector, #selectionDetails, .path-editor):has([data-continuous-list]) {
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.list-tools, .list-foot, .list-note {
+  position: sticky;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px 0;
+  background: var(--ui-surface);
+  font-size: 11px;
+  line-height: 1.4;
+  z-index: 2;
+}
+.list-tools { top: var(--list-top); }
+.list-tools:not(:has(input,button:not([hidden]))) { display: none; }
+.list-foot, .list-note { bottom: 0; border-top: 1px solid var(--ui-border); color: var(--ui-muted); }
+.list-note { color: #864800; z-index: 3; }
+.list-foot { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.list-foot label { display: inline-flex; gap: 4px; align-items: center; }
+.list-tools input, .list-foot input {
+  min-width: 0; width: 52px; height: 26px; border: 1px solid var(--ui-border);
+  background: #fff; padding: 2px 6px; border-radius: 4px; font: inherit; color: var(--text);
+}
+.list-tools [data-list-filter] { flex: 1 1 90px; font-size: 12px; }
+.list-tools button, .list-note button {
+  min-height: 25px; padding: 2px 5px; border: 1px solid var(--ui-border);
+  color: var(--ui-accent); font: inherit; background: var(--ui-accent-soft); border-radius: 4px; cursor: pointer;
+}
+[data-continuous-list] :is(.list-tools,.list-foot,.list-note,.list-tools button,.list-note button,.list-empty)[hidden] { display: none; }
+.list-empty { padding-block: 4px; font-size: 12px; color: var(--ui-muted); }
+.list-box { min-width: 0; }
+.list-box.list-wide { overflow-x: auto; }
+.continuous-rows { margin: 0; padding: 0; list-style: none; }
+.continuous-rows:not(table)::before, .continuous-rows:not(table)::after,
+.continuous-rows > tbody::before, .continuous-rows > tbody::after {
+  content: ""; display: block; height: var(--list-before, 0); pointer-events: none;
+}
+.continuous-rows > tbody::before, .continuous-rows > tbody::after { display: table-row; }
+.continuous-rows:not(table)::after, .continuous-rows > tbody::after { height: var(--list-after, 0); }
+.continuous-rows thead { position: sticky; top: var(--list-head); background: var(--ui-surface); z-index: 1; }
+.continuous-rows > [data-list-index] { margin-block: 0; }
+.continuous-rows [data-row-number]::before {
+  content: attr(data-row-number); display: inline-block; font: 10px/1.5 Consolas, monospace;
+  color: var(--ui-muted); margin-inline-end: 5px; flex: none;
+}
+ul.continuous-rows > li[data-row-number] { display: flex; align-items: center; }
+ul.continuous-rows > li[data-row-number] > button { flex: 1; min-width: 0; }
+[data-continuous-list] [data-list-index]:focus-visible, [data-continuous-list] input:focus-visible {
+  outline: 2px solid #168396; outline-offset: -2px;
+}

@@ -163,15 +163,15 @@ await runBrowserTest(async ({ browser, url }) => {
       `wire q${i}, y${i}; INV inv${i}(.A(s),.Y(q${i})); NAND2 merge${i}(.A(s),.B(q${i}),.Y(y${i}));`);
     await page.locator("#fileInput").setInputFiles({ name: "many.v", mimeType: "text/plain",
       buffer: Buffer.from("module many(input s);" + branches.join("\n") + "endmodule") });
-    const pager = panel.locator('[data-recon-page="list"]');
-    await pager.waitFor();
-    assert.equal(await result.count(), 12);
+    await panel.locator('[data-recon-status="complete"]').filter({ hasText: "13 results" }).waitFor();
+    await result.first().waitFor();
     const first = await result.first().getAttribute("data-recon-result");
-    await button("list+").click();
-    assert.equal(await result.count(), 1);
-    await result.click();
+    await result.first().press("End");
+    const last = panel.locator('[data-list-index="12"]');
+    assert.ok(await last.evaluate(el => el === document.activeElement));
+    await last.click();
     assert.ok(await detail.isVisible());
-    await button("list-").click();
+    await last.press("Home");
     assert.equal(await result.first().getAttribute("data-recon-result"), first);
     assert.deepEqual(errors, []);
     console.log("Netlist Whole/Focused, Compare isolation, witnesses, detail/highlight, cancel, worker failure/retry and Process Log JSONL passed.");

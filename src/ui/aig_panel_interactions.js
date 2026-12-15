@@ -3,7 +3,7 @@ import { analysisPagerTarget } from "./analysis_display.js";
 const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigCopy", "aigShowSelection",
   "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigPageTarget", "aigCiToggle"];
 
-export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter }) {
+export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter, listViews }) {
   const hosts = [navigatorHost, inspectorHost];
   const filterValues = new Map();
   let composing = null, deferredNavigator;
@@ -21,7 +21,8 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
   for (const host of hosts) {
     host.addEventListener("click", (event) => {
       const action = event.target.closest("button, input, select");
-      if (action && !action.disabled) onAction(action.dataset);
+      if (action?.dataset.aigClear) onFilter(action.dataset.aigClear, "");
+      else if (action && !action.disabled) onAction(action.dataset);
     });
     host.addEventListener("change", filter);
     host.addEventListener("input", (event) => { if (event.target.type === "search") filter(event); });
@@ -46,15 +47,17 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     });
   }
 
-  function replace(host, markup) {
+  function replace(host, markup, lists, target) {
     const active = document.activeElement;
     const restore = host.contains(active) ? captureFocus(host, active) : null;
+    listViews?.detach(host);
     host.innerHTML = markup;
+    listViews?.attach(host, lists, target);
     restore?.();
   }
-  function renderNavigator({ navigator, target }) {
+  function renderNavigator({ navigator, navigatorLists, target }) {
     if (composing && navigatorHost.contains(composing)) {
-      deferredNavigator = { navigator, target };
+      deferredNavigator = { navigator, navigatorLists, target };
       return;
     }
     composing = null;
@@ -62,13 +65,13 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     if (navigatorPanel && (target.navigatorTab !== lastNavigator?.navigatorTab || target.category !== lastNavigator?.category)) {
       navigatorPanel.scrollTop = 0;
     }
-    replace(navigatorHost, navigator);
+    replace(navigatorHost, navigator, navigatorLists, target);
     lastNavigator = target;
     filterValues.clear();
     for (const input of navigatorHost.querySelectorAll("[data-aig-filter]")) filterValues.set(input.dataset.aigFilter, input.value);
   }
-  function render({ navigator, inspector, target = {} }) {
-    if (navigator !== undefined) renderNavigator({ navigator, target });
+  function render({ navigator, navigatorLists, inspector, inspectorLists, target = {} }) {
+    if (navigator !== undefined) renderNavigator({ navigator, navigatorLists, target });
     const sameObject = lastTarget && target.objectId === lastTarget.objectId && target.scope === lastTarget.scope
       && target.inspectorTab === lastTarget.inspectorTab;
     const sameTarget = sameObject && target.resultId === lastTarget.resultId;
@@ -76,11 +79,12 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     if (!sameObject) objectScroll = 0;
     else if (!lastTarget.resultId && target.resultId) objectScroll = inspectorHost.scrollTop;
     const top = sameTarget ? inspectorHost.scrollTop : target.resultId ? 0 : objectScroll;
-    if (inspector !== undefined) replace(inspectorHost, inspector);
+    if (inspector !== undefined) replace(inspectorHost, inspector, inspectorLists, target);
     inspectorHost.scrollTop = top;
     lastTarget = target;
   }
   function reset() {
+    listViews?.reset();
     composing = null;
     deferredNavigator = undefined;
     lastNavigator = null;

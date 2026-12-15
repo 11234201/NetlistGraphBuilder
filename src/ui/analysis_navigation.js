@@ -1,3 +1,5 @@
+import { continuousListAt } from "./continuous_list.js";
+
 // Only an explicit result action opens the Inspector. Background jobs and
 // object selection leave the current drawer and keyboard focus alone.
 export function bindAnalysisNavigation({ document, shell, inspector }) {
@@ -14,7 +16,11 @@ export function bindAnalysisNavigation({ document, shell, inspector }) {
       const position = navigator.scrollTop;
       const opening = panel.hidden;
       if (opening) shell.setPanelOpen("inspector", true);
-      previous = fromList && navigator.hidden ? { id: resultKey(fromList), position } : null;
+      previous = fromList && navigator.hidden ? {
+        id: resultKey(fromList), position,
+        index: fromList.closest?.("[data-list-index]")?.dataset.listIndex,
+        ref: fromList.closest?.("[data-continuous-list]")?.dataset.continuousList
+      } : null;
       if (opening || panel.contains(document.activeElement) || document.activeElement === document.body) {
         target.querySelector('[data-recon-action="locate"], [data-aig-analysis-action="locate"]')?.focus({ preventScroll: true });
       }
@@ -26,6 +32,10 @@ export function bindAnalysisNavigation({ document, shell, inspector }) {
       const object = target.querySelector("[data-inspector-summary], [data-aig-inspected-id]");
       if (saved && !object && navigator.hidden) {
         shell.setPanelOpen("navigator", true);
+        if (saved.ref && saved.index !== undefined) {
+          const host = [...list.querySelectorAll("[data-continuous-list]")].find(el => el.dataset.continuousList === saved.ref);
+          continuousListAt(host)?.goTo(Number(saved.index), { focus: false });
+        }
         const row = [...list.querySelectorAll("[data-recon-result], [data-aig-analysis-select]")]
           .find(button => resultKey(button) === saved.id);
         navigator.scrollTop = saved.position;

@@ -3,6 +3,20 @@ import { escapeAttr, escapeHtml } from "./html.js";
 
 export const AIG_PANEL_PAGE_SIZE = 100;
 
+// Keep the full row reader separate from the panel template. Standalone HTML
+// consumers can still request a bounded slice without mounting a controller.
+export function aigList(options, list) {
+  const { tag = "div", className = "", header = "", count, page = 0, pageSize = AIG_PANEL_PAGE_SIZE } = list;
+  if (options.lists) {
+    options.lists.push({ pageSize, ...list });
+    return `<div data-aig-list="${escapeAttr(list.id)}"></div>`;
+  }
+  const { start, end } = analysisRange(count, page, pageSize);
+  const rows = Array.from({ length: end - start }, (_, offset) => list.renderRow(start + offset)).join("");
+  return `<${tag} class="${escapeAttr(className)}" data-aig-total="${count}">${header}` +
+    (tag === "table" ? `<tbody>${rows}</tbody>` : rows) + `</${tag}>`;
+}
+
 export function aigPanelPage(count, requested, target, name, size = AIG_PANEL_PAGE_SIZE) {
   const range = analysisRange(count, requested, size);
   const { page, pages } = range;
@@ -28,7 +42,7 @@ function navigatorInputs(panel, { selectedId, structure, fanoutThreshold }) {
   switch (panel.tab) {
     case "analysis": return [structure.query, structure.status, structure.error, structure.selectedId,
       structure.category, structure.type, structure.page];
-    case "objects": return [selectedId, fanoutThreshold, panel.page, panel.type, panel.query, panel.analysisFilter, panel.sort];
+    case "objects": return [selectedId, fanoutThreshold, panel.type, panel.query, panel.analysisFilter, panel.sort];
     case "names": return [panel.nameQuery, panel.page];
     case "path": return [];
     default: return [fanoutThreshold];
@@ -45,16 +59,25 @@ function inspectorInputs(panel, { structure, fanoutThreshold }) {
 
 export function createAigPanelDisplay(commit) {
   let navigator, inspector;
+  const project = (previous, inputs, render) => panelPage(previous, inputs, () => {
+    const lists = [];
+    const html = render(lists);
+    return { html, lists };
+  });
+  const changed = (next, previous) => next !== previous &&
+    (next.markup.lists.length || next.markup.html !== previous?.markup.html);
   return (workspace, panels, options, presenter) => {
     const nav = panels.navigator, details = panels.inspector;
     const objectId = options.selectedId, resultId = options.structure.selectedId;
-    const list = panelPage(navigator, [workspace, nav.tab, ...navigatorInputs(nav, options)],
-      () => presenter.navigator(workspace, { ...nav, ...options }));
-    const detail = panelPage(inspector, [workspace, objectId, resultId, ...inspectorInputs(details, options)],
-      () => presenter.inspector(workspace, { ...details, ...options }));
+    const list = project(navigator, [workspace, nav.tab, ...navigatorInputs(nav, options)],
+      lists => presenter.navigator(workspace, { ...nav, ...options, lists }));
+    const detail = project(inspector, [workspace, objectId, resultId, ...inspectorInputs(details, options)],
+      lists => presenter.inspector(workspace, { ...details, ...options, lists }));
     commit({
-      navigator: list.markup === navigator?.markup ? undefined : list.markup,
-      inspector: detail.markup === inspector?.markup ? undefined : detail.markup,
+      navigator: changed(list, navigator) ? list.markup.html : undefined,
+      navigatorLists: list.markup.lists,
+      inspector: changed(detail, inspector) ? detail.markup.html : undefined,
+      inspectorLists: detail.markup.lists,
       target: { objectId, resultId, scope: workspace.analysisScopeId, inspectorTab: details.tab,
         navigatorTab: nav.tab, category: nav.tab === "analysis" ? options.structure.category : null }
     });

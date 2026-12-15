@@ -58,13 +58,19 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const policy = () => session()?.presentationPolicy || {};
   const selectedId = () => session()?.selectedObjectRef?.localId || null;
   const present = () => presentations.get(workspace?.document.domainId);
+  const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session, setStatus, logProcess });
   const shell = createAigWorkbenchShell({ document, get, mount, readWorkspace: () => workspace,
     readPanels: () => panels, present, readStructure: () => structure.view(), policy, selectedId,
     isSwitchingStyle: () => switchingStyle, changePresentation, changeStyle: value => focused.changeStyle(value),
-    syncFocus: () => focused.sync(), panelEvent: data => panelEvent(data), select, persist, clearSearch });
+    syncFocus: () => focused.sync(), panelEvent: data => panelEvent(data), select, persist, clearSearch, setStatus,
+    reportListFailure(error, context) {
+      diagnostics.emit("warning", "navigation", "Could not display the AIG list.", {
+        ...diagnostics.context(), ...context, operation: "aig.panel.list", code: "aig.panel.list.failed",
+        recovery: "keep-workspace", error
+      });
+    } });
   const { renderPanels, switchShell, applyShapeStyles, syncPolicyControls,
     refreshSelectionHighlights, selectionPolicy, inspectorHost } = shell;
-  const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session, setStatus, logProcess });
   const focused = createAigFocusedController({ get, readWorkspace: () => workspace, readSession: session, select, resolveFocusedRootAction,
     readAnalysisResult: () => structure.resultId(),
     readSelectionRevision: () => selectionRevision,
@@ -132,7 +138,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const panelEvent = createAigPanelActions({
     readWorkspace: () => workspace, readPanels: () => panels, readFanoutThreshold: () => policy().fanoutThreshold,
     readClipboard: () => windowTarget.navigator?.clipboard, structureAction: data => structure.action(data),
-    renderPanels, persist, select, selectedId, setStatus, diagnostics
+    renderPanels, positionList: shell.positionList, persist, select, selectedId, setStatus, diagnostics
   });
   function refreshPolicy() {
     if (!workspace) return;
@@ -397,7 +403,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   return Object.freeze({
     open, cancelImport,
     resourceUsage:() => registry.require("aig").resourceUsage(),
-    runInspectionCommand:createAigInspectionCommands({read:() => workspace, readPanels:() => panels, selectedId, policy,
+    runInspectionCommand:createAigInspectionCommands({read:() => workspace, readPanels:() => panels, selectedId, policy, positionList: shell.positionList,
       changePresentation, changeStyle:focused.changeStyle, panelEvent, structure, renderPanels, syncControls:syncPolicyControls, persist}),
     graphs: { add: addGraphs, list: collection.list, select: (id) => collection.switchTo(id, importRequests.begin()) },
     navigation: {

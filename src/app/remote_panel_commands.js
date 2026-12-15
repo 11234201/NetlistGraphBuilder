@@ -1,5 +1,6 @@
 import { openInspectionPage } from "../ui/objectDetailsPanel.js";
 import { demand } from "./structure_command_results.js";
+import { panelLists, panelDisclosures } from "../ui/list_registry.js";
 
 const menuIds = {file:"fileMenu",settings:"settingsMenu",view:"viewMenu",layout:"layoutMenu",timing:"timingMenu",
   liberty:"libertyMenu","cell-config":"cellConfigMenu","aig-overlays":"aigOverlaySettings",
@@ -71,6 +72,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
         if (label) result.set(label,element);
       }
     }
+    for (const item of panelDisclosures(doc)) result.set(item.ref, item);
     return result;
   }
   function lists() {
@@ -91,6 +93,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
           (!list.closest("[data-inspector-section]") && !list.closest("[data-module-attribute-panel]")) || list.closest("details:not([open])"))) continue;
       result.set(ref,{el,button,list,pages:Number(el.dataset.pageCount),page:Number(el.dataset.currentPage)});
     }
+    for (const list of panelLists(doc)) if (list.pages > 1) result.set(list.ref, list);
     return result;
   }
   function controls() {
@@ -107,7 +110,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
       if (visible(el)) result.push({ref:panel,command:"ui panel",values:["open","close"],disabledReason:el.disabled ? "disabled" : null});
     }
     for (const [ref,el] of disclosures()) result.push({ref,command:field(menuIds,ref) || ref.startsWith("search-add:") ? "ui menu" : "ui disclosure",
-      open:el.tagName === "DETAILS" ? el.open : el.getAttribute("aria-expanded") === "true",values:["open","close"]});
+      open:el.setOpen || el.tagName === "DETAILS" ? el.open : el.getAttribute("aria-expanded") === "true",values:["open","close"]});
     for (const [ref,id] of Object.entries(focusIds)) if (visible(get(id))) result.push({ref,command:"ui focus",disabledReason:get(id).disabled ? "disabled" : null});
     for (const panel of ["navigator","inspector"]) {
       const values = tabs(panel).map(tab => tab.id);
@@ -149,6 +152,10 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
       case "ui disclosure": {
         const open = isOpen(value);
         const item = demand(disclosures().get(target),"UNAVAILABLE","Unknown or unavailable disclosure");
+        if (item.setOpen) {
+          item.setOpen(open);
+          return {ref:target,open};
+        }
         if (item.tagName === "BUTTON") {
           if ((item.getAttribute("aria-expanded") === "true") !== open) item.click();
           return {ref:target,open:item.getAttribute("aria-expanded") === "true"};
@@ -171,6 +178,10 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
         const pager = demand(lists().get(target),"UNAVAILABLE","List is unavailable or has only one page");
         const page = Number(value);
         demand(Number.isSafeInteger(page) && page >= 1 && page <= pager.pages,"PAGE_OUT_OF_RANGE","Choose an existing list page");
+        if (pager.openPage) {
+          pager.openPage(page);
+          return {list:target,page};
+        }
         if (pager.el.dataset.reconPage) return runNetlistAnalysisCommand(job);
         if (pager.button.dataset.aigPageTarget) return domainWorkbench.runInspectionCommand(job);
         openPage(pager.list,page);

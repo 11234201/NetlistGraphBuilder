@@ -41,13 +41,30 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator('[data-aig-nav-tab="objects"]').press("Space");
   assert.equal(await activeData(page, "aigNavTab"), "objects");
 
-  await page.locator('#domainNavigator [data-aig-page="1"]').focus();
-  await page.keyboard.press("Enter");
-  assert.equal(await activeData(page, "aigPage"), "2");
-  await page.keyboard.press("Enter");
-  assert.equal(await activeData(page, "aigPage"), "1", "last-page focus moves to the enabled Previous button");
-  assert.match(await page.locator("#domainNavigator").innerText(), /Page 3 \/ 3/);
-  const selected = page.locator("#domainNavigator [data-aig-select]").first();
+  const nav = page.locator('#domainNavigator [data-aig-list="objects"]');
+  const objects = nav.locator("[data-aig-select]");
+  assert.equal(await page.locator("#domainNavigator [data-aig-page]").count(), 0);
+  assert.ok(await objects.count() < 100);
+  const jump = nav.getByRole("textbox", { name: "Go to Objects row" });
+  await jump.fill("100");
+  await jump.press("Enter");
+  const focusedTitle = () => page.evaluate(() => document.activeElement?.title);
+  assert.equal(await focusedTitle(), "099");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedTitle(), "100");
+  for (const title of ["099", "100"]) {
+    const row = nav.locator(`[title="${title}"]`);
+    assert.ok(await row.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), `${title} is accessible across the old page boundary`);
+  }
+  await page.keyboard.press("End");
+  assert.equal(await focusedTitle(), "雪");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedTitle(), "209");
+  assert.equal(await page.locator("[data-aig-inspected-id]").count(), 0, "browsing does not open a node");
+  const selected = nav.locator('[title="209"]');
   const selectedId = await selected.getAttribute("data-aig-select");
   await selected.focus();
   await page.keyboard.press("Enter");
@@ -58,7 +75,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await activeData(page, "aigInspectorTab"), "source");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await activeData(page, "aigInspectorTab"), "analysis");
-  cases.push("panel tabs, page boundaries and selection retain keyboard focus");
+  cases.push("panel tabs, adjacent rows across old page boundaries, jump, End and selection retain keyboard focus");
 
   // Use Chrome's actual IME composition path; replacing the input mid-composition
   // would detach this reference and cancel the browser's composing session.

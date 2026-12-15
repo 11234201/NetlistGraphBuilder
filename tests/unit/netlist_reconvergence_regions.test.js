@@ -38,8 +38,8 @@ test("only the changed witness or asynchronous union is replaced and list paging
   assert.match(detail.get("path0").html, /data-current-page="2"/);
   record.scope.displayEdges.has = () => assert.fail("unchanged paths and union should not be scanned");
   record.pages.list = 1;
-  assert.deepEqual(paint(), ["actions", "list"]);
-  assert.match(panel.get("actions").html, /Show current result/);
+  assert.deepEqual(paint(), ["list"]);
+  assert.match(panel.get("list").html, /data-recon-result="pair12"/);
 });
 
 test("Related paging keeps the object title and an empty inspector restores the selection hint", () => {

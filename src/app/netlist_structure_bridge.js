@@ -2,9 +2,10 @@ import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
 import { readErrorField } from "../foundation/log_details.js";
 import { createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../domains/netlist/reconvergence_scope.js";
 import { renderNetlistReconvergence, highlightNetlistReconvergence, withReconvergenceExport,
-  NETLIST_ANALYSIS_PAGE_SIZE as pageSize, focusReconvergenceResult } from "../ui/netlist_reconvergence_panel.js";
+  NETLIST_ANALYSIS_PAGE_SIZE as pageSize } from "../ui/netlist_reconvergence_panel.js";
 import { analysisBounds, analysisPageOf, hasAnalysisResults } from "../ui/analysis_display.js";
 import { visibleNodes } from "./show_path_context.js";
+import { positionReconvergence } from "../ui/reconvergence_lists.js";
 import { demand, analysisStatus, resultPage, resultSummary } from "./structure_command_results.js";
 
 const initialPages = (related = 0) => ({ list: 0, related, path0: 0, path1: 0, detail: 0 });
@@ -36,11 +37,11 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     return { side: inCompare() ? record.side : null, resultId: record.selected,
       viewScopeId: record.analysisScopeId, locate: () => locateResult(record) };
   }
-  function report(record, error, action, message) {
+  function report(record, error, action, message, fields) {
     const { context, side, analysisScopeId, selected } = record;
     const operation = "reconvergence." + action;
     try { logProcess("error", action === "locate" ? "navigation" : "graph", message, {
-      error, operation, code: action === "present" ? "reconvergence.presentation.failed" : operation + ".failed",
+      ...fields, error, operation, code: action === "present" ? "reconvergence.presentation.failed" : operation + ".failed",
       domainId: "netlist", side, sessionId: context.sessionId, unitId: context.unitId,
       documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
       viewScopeId: analysisScopeId, resultId: selected, recovery: "keep-workspace"
@@ -102,6 +103,9 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
       }
       if (!record) {
         record = { side: id, selected: null, nodeId: null };
+        record.onListError = ({ error, ref, start, end }) => {
+          if (records.get(id) === record) report(record, error, "list", "Could not display analysis rows", { ref, start, end });
+        };
         record.manager = createWorkspaceAnalysis({ activity, jobs, logProcess, onChange: state => update(record, state) });
         records.set(id, record);
       }
@@ -118,7 +122,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
           sameNetlistReconvergenceScope(record.scope, scope);
         record.scope = scope; record.scopeError = null;
         if (same) { present(record); continue; }
-        Object.assign(record, { selected: null, nodeId: context.selectedNode(), pages: initialPages() });
+        Object.assign(record, { selected: null, nodeId: context.selectedNode(), pages: initialPages(), listStates: {} });
         const analysisScopeId = id + ":" + ++revision;
         record.analysisScopeId = analysisScopeId;
         record.manager.bind({ document: context.document, unitId: context.unitId, sessionId: context.sessionId,
@@ -147,8 +151,9 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     record.pages[group] = page ?? record.pages[group] + delta;
     if (group === "detail") record.expanded = true;
     paint();
+    if (group === "list" && record.side === selectedSide()) positionReconvergence(panel, group, record.pages[group] * pageSize);
   }
-  function selectResult(record, item, { command = false, witness, page } = {}) {
+  function selectResult(record, item, { command = false, witness, page, related } = {}) {
     if (inCompare()) side = record.side;
     inspecting = record;
     const same = record.selected === item.id;
@@ -158,6 +163,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     const reuse = same && (Boolean(witness) || hasAnalysisResults(record.manager.read().detailStatus));
     if (reuse) paint();
     const pending = reuse || record.manager.detail(item, command);
+    if (command || related || witness) positionReconvergence(panel, "list", record.results.indexOf(item));
     panel.dispatchEvent(new Event("analysis-open"));
     return pending;
   }
@@ -172,7 +178,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     if (!record?.scope) return;
     if (newId) {
       const result = findResult(record, newId);
-      if (result) selectResult(record, result);
+      if (result) selectResult(record, result, { related });
       return;
     }
     if (action === "cancel") record.manager.cancel();
@@ -181,10 +187,6 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
       panel.dispatchEvent(new Event("analysis-return"));
     }
     else if (action === "run") run(record);
-    else if (action === "reveal") {
-      changePage(record, "list", selectedPage(record));
-      focusReconvergenceResult(panel);
-    }
     else if (action === "toggle-union") { record.expanded = !record.expanded; paint(); }
     else if (action === "clear") {
       const foreground = inspecting === record;
@@ -208,7 +210,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     record.manager.detail(null);
   }
   function run(record, fromCommand = false) {
-    Object.assign(record, { selected: null, pages: initialPages() });
+    Object.assign(record, { selected: null, pages: initialPages(), listStates: {} });
     return record.manager.run(fromCommand);
   }
   async function command({name,args,opts}) {

@@ -1,0 +1,19 @@
+/* Only the list body scrolls. Leave the Path editor's own host untouched. */
+.navigation-panel:has(#domainNavigator:not([hidden]) .aig-nav-scroll),
+#domainNavigator:has(.aig-nav-scroll),
+#domainNavigator [data-aig-nav-content]:has(.aig-nav-scroll) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#domainNavigator:has(.aig-nav-scroll),
+#domainNavigator [data-aig-nav-content]:has(.aig-nav-scroll),
+#domainNavigator .aig-nav-scroll { flex: 1 1 auto; }
+#domainNavigator .aig-nav-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#domainNavigator .aig-object-list { display: block; margin: 0; }
+#domainNavigator .aig-object-filters { gap: 5px; margin-bottom: 4px; }
+#domainNavigator .aig-object-filters label { grid-template-columns: 50px minmax(0, 1fr); align-items: center; }
+#domainNavigator .aig-object-filters label:has(input) { grid-template-columns: minmax(0, 1fr); }
+#domainNavigator .aig-object-filters p { margin: 0; color: var(--ui-muted); font-size: 12px; }
+#domainNavigator .aig-object-list .module-hierarchy-link { min-height: 42px; }

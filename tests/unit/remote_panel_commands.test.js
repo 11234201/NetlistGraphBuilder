@@ -26,7 +26,7 @@ function fixture(pagers, services = {}) {
       ? { querySelectorAll: () => [] } : null,
     querySelectorAll(selector) {
       if (selector === "[data-page-count]") return pagers;
-      if (selector === "details") return [];
+      if (["details", "[data-disclosure-provider]", "[data-list-provider]"].includes(selector)) return [];
       assert.fail("Unexpected document-wide lookup " + selector);
     }
   };

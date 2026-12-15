@@ -505,7 +505,7 @@ try {
         return { pendingWheelSuperseded: true, pendingPanSuperseded: true };
       });
 
-      await check("show-selection-reveals-objects-on-later-pages", async () => {
+      await check("show-selection-reveals-offscreen-objects", async () => {
         const inputs = Array.from({ length: 150 }, (_, index) => `pin${String(index).padStart(3, "0")}`);
         await loadAig(page, "paginated.blif", `.model paginated\n.inputs ${inputs.join(" ")}\n.outputs y\n.names pin149 y\n1 1\n.end\n`);
         await click(page, '[data-aig-nav-tab="objects"]');
@@ -513,24 +513,27 @@ try {
         await click(page, "#searchResults [data-search-index]");
         const selected = (await storage(page)).selectedId;
         await page.locator('[data-aig-filter="query"]').fill("pin000");
-        await click(page, `[data-aig-show-selection="${selected}"]`);
+        const reveal = page.locator("#domainNavigator").getByRole("button", { name: "Show selection", exact: true });
+        const camera = (await storage(page)).viewport;
+        await reveal.click();
         assert.equal(await page.locator(`#domainNavigator [data-aig-select="${selected}"][aria-current="true"]`).count(), 1,
-          "Show selection must jump to the selected object's page after clearing an excluding filter");
+          "Show selection reveals the selected object after clearing an excluding filter");
+        assert.deepEqual((await storage(page)).viewport, camera);
         assert.equal(await page.locator('[data-aig-filter="query"]').inputValue(), "");
 
         await page.locator('[data-aig-filter="type"]').selectOption("pi");
         await page.locator('[data-aig-filter="query"]').fill("pin");
-        await click(page, `[data-aig-show-selection="${selected}"]`);
+        await reveal.click();
         assert.equal(await page.locator('[data-aig-filter="type"]').inputValue(), "pi");
         assert.equal(await page.locator('[data-aig-filter="query"]').inputValue(), "pin");
         assert.equal(await page.locator(`#domainNavigator [data-aig-select="${selected}"][aria-current="true"]`).count(), 1,
-          "A selection on another page retains the matching filter");
-        await click(page, '#domainNavigator [data-aig-page="0"]');
+          "An offscreen selection retains the matching filter");
+        await page.locator(`#domainNavigator [data-aig-select="${selected}"]`).press("Home");
+        await reveal.waitFor();
         assert.equal(await page.locator(`#domainNavigator [data-aig-select="${selected}"]`).count(), 0,
-          "manual paging is not overridden by the current selection");
-        assert.equal(await page.locator(`[data-aig-show-selection="${selected}"]`).count(), 1);
+          "manual scrolling is not overridden by the current selection");
         await loadAig(page, "named.dot", dot);
-        return { excludedFilterRevealed: true, matchingFilterRetained: true, manualPagingPreserved: true };
+        return { excludedFilterRevealed: true, matchingFilterRetained: true, manualScrollingPreserved: true };
       });
 
       await check("compact-shell-and-return-to-netlist", async () => {

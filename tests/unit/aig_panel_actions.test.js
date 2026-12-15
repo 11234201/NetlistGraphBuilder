@@ -8,6 +8,32 @@ import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { createAigQuery } from "../../src/domains/aig/aig_query.js";
 import { renderAigInspector } from "../../src/ui/aig_panels.js";
 
+test("AIG Objects commands resolve the full sorted index and move only the visible list", async () => {
+  const rows = Array.from({ length: 201 }, (_, i) => ({ id: "n" + i, label: String(i).padStart(3, "0"), kind: "pi", level: i }));
+  const query = { nodeById: new Map(rows.map(row => [row.id, row])) };
+  const document = { analysis: { fanout: {} } };
+  const workspace = { query, document, presentation: { query, document, search: text => rows.filter(row => row.label.includes(text)) } };
+  const panels = defaultPanels(), jumps = [];
+  const shared = { readPanels: () => panels, renderPanels() {}, persist() {}, selectedId: () => "n0",
+    positionList(id, target) { jumps.push({ id, target }); } };
+  const panelEvent = createAigPanelActions({ ...shared, readWorkspace: () => workspace,
+    structureAction: () => false, readFanoutThreshold: () => 2, select() { assert.fail("Unrequested canvas selection"); } });
+  const command = createAigInspectionCommands({ ...shared, read: () => workspace, panelEvent,
+    structure: { resultId: () => null }, policy: () => ({ fanoutThreshold: 2 }) });
+  const objects = page => command({ name: "aig objects", args: [], opts: { "page-number": page, sort: "depth" } });
+  const result = await objects(3);
+  assert.deepEqual(result, { page: 3, total: 201, entries: [rows[0]] });
+  assert.deepEqual(jumps, [{ id: "objects", target: { page: 3 } }]);
+  await assert.rejects(objects(4), { code: "PAGE_OUT_OF_RANGE" });
+  assert.equal(jumps.length, 1);
+  assert.equal(panels.navigator.page, 2);
+  const reveal = await command({ name: "aig reveal-selection", args: [], opts: {} });
+  assert.deepEqual(reveal, { id: "n0", page: 3 });
+  assert.deepEqual(jumps.at(-1), { id: "objects", target: { focus: true } });
+  panelEvent({ aigNavTab: "names" });
+  assert.equal(panels.navigator.page, 0, "old active page does not leak to a new tab");
+});
+
 test("AIG Connections, CI fields and Source keep separate pages across clicks, ui page and restore", async () => {
   const outputs = Array.from({ length: 205 }, (_, i) => "y" + i);
   const source = [".model pages", ".inputs signal", ".outputs " + outputs.join(" "),

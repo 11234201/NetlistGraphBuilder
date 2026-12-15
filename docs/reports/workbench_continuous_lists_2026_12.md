@@ -9,3 +9,10 @@
 - 原始证据在 baseline/dc_runs/list_trace/ 下的 netlist.png、dot.png、blif.png、metrics.json 和 pins.json，后者 SHA256 为 `c459bf486edf9264039916b7e278c3e7a3582f62024d8d67983c4bebc42e522f`。首次选中含自动化等待 237 ms，两个预热动作后五轮往返的中位数为 116.0 ms，最大 142.7 ms。包含命令调用与两个动画帧，不能当作单帧耗时。
 - 检视时发现仅按名称收集结果会掩盖顺序错误，补充逐窗口连续性检查。保留旧版 12/13 条分析结果、205 条注释、207 个 CI 字段与 201 条块用途用例作为功能对照。
 - trace.log、trace2.log、netlist_analysis_display.log、inspector_attribute_paging.log、aig_ci_input.log、aig_structure.log 对应的浏览器用例均退出 0。两次行记录哈希一致。补齐远端副本遗漏的 .gitattributes、.editorconfig、.gitignore 后，文档链接检查缺失 0 项。原始时序为首轮，第二轮在 trace2.log。
+
+## L1 · 共享窗口与双领域试点
+
+- 基线提交 9c4e0df7。按需生成行，维护稀疏行高差值和有界滚动高度，保留重叠行及其交互元素。面板按宿主登记可用逻辑页及子项。已接入 Netlist 重收敛结果和 AIG Objects，保留各自领域排序和引用。
+- 检视及反例修复了查询追加抢焦点、AIG 页签串位、组外缓冲影响变高表、选中重绘及窄屏返回偏差。1024×600 抽屉隐藏时释放按钮，返回后恢复触发行及原 scrollTop。首轮远程 CLI 需要额外的 NGB_CHROME_BINARY，已补入隔离测试环境。
+- main 下 l1.unit 全套单测 4513 通过、1 跳过、0 失败。后补的窗口用例 l1.window 5/5，l1.focus 43/43。l1.arch 无依赖问题。l1.display6、l1.netlist_reconvergence、l1.aig_list_failure、l1.remote2 均退出 0。真实 ui page 第 3 页只有 1 项，回执及越界通过。aig 下 unit1.log 42/42，interactions.log、browser.log、views1.log、failure.log 退出 0，核对了原异常、去重、重试及导出 JSONL。截图在 aig/dc_runs/aig-workbench-1797345819690。
+- main/l1.stress 的浏览器独立窗口为 300×370，30px 行。1,000 / 10,000 / 100,000 行的挂载峰值均为 21 行。每组首尾跳转预热后 50 次，P95 分别 16.6 / 16.7 / 16.7 ms。滚动帧间隔 P95 为 16.7 / 16.8 / 16.7 ms。此项不含真实图计算。
