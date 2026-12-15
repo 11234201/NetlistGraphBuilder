@@ -6,6 +6,15 @@ import { dirname, join, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { queryContext, runContextQuery } from "../../tools/context_query.mjs";
+import { LOG_DETAIL_LIMITS } from "../../src/foundation/log_details.js";
+
+function assertLoggedStack(logged, original) {
+  // Deep working directories can push even a normal parser stack over
+  // the single-string budget. Only the serialized diagnostic is bounded.
+  const { text } = LOG_DETAIL_LIMITS;
+  assert.ok(typeof original === "string" && original.length > 0);
+  assert.equal(logged, original.length > text ? original.slice(0, text) + "[Truncated]" : original);
+}
 
 function routeDocument(rows = [], headings = ["sample"]) {
   return ["# Debug routes", ...headings.map(name => `### ${name}`),
@@ -230,7 +239,7 @@ test("context query preserves vendor syntax errors and their original source loc
   assert.equal(diagnostic.details.fileName, "vendor/graphviz/viz.js");
   assert.equal(diagnostic.details.line, original.loc.line);
   assert.equal(diagnostic.details.column, original.loc.column);
-  assert.equal(diagnostic.details.error.stack, original.stack);
+  assertLoggedStack(diagnostic.details.error.stack, original.stack);
 });
 
 test("context query normalizes rooted test imports before matching source identities", t => {
@@ -351,9 +360,22 @@ test("context query preserves original I/O errors at the single diagnostic bound
   assert.equal(seen[0].details.error.cause, cause);
   assert.equal(seen[0].details.operation, "context.query");
   assert.equal(diagnostic.details.error.code, "EACCES");
-  assert.equal(diagnostic.details.error.stack, original.stack);
+  assertLoggedStack(diagnostic.details.error.stack, original.stack);
   assert.equal(diagnostic.details.error.cause.message, cause.message);
   assert.equal(diagnostic.details.fileName, "src/app/entry.js");
+});
+
+test("context query preserves the stack up to the exact log boundary without altering the source error", t => {
+  const { root } = fixture(t);
+  for (const suffix of ["", "x"]) {
+    const stack = "s".repeat(LOG_DETAIL_LIMITS.text) + suffix;
+    const original = Object.assign(new Error("cannot read fixture"), { stack });
+    const diagnostic = failure(root, ["--file", "src/app/entry.js"], "context.read-failed", {
+      readText() { throw original; }
+    });
+    assert.equal(original.stack, stack);
+    assertLoggedStack(diagnostic.details.error.stack, stack);
+  }
 });
 
 test("context query bounds and sanitizes failure JSON without consuming hostile serializers", t => {
