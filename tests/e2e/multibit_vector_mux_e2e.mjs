@@ -135,8 +135,13 @@ await runBrowserTest(async ({ browser, url }) => {
     await select.selectOption(mode);
   }
 
+  const joinLabel = "u3.B ← {w12[1], sig}";
   async function checkJoinOutput(mount) {
-    await busInspector.locator("[data-selection-label]").filter({ hasText: "2 bit" }).waitFor();
+    const summary = busInspector.locator("[data-inspector-summary]");
+    await summary.locator("[data-selection-label]").filter({ hasText: joinLabel }).waitFor({ timeout: 5000 });
+    assert.match(await summary.innerText(), /Concatenation/);
+    assert.match(await summary.innerText(), /2 bits?/);
+    assert.equal(await summary.locator("[data-inspector-copy]").getAttribute("data-inspector-copy"), "{w12[1], sig}");
     const connections = busInspector.locator('[data-inspection-list="connections"]');
     await connections.getByRole("row", { name: /Display source.*Join\.out/ }).waitFor();
     await connections.getByRole("row", { name: /Display sink.*u3\.B/ }).waitFor();
@@ -256,7 +261,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await setConnectionMode("bits");
   await rightJoin.waitFor({ state: "detached" });
   await busInspector.locator('[data-bus-mapping="join"]').waitFor({ state: "detached" });
-  await busInspector.locator("[data-selection-label]").filter({ hasText: "2 bit" }).waitFor({ state: "detached" });
+  await busInspector.locator("[data-selection-label]").filter({ hasText: joinLabel }).waitFor({ state: "detached" });
   await page.locator("#compareButton").click();
   await page.locator("#compareMount").waitFor({ state: "hidden" });
 

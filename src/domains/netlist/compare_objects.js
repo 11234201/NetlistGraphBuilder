@@ -1,5 +1,7 @@
-import { findGraphNodeByName, findGraphSyntheticBusTrunk } from "./graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "./graph_object_refs.js";
 import { expressionObjectId } from "./expression_objects.js";
+import { selectedSignalName } from "../../search/signal_reference.js";
+import { signalEdgeLookup } from "./signal_edge_lookup.js";
 
 export function findCompareNode(graph, kind, name, portKind = null) {
   if (kind === "cross-path") return findGraphNodeByName(graph, kind, name);
@@ -19,8 +21,26 @@ export function getCompareNodeSelectionKind(node) {
 
 export function getCompareNetCounterpartName(sourceGraph, counterpartGraph, name) {
   const trunk = findGraphSyntheticBusTrunk(sourceGraph, name);
-  if (trunk) return counterpartGraph?.edges.find(edge => edge.syntheticNet && edge.id === trunk.id)?.net || null;
-  return findGraphSyntheticBusTrunk(counterpartGraph, name) ? null : name;
+  const range = trunk ? trunk.logicalSignalRange : resolveGraphSignalRange(sourceGraph, name);
+  if (trunk) {
+    const mapped = counterpartGraph && signalEdgeLookup(counterpartGraph).byId.get(trunk.id);
+    const other = mapped?.syntheticNet ? mapped : null;
+    if (!range) return other?.logicalSignalRange ? null : other?.net || null;
+    const candidate = other?.logicalSignalRange;
+    if (candidate?.signalId === range.signalId && candidate.left === range.left && candidate.right === range.right) return other.net;
+  }
+  if (!range) return findGraphSyntheticBusTrunk(counterpartGraph, name) ? null : name;
+  // A shared spelling or adapter ID alone cannot establish that the other
+  // module has these bits. Resolve a real carrier independently on that side.
+  const declarations = sourceGraph?.signalConnections?.declarations;
+  const root = Object.hasOwn(declarations || {}, range.signalId) && declarations[range.signalId].name;
+  const ids = counterpartGraph?.signalConnections?.signalIds;
+  const signalId = root && Object.hasOwn(ids || {}, root) ? ids[root] : range.signalId;
+  const otherRange = { ...range, signalId };
+  if (!findGraphNetEdges(counterpartGraph, otherRange).length) return null;
+  const whole = resolveGraphSignalRange(counterpartGraph, signalId);
+  return !trunk && name === range.signalId && whole?.left === range.left && whole.right === range.right
+    ? signalId : selectedSignalName(otherRange);
 }
 
 export function getCompareNodeName(node) {

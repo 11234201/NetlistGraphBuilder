@@ -1,13 +1,17 @@
-import { findGraphNetEdges, findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeByName, queryGraphSignalEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
+import { selectedSignalName } from "../search/signal_reference.js";
 
 // Inactive modules do not have a graph when the search index is queried.
 // Resolve escaped declarations again once the destination graph exists.
 export function resolveSearchDeclaration(target, graph) {
   const ids = graph?.signalConnections?.signalIds;
   const key = target?.declaredName;
-  return key && Object.hasOwn(ids || {}, key) && ids[key] !== target.name
-    ? { ...target, name: ids[key] } : target;
+  if (!key || !Object.hasOwn(ids || {}, key)) return target;
+  if (!target.signalRange) return ids[key] !== target.name ? { ...target, name: ids[key] } : target;
+  if (target.signalRange.signalId === ids[key]) return target;
+  const signalRange = { ...target.signalRange, signalId: ids[key] };
+  return { ...target, name: selectedSignalName(signalRange), signalRange };
 }
 
 /**
@@ -53,8 +57,43 @@ export function findSearchTargetNode(target, graph) {
 }
 
 export function isSearchTargetInPath(target, graph) {
-  return !graph?.path || target?.kind === "module" || graph.path.searchKeys.has(JSON.stringify([target?.kind, target?.name])) ||
-    target?.kind === "expression" && graph.path.searchKeys.has(JSON.stringify(["cell", target.name]));
+  const path = graph?.path;
+  if (!path || target?.kind === "module" || path.searchKeys.has(JSON.stringify([target?.kind, target?.name]))) return true;
+  if (target?.kind === "expression") return path.searchKeys.has(JSON.stringify(["cell", target.name]));
+  if (target?.kind !== "net" || !graph.edges || !path.edgeIds) return false;
+  // Trunks are shared by several branches. Only a source member on this
+  // path proves a range belongs to it, including a folded producer name.
+  const { members, range } = queryGraphSignalEdges(graph, target.signalRange || target.name);
+  return members.some(edge => {
+    if (edge.busAdapterNodeId) return false;
+    if (!path.logicalEdgeIds) return path.edgeIds.has(edge.id);
+    const ids = edge.logicalEdgeIds || [edge.id];
+    if (!ids.some(id => path.logicalEdgeIds.has(id))) return false;
+    return ids.length === 1 || ids.every(id => path.logicalEdgeIds.has(id)) || pathIncludesRange(graph, range);
+  });
+}
+
+// An already bundled wire can include both on-path and off-path bits.
+// Verify the requested interval against canonical names in the path index.
+const pathSignals = new WeakMap();
+function pathIncludesRange(graph, range) {
+  const { path } = graph;
+  if (!range || !path.nets?.size) return false;
+  let cached = pathSignals.get(graph);
+  if (!cached || cached.path !== path || cached.nets !== path.nets || cached.size !== path.nets.size) {
+    const spans = new Map();
+    for (const net of path.nets) {
+      const span = resolveGraphSignalRange(graph, net);
+      if (!span) continue;
+      if (!spans.has(span.signalId)) spans.set(span.signalId, []);
+      spans.get(span.signalId).push(span);
+    }
+    cached = { path, nets: path.nets, size: path.nets.size, spans };
+    pathSignals.set(graph, cached);
+  }
+  const low = Math.min(range.left, range.right), high = Math.max(range.left, range.right);
+  return Boolean(cached.spans.get(range.signalId)?.some(span =>
+    Math.max(span.left, span.right) >= low && Math.min(span.left, span.right) <= high));
 }
 
 function isNetNode(node) {

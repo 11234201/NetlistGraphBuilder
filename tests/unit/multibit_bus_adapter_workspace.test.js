@@ -6,6 +6,7 @@ import { buildCompareWorkspace } from "../../src/app/compareWorkspace.js";
 import { applyWorkspaceOverrides } from "../../src/app/layoutWorkspace.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { createLayoutGolden, getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
+import { NETLIST_BUS_PROJECTION_VERSION } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { parseCellConfig } from "../../src/infer/cellConfig.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
@@ -171,4 +172,24 @@ test("replaying unchanged real node coordinates from an old Golden keeps the val
   const next = await buildModuleWorkspace({ ...options, nodePositions: restored.nodePositions, nodeSizes: restored.nodeSizes });
   assert.equal(next.graph, next.autoGraph);
   assertRoutedU5(next.graph);
+});
+
+test("v14 Golden preserves matching adapter coordinates and rebuilds identity from the current source", async () => {
+  const [module] = parseVerilog(await fixture("identity_a.v")).modules;
+  const options = { module, moduleLibrary: [module], layoutProvider: getLayoutProvider(), presentationPolicy: bus };
+  const { graph } = await buildModuleWorkspace(options);
+  const snapshot = createLayoutGolden(graph, { layoutOptions: { display: { presentationPolicy: bus } } });
+  const saved = getLayoutGoldenState({ ...snapshot, projection: { version: 14, connectionMode: "bus" } });
+  assert.equal(saved.skippedBusAdapterGeometry, undefined);
+  assert.ok(!JSON.stringify(snapshot).includes("sourceSignalSpan"));
+  const next = await buildModuleWorkspace({ ...options, savedProjectionVersion: saved.projection.version,
+    nodePositions: saved.nodePositions, nodeSizes: saved.nodeSizes });
+  assert.equal(next.graph.busProjection.version, NETLIST_BUS_PROJECTION_VERSION);
+  const trunks = next.graph.edges.filter(edge => edge.busAdapterNodeId);
+  assert.deepEqual(trunks.map(edge => edge.logicalSignalRange?.signalId).sort(), ["sum", "y"]);
+  for (const edge of trunks) {
+    const adapter = node(next.graph, edge.busAdapterNodeId);
+    assert.deepEqual(saved.nodePositions.get(adapter.id), { x: adapter.x, y: adapter.y });
+  }
+  assert.deepEqual(validateLayoutGraph(next.graph, { checkBounds: true, checkOverlaps: true }), []);
 });

@@ -146,6 +146,8 @@ diagnostics  受影响的来源或位置、部分结果原因、预算摘要
 
 ### S4　定位与跨视图兼容（中到大，依赖 S2、S3）
 
+**实施与复验**　首轮修复从主干扩散到无关分支、旧选区复用和跨侧误选。第二轮收紧重叠驱动、路径成员和远程写入校验，补齐切换 Bits 时仅主干可见范围的失效处理。v14 Session 的端口尺寸和 Golden 接点坐标沿用，身份重新计算。旧 MUX 浏览器断言期待 `2 bit` 作标题，改为核对 `u3.B ← {w12[1], sig}`、位宽、表达式复制、精确物理选区及无路由权限，Single 和 Compare 均通过。1,062 项聚焦测试、架构检查、[切片导航浏览器测试](../../tests/e2e/bus_signal_navigation_e2e.mjs)、Show Path、旧档、SVG/Canvas 共享分支回归通过。[远程只读测试](../../tests/unit/bus_identity_remote.test.js)和两轮 Chromium/CLI 联测覆盖 13 个选区和 3 个过期拒绝场景，核对日志与 JSONL。
+
 | 入口 | 工作项与通过条件 |
 |---|---|
 | 选择及反向定位 | [graph_object_refs](../../src/domains/netlist/graph_object_refs.js) 增加按已验证区间定位的独立查询。优先保留精确合成主干命中。仅当既有 netName 不能区分重复接线时，传递可验证的可选命中成员或槽位，限当前图、当前侧，切图即失效。Single/Compare、SVG/Canvas 共用解析 |

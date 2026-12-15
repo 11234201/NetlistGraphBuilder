@@ -4,7 +4,7 @@ import { createGraphAliasIndex, expandGraphAliases } from "../../analysis/aliasN
 import { resolveCellConnectivity } from "../../infer/cell_connectivity.js";
 import { getPinConnectionEndpoints, getPinConnectionIssue } from "../../netlist/pin_connections.js";
 import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
-import { findGraphNodesByName } from "./graph_object_refs.js";
+import { findGraphNodesByName, resolveGraphSignalRange } from "./graph_object_refs.js";
 
 const indexes = new WeakMap();
 const pinId = (id, pin) => JSON.stringify(["pin", id, pin]);
@@ -252,7 +252,7 @@ export function netlistPathIndex(graph) {
     if (ref.kind === "net") {
       const exact = netPathKey(name);
       if (endpoints.has(exact)) return exact;
-      const range = signalQuery?.resolveRange(name);
+      const range = signalQuery && resolveGraphSignalRange(graph, name);
       if (!range) return null;
       const key = signalPathKey(range);
       prepareSignalEndpoint(key);

@@ -1,3 +1,5 @@
+import { readSignalSelection, selectedSignalName } from "./signal_reference.js";
+
 export const SEARCH_RESULT_LIMIT = 24;
 
 export function buildDesignSearchIndex(design) {
@@ -32,7 +34,7 @@ export function buildDesignSearchIndex(design) {
         moduleName,
         label: net.displayName || net.name,
         detail: net.declaredKind,
-        ...(net.declaredKind === "port" && net.range && { range: net.range }),
+        ...(net.range && { range: net.range }),
         target: { kind: "net", name: net.name }
       }));
     }
@@ -57,12 +59,13 @@ export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, rea
     return [];
   }
   const expressionQuery = normalizedQuery.replace(/\s+/g, "");
-  const selection = /^(.+)\[(-?\d+)(?::(-?\d+))?\]$/.exec(normalizedQuery);
+  const selection = readSignalSelection(query);
+  if (selection && !selection.escaped) selection.root = normalizeSearchText(selection.root);
 
   return (index || [])
     .map((original) => {
       const entry = selection && (original.kind === "net" || original.kind === "port")
-        ? selectedSignal(original, selection, readGraph) : original;
+        ? selectedSignal(original, selection, normalizedQuery, readGraph) : original;
       return { entry, rank: rankEntry(entry, normalizedQuery, expressionQuery) };
     })
     .filter(({ rank }) => Number.isFinite(rank))
@@ -77,8 +80,9 @@ export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, rea
 
 // Resolve an exact request on demand. A wide port must cost one index entry
 // even when most of its bits have no drawable connections in Whole.
-function selectedSignal(entry, [query, root, first, last], readGraph) {
-  if (entry.normalizedLabel !== query && (entry.kind !== "net" || entry.normalizedLabel !== root.trimEnd())) return entry;
+function selectedSignal(entry, { root, left, right, escaped }, query, readGraph) {
+  if (entry.normalizedLabel !== query && (entry.kind !== "net" ||
+      (escaped ? entry.target.name !== root : entry.normalizedLabel !== root))) return entry;
   const connections = readGraph?.(entry.moduleName, entry.side)?.signalConnections;
   const key = entry.target.name;
   const signalId = Object.hasOwn(connections?.signalIds || {}, key) ? connections.signalIds[key] : key;
@@ -90,13 +94,13 @@ function selectedSignal(entry, [query, root, first, last], readGraph) {
     return entry.label.startsWith("\\") ? withName(signalId, { target: { declaredName: key } }) : entry;
   }
   const range = Object.hasOwn(connections?.signalRanges || {}, signalId) ? connections.signalRanges[signalId] : entry.range;
-  const left = Number(first), right = Number(last ?? first);
   if (!range || ![range.msb, range.lsb, left, right].every(Number.isSafeInteger) ||
       Math.min(left, right) < Math.min(range.msb, range.lsb) || Math.max(left, right) > Math.max(range.msb, range.lsb)) return entry;
-  const suffix = left === right ? `[${left}]` : `[${left}:${right}]`;
-  return withName(signalId + suffix, { id: "slice:" + JSON.stringify([entry.id, signalId, left, right]),
-    label: entry.label + suffix, normalizedLabel: query,
-    target: { signalRange: { signalId, left, right } } });
+  const signalRange = { signalId, left, right };
+  const displayRoot = entry.label.startsWith("\\") ? entry.label + " " : entry.label;
+  return withName(selectedSignalName(signalRange), { id: "slice:" + JSON.stringify([entry.id, signalId, left, right]),
+    label: selectedSignalName({ ...signalRange, signalId: displayRoot }), normalizedLabel: query,
+    target: { signalRange, ...(entry.label.startsWith("\\") && { declaredName: key }) } });
 }
 
 const KIND_ORDER = Object.freeze({

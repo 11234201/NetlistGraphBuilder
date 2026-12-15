@@ -140,6 +140,14 @@ test("old session and Golden rebuild through cache and real Worker without resiz
   }
   const fresh = await compute.build({ ...replay, savedProjectionVersion: NETLIST_BUS_PROJECTION_VERSION });
   assert.equal(findGraphNodeByName(fresh.graph, "output", "y").width, prior.width);
+  // v14 already measured partial output labels. Changing the identity
+  // schema must not discard a compatible explicit size from that session.
+  const v14 = decodeSessionSnapshot(encodeSessionSnapshot({ ...snapshot, connectionProjectionVersion: 14 }));
+  assert.equal(v14.connectionProjectionVersion, 14);
+  const matched = await compute.build({ ...replay, savedProjectionVersion: v14.connectionProjectionVersion });
+  const output = findGraphNodeByName(matched.graph, "output", "y");
+  assert.deepEqual([output.width, output.height, output.x], [prior.width, prior.height, port.x + 52]);
+  assert.equal(matched.graph.busProjection.version, NETLIST_BUS_PROJECTION_VERSION);
   assert.deepEqual(replay.nodeSizes.get(port.id), prior);
 });
 

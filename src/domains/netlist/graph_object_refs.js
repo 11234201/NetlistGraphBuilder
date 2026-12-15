@@ -1,7 +1,9 @@
 import { graphNetEdges } from "../../analysis/inspector_graph_index.js";
 import { createObjectRef } from "../../contracts/object_ref.js";
 import { isImmutableSnapshot } from "../../foundation/immutable_snapshot.js";
+import { readSignalSelection } from "../../search/signal_reference.js";
 import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from "./expression_objects.js";
+import { signalEdgeLookup } from "./signal_edge_lookup.js";
 
 export function graphNodeToObjectRef(node, { documentId, unitId }) {
   if (!node || !documentId || !unitId) return null;
@@ -173,24 +175,52 @@ function providerNodeMatches(node, kind, name, occurrencePath, unitId) {
 // Match only explicitly named signal intervals. Display labels and sanitized
 // node IDs cannot establish a relationship to a bit or an escaped scalar.
 export function findGraphNetEdges(graph, reference) {
-  if (!graph || !reference) return [];
-  const range = signalReference(graph, reference), selected = new Set(), logical = new Set();
-  const edges = graph.edges || [], byId = new Map(edges.map(edge => [edge.id, edge]));
-  for (const edge of edges) {
-    if (matchesSyntheticBusTrunk(edge, reference)) return [edge];
-    if (!(typeof reference === "string" && edge.net === reference) &&
-        !(range && (spanMatchesRange(edge.signalSpan, range) || spanMatchesRange(edge.sourceSignalSpan, range)))) continue;
-    selected.add(edge);
-    // The entire carrier reaches the Split input. Its outgoing taps match
-    // their own source ranges so unused bits do not select narrower branches.
-    if (edge.busAdapterNodeId && edge.sourceBusNet) continue;
-    for (const id of edge.logicalEdgeIds || [edge.id]) logical.add(id);
+  return queryGraphSignalEdges(graph, reference).edges;
+}
+
+// Mutation checks require a genuinely present signal in the supplied graph.
+// Navigation-only ranges, source spellings and downstream aliases grant no
+// authority to create or edit an object.
+export function findGraphPhysicalNetEdges(graph, reference) {
+  return queryGraphSignalEdges(graph, reference, { physicalOnly: true }).edges;
+}
+
+export function queryGraphSignalEdges(graph, reference, { physicalOnly = false } = {}) {
+  const empty = { edges: [], members: [], partial: false, diagnostics: [] };
+  if (!graph || !reference || isHiddenOutputRange(graph, reference)) return empty;
+  const index = signalEdgeLookup(graph);
+  const named = index.byNet.get(reference) || [];
+  const trunk = named.find(edge => matchesSyntheticBusTrunk(edge, reference));
+  if (trunk) return { ...empty, edges: [trunk], members: [trunk] };
+  const range = signalReference(graph, reference, !physicalOnly);
+  const selected = new Set(named);
+  for (const edge of index.bySignal.get(range?.signalId) || []) {
+    if (spanMatchesRange(edge.signalSpan, range) || (!physicalOnly &&
+        (spanMatchesRange(edge.sourceSignalSpan, range) || spanMatchesRange(edge.logicalSignalRange, range)))) selected.add(edge);
   }
+  const requested = range?.left !== undefined ? range : range && resolveGraphSignalRange(graph, range.signalId);
+  const downstream = physicalOnly ? { ...empty, matches: [] } : index.downstream(requested);
+  for (const match of downstream.matches) {
+    const edge = index.matchingEdge(match);
+    if (edge) selected.add(edge);
+  }
+  const members = [...selected];
   const mapping = graph.busProjection?.displayEdgeIds || {};
-  for (const id of logical) if (Object.hasOwn(mapping, id)) {
-    for (const displayId of mapping[id]) if (byId.has(displayId)) selected.add(byId.get(displayId));
+  for (const edge of members) {
+    // A trunk carries its full range. Only a proven member may pull in its
+    // adjacent trunks. Expanding a trunk into all members leaks sibling bits.
+    if (edge.busAdapterNodeId) continue;
+    for (const id of edge.logicalEdgeIds || [edge.id]) if (Object.hasOwn(mapping, id)) {
+      for (const displayId of mapping[id]) if (index.byId.has(displayId)) selected.add(index.byId.get(displayId));
+    }
   }
-  return edges.filter(edge => selected.has(edge));
+  const priority = edge => {
+    const span = edge.logicalSignalRange;
+    if (span && requested && span.signalId === requested.signalId && span.left === requested.left && span.right === requested.right) return 0;
+    return edge.busAdapterNodeId ? 2 : 1;
+  };
+  const edges = [...selected].sort((a, b) => priority(a) - priority(b) || index.order.get(a) - index.order.get(b));
+  return { edges, members, range: requested, partial: downstream.partial, diagnostics: downstream.diagnostics };
 }
 
 export function findGraphSyntheticBusTrunk(graph, reference) {
@@ -205,20 +235,13 @@ function matchesSyntheticBusTrunk(edge, reference) {
 export function resolveGraphSignalRange(graph, reference) {
   const resolved = signalReference(graph, reference);
   if (!resolved || resolved.left !== undefined) return resolved;
-  let low = Infinity, high = -Infinity;
-  const include = span => {
-    if (span?.signalId !== resolved.signalId || !safeInterval(span.left, span.right)) return;
-    low = Math.min(low, span.left, span.right); high = Math.max(high, span.left, span.right);
-  };
-  for (const edge of graph?.edges || []) include(edge.signalSpan);
-  for (const list of [graph?.signalConnections?.drivers, graph?.signalConnections?.loads]) for (const record of list || []) include(record);
-  if (!safeInterval(low, high) || high === low) return null;
   const { signalId } = resolved;
   const ranges = graph?.signalConnections?.signalRanges || {};
   const declaration = Object.hasOwn(ranges, signalId) ? ranges[signalId] : null;
-  return declaration?.msb < declaration?.lsb
-    ? { signalId, left: low, right: high }
-    : { signalId, left: high, right: low };
+  if (declaration && safeInterval(declaration.msb, declaration.lsb)) {
+    return { signalId, left: declaration.msb, right: declaration.lsb };
+  }
+  return signalEdgeLookup(graph).inferredRange(signalId);
 }
 
 export function normalizeSignalRange(reference) {
@@ -241,16 +264,18 @@ export function isHiddenOutputRange(graph, reference) {
   return count === high - low + 1;
 }
 
-function signalReference(graph, reference) {
+function signalReference(graph, reference, allowSource = true) {
   if (reference && typeof reference === "object") return normalizeSignalRange(reference);
-  if (typeof reference !== "string") return null;
-  const identities = new Set(Object.values(graph.signalConnections?.signalIds || {}));
-  for (const edge of graph.edges || []) if (edge.signalSpan?.signalId) identities.add(edge.signalSpan.signalId);
+  if (!graph || typeof reference !== "string") return null;
+  const { ids: identities } = signalEdgeLookup(graph);
   if (identities.has(reference)) return { signalId: reference };
-  const selected = /^(.*)\[(-?\d+)(?::(-?\d+))?\]$/.exec(reference);
-  if (!selected || !identities.has(selected[1])) return null;
-  const left = Number(selected[2]), right = Number(selected[3] ?? selected[2]);
-  return safeInterval(left, right) ? { signalId: selected[1], left, right } : null;
+  if (!allowSource && /\s/.test(reference)) return null;
+  const selected = readSignalSelection(reference);
+  if (!selected) return null;
+  const { root, escaped, left, right } = selected;
+  const table = graph.signalConnections?.signalIds;
+  const signalId = escaped && Object.hasOwn(table || {}, root) ? table[root] : root;
+  return identities.has(signalId) ? { signalId, left, right } : null;
 }
 
 function safeInterval(left, right) {

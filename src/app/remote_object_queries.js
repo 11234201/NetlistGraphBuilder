@@ -1,7 +1,7 @@
 import { inspectGraphNode, inspectGraphNet, inspectGraphPortGroup } from "../analysis/graphInspector.js";
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
-import { findGraphNetEdges, resolveGraphSignalRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
+import { findGraphPhysicalNetEdges, resolveGraphSignalRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 
@@ -64,7 +64,7 @@ export function resolveNetlistObject(view, value, { inspectPorts = false, select
         portKind: port.kind, outputCoverage: port.outputCoverage };
     }
   }
-  if ((!kind || kind === "net") && (findGraphNetEdges(graph, net).length || graph.unroutedNets?.includes(net)))
+  if ((!kind || kind === "net") && (findGraphPhysicalNetEdges(graph, net).length || graph.unroutedNets?.includes(net)))
     return {kind:"net",id:"net:" + net,name:net};
   throw invalid("OBJECT_NOT_FOUND", "Object is unavailable in this module");
 }
