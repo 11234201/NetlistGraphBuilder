@@ -1,5 +1,17 @@
 # ELK-inspired Simple layout and routing execution plan
 
+## 2026-12-15 总线信号身份与属性继承实施
+
+按[重构计划](bus_signal_identity_and_attributes_refactor_2026_12.md)依次提交 S0 至 S5。每个阶段检视两轮，修复问题并复验，结果随该阶段记录。正式矩阵和交付验证使用集成版本。
+
+## 2026-12-15 总线信号身份与属性继承调研
+
+1. 在 `82bd98a4` 上区分赋值目标、位序、显示主干与声明注释，复核单独和串联的 Split、Join。
+2. 用小样例核查选中结果，按三阶段语料清点可能受影响的总线，与 Design Vision 的公开资料对照。分别记录实测、推断和待验证项。
+3. 交付调研与分阶段重构计划，核查文档链接。此次不实施运行时改动。
+
+已交付[调研报告](../research/bus_signal_identity_and_attributes_2026_12.md)和[重构计划](bus_signal_identity_and_attributes_refactor_2026_12.md)。复验结果见[工作日志](../progress/work-log.md)。S0–S5 为后续工程任务。
+
 ## 2026-12-15 C++ 与 Tcl 联合交接
 
 1. 在内嵌 Tcl 中驱动真实 Yosys 插件与浏览器，验证正反向操作、原生选区、失效来源和停止。

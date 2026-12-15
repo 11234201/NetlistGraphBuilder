@@ -1,5 +1,16 @@
 # ELK-inspired Simple layout and routing work log
 
+## 2026-12-15 总线信号身份与属性继承实施
+
+按[分阶段记录](../plans/bus_signal_identity_and_attributes_refactor_2026_12.md)执行。S0 在 `mfs-remote` 的 `/home/wzh/my_code/netlistGraphBuilder/bus_inspection_20261215_xjbE7a8h/refactor` 复验 5 项单测、6 份浏览器输入的 24 个实际鼠标选区，文档相对链接检查通过。超短共享段中心可能命中相邻分支，使用命中测试核对所属线段。阶段日志保留在 `dc_runs/`。
+
+## 2026-12-15 总线信号身份与属性继承调研
+
+- 基线为 `82bd98a4`。从加法器输出只接低半段、再经 Split 接入 Join 的样例出发，分别核对逻辑区间、显示选区和 Inspector。范围见[执行安排](../plans/execution-plan.md)。
+- 在 Linux 复核 5 组浏览器样例、Yosys 截断对照和 141 份输入的 Buses 投影。补入异宽别名导致无关网注释失败、复制内部 ID、搜索与远程读取边界。原版单测 4,441 项通过、1 项跳过。语料清点不计作布局门禁。
+- 从[调研报告](../research/bus_signal_identity_and_attributes_2026_12.md)提取脚本复跑，141 行输出与首轮逐字节一致。8 条缺范围 Split 有完整引用，60 条缺范围 Join 为拼接。DC 对照据版本手册，未运行商业版 GUI。初探误选示例的记录已排除。
+- [重构计划](../plans/bus_signal_identity_and_attributes_refactor_2026_12.md)从 S0 固化样例开始，先修位序和属性隔离。报告与计划加入后，`npm run test:brief` 再次通过 4,441 项，失败 0 项，跳过 1 项。`npm run test:docs` 未发现缺失的相对链接。本次只改文档，运行时重构与正式合成回归留在实施阶段。
+
 ## 2026-12-15 NGB 联合交接
 
 - [统一入口](../design/internal_ngb_handoff.md)结合 C++ P0–P8 与 Tcl T0–T7。交接包以 `b028a3ff` 为准，包含可执行的双向测试和完整 AI 提示词。两次独立构建得到相同 ZIP，分别从解压目录通过全部 19 步。
