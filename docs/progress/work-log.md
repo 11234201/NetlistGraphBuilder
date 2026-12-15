@@ -1,5 +1,10 @@
 # ELK-inspired Simple layout and routing work log
 
+## 2026-12-15 NGB 联合交接
+
+- [统一入口](../design/internal_ngb_handoff.md)结合 C++ P0–P8 与 Tcl T0–T7。交接包以 `b028a3ff` 为准，包含可执行的双向测试和完整 AI 提示词。两次独立构建得到相同 ZIP，分别从解压目录通过全部 19 步。
+- [验证记录](internal_ngb_handoff_2026_12.md)区分包内检查、完整仓追加测试与未签收的内部项目。包含真实宿主原生读回、四类点击、失败注入、三启动器复验及大图帧间隔实测。
+
 ## 2026-12-15 内部 NGB 插件教程和 AI 交接
 
 - [开发教程](../design/internal_ngb_plugin_tutorial.md)提供可编译的独立小宿主、真实 RPC 校验和浏览器刷新步骤。[内部 AI 实施计划](../plans/internal_ngb_plugin_ai_implementation.md)从真实宿主勘查开始，按 P0–P8 记录证据、失败与回退。同步修订调试入口、Yosys 计划和 C++ 示例说明。
