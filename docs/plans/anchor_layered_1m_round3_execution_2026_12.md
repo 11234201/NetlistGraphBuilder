@@ -1,6 +1,6 @@
 # AnchorLayered 百万门布局布线第三轮执行路线
 
-2026-12-14 · 实施中 · 运行时基线 `db29d7de` · 验收基线 `da3b383e`（F1） · [本轮实测与检视记录](../reports/anchor_layered_1m_round3_execution_2026_12.md) · [总计划](../PLAN.md) · [第二轮路线](anchor_layered_1m_p2_execution_2026_12.md) · [第二轮验收](../reports/anchor_layered_1m_p2_execution_2026_12.md#f1-最终集成验收)
+2026-12-14 至 2026-12-15 · 复测结束，覆盖目标未达 · 运行时基线 `db29d7de` · 验收基线 `da3b383e`（F1） · [本轮实测与检视记录](../reports/anchor_layered_1m_round3_execution_2026_12.md) · [总计划](../PLAN.md) · [第二轮路线](anchor_layered_1m_p2_execution_2026_12.md) · [第二轮验收](../reports/anchor_layered_1m_p2_execution_2026_12.md#f1-最终集成验收)
 
 **首项交付是一张分配失败对照表。** 先用失败较早的 flat_proc 做受控实验，再用 flat_mapped 交叉验证。分别回答宿主映射数是否限制了执行、展开后的索引是否装得下、相同进度下哪些对象仍占用内存。第一批只改离线诊断与测试。没有受控证据时，映射限制保留为假设，继续做可独立验证的内存优化。
 
