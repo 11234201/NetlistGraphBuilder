@@ -97,6 +97,7 @@ function presentRow(row, inspection, display) {
     return { ...result, directionLabel: row.pin === "driver" ? "Display source" : "Display sink" };
   }
   if (["port", "input", "output"].includes(inspection.kind)) {
+    if (row.undriven) return { ...result, directionLabel: "Undriven", peers: row.visible ? "No driver" : "Hidden in Whole" };
     return { ...result, directionLabel: row.direction === "output" ? "Drives" : "Driven by" };
   }
   return result;

@@ -14,18 +14,18 @@ export function findPositionedInspectionNode(displayGraph, node) {
   return Number.isFinite(displayed?.width) && Number.isFinite(displayed?.height) ? displayed : null;
 }
 
-export function createNetlistNodeInspection({ readGraph, readHierarchyContext, reportFailure, beginAttributes }) {
+export function createNetlistNodeInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure, beginAttributes }) {
   const warnings = inspectionWarnings(reportFailure);
   return function inspectNode(node, side = null, hierarchyContext = readHierarchyContext(side)) {
-    const graph = readGraph(side);
+    const graph = readGraph(side), displayGraph = readDisplayGraph?.(side);
     const context = { moduleName: graph?.moduleName, nodeId: node.id, span: node.ref?.span };
     const attributes = beginAttributes?.(graph, side, context);
     let failure;
     const inspection = inspectGraphNode(graph, node, {
-      hierarchyContext, onAttributesFailure: attributes?.onAttributesFailure,
+      hierarchyContext, displayGraph, onAttributesFailure: attributes?.onAttributesFailure,
       onPinSignalsFailure(error) { failure = { error }; }
     });
-    if (readGraph(side) !== graph) return null;
+    if (readGraph(side) !== graph || readDisplayGraph?.(side) !== displayGraph) return null;
     attributes?.finish();
     const key = [side, node.id];
     if (!failure) warnings.recover(graph, key);
@@ -184,7 +184,7 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, si
   });
 }
 
-export function createNetlistPortInspection({ readGraph, readHierarchyContext, readOptions, beginAttributes,
+export function createNetlistPortInspection({ readGraph, readDisplayGraph, readHierarchyContext, readOptions, beginAttributes,
   readDetails, onSelection }) {
   return {
     resolveSource(side, node, selected) {
@@ -193,14 +193,14 @@ export function createNetlistPortInspection({ readGraph, readHierarchyContext, r
     },
     renderGroup(side, node, selected) {
       if (!selected || !["port", "input", "output"].includes(selected.kind)) return false;
-      const graph = readGraph(side);
+      const graph = readGraph(side), displayGraph = readDisplayGraph?.(side);
       const attributes = beginAttributes?.(graph, side, {
         moduleName: graph?.moduleName, portName: selected.localId, occurrencePath: selected.occurrencePath
       });
       const inspection = inspectGraphPortGroup(graph, selected.localId, node?.kind,
-        { hierarchyContext: readHierarchyContext?.(side), occurrencePath: selected.occurrencePath,
+        { hierarchyContext: readHierarchyContext?.(side), occurrencePath: selected.occurrencePath, displayGraph,
           onAttributesFailure: attributes?.onAttributesFailure });
-      if (readGraph(side) !== graph) return true;
+      if (readGraph(side) !== graph || readDisplayGraph?.(side) !== displayGraph) return true;
       if (!inspection) return false;
       attributes?.finish();
       const label = inspection.summary.find(([key]) => key === "Name")[1];

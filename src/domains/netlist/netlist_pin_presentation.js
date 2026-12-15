@@ -1,4 +1,33 @@
 import { getPortDisplayLabel } from "../../layout/nodeGeometry.js";
+import { formatPinConversion } from "../../analysis/definition_inspection.js";
+import { formatPortSelection } from "../../analysis/output_coverage.js";
+import { formatConnectionRange } from "../../analysis/signal_connection_summaries.js";
+
+// Bound repeated Bits tooltips independently of the declaration width.
+const MAX_TOOLTIP_RANGES = 4;
+export function outputCoverageTooltip(node) {
+  const coverage = node?.outputCoverage;
+  if (!coverage) return "";
+  const { declaredWidth, visible, driven, undriven } = coverage;
+  const describe = indices => {
+    if (Number.isSafeInteger(node.ref?.bitIndex) && indices.length > MAX_TOOLTIP_RANGES) {
+      return Math.abs(indices[0] - indices.at(-1)) + 1 === indices.length
+        ? formatConnectionRange(indices[0], indices.at(-1)) : `${indices.length} bits`;
+    }
+    return formatPortSelection(indices, MAX_TOOLTIP_RANGES);
+  };
+  return `${node.label} · declared ${declaredWidth} bits · visible ${describe(visible)} · driven ${describe(driven)} · undriven ${describe(undriven)}`;
+}
+
+export function pinConversionLabels(node) {
+  let labels;
+  for (const descriptor of node.portDescriptors || []) {
+    if (descriptor.connectionConversion) {
+      (labels ??= new Map()).set(descriptor.pin, formatPinConversion(descriptor.connectionConversion));
+    }
+  }
+  return labels;
+}
 
 // Committed pin geometry is shared by SVG and paint bounds. These descriptors
 // contain numbers/text only; callers decide whether to create SVG primitives.

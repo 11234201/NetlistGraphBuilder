@@ -1,4 +1,4 @@
-import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js";
+import { inspectGraphNode, inspectGraphNet, inspectGraphPortGroup } from "../analysis/graphInspector.js";
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
 import { findGraphNetEdges, resolveGraphSignalRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
@@ -24,7 +24,7 @@ export function checkScope(ref, view) {
       ref.side && ref.side !== ({left:"A", right:"B"})[view.side])
     throw invalid("STALE_REFERENCE", "Object reference belongs to another workspace");
 }
-export function resolveNetlistObject(view, value) {
+export function resolveNetlistObject(view, value, { inspectPorts = false, selectPorts = false } = {}) {
   const ref = reference(value);
   checkScope(ref, view);
   const object = ref?.objectRef || ref;
@@ -53,6 +53,16 @@ export function resolveNetlistObject(view, value) {
       && (getCompareNodeName(node) === key || node.label === key));
     if (nodes.length === 1) return {kind:"node", id:nodes[0].id, node:nodes[0]};
     if (nodes.length > 1) throw invalid("AMBIGUOUS_OBJECT", "Use a canonical object ID", {candidates:nodes.map(node => node.id)});
+    // A selected bus has a display id but no equivalent node in the full
+    // graph. Never substitute one arbitrary source bit for the declaration.
+    if ((inspectPorts || selectPorts) && (!kind || ["port", "output", "node"].includes(kind))) {
+      const byName = inspectPorts && (kind === "port" || kind === "output");
+      const port = view.graph?.nodes.find(node => node.outputCoverage && (
+        node.logicalNodeIds?.length && node.id === key || byName && (node.ref.parentName || node.ref.name) === key));
+      if (port?.logicalNodeIds?.length) return { kind: "node", id: port.id, node: port };
+      if (port) return { kind: "port", id: key, name: key, label: port.ref.rootDisplayName || key,
+        portKind: port.kind, outputCoverage: port.outputCoverage };
+    }
   }
   if ((!kind || kind === "net") && (findGraphNetEdges(graph, net).length || graph.unroutedNets?.includes(net)))
     return {kind:"net",id:"net:" + net,name:net};
@@ -91,7 +101,7 @@ export function resolveNetlistSelection(view, value) {
         label: edge?.label, displayProjection: true, objectRef, root };
     }
   }
-  return resolveNetlistObject(view, value);
+  return resolveNetlistObject(view, value, { selectPorts: true });
 }
 
 // Only selection/read-only inspection consume this proven display-to-source
@@ -134,7 +144,7 @@ function sameProjectedObject(value, expected) {
 export function objectRecord(view, item) {
   if (!item) return null;
   const { node, objectRef } = item;
-  return {id:item.id, kind:objectRef?.kind || (isExpressionNode(node) ? "expression" : node?.kind || "net"),
+  return {id:item.id, kind:objectRef?.kind || item.portKind || (isExpressionNode(node) ? "expression" : node?.kind || "net"),
     name:objectRef?.localId || (node ? getCompareNodeName(node) : item.name),
     label:node?.label || item.label || item.name, moduleName:objectRef?.unitId || view.moduleName,
     rootModuleName:item.root || view.occurrence?.rootModuleName,
@@ -144,7 +154,10 @@ export function objectRecord(view, item) {
 }
 
 export function inspectNetlist(view, item, hierarchyContext) {
-  const options = {hierarchyContext:hierarchyContext?.(view.side ?? null)};
+  const options = {hierarchyContext:hierarchyContext?.(view.side ?? null), displayGraph: view.graph};
+  if (item.portKind) return inspectGraphPortGroup(view.full, item.name, item.portKind, {
+    ...options, occurrencePath: view.occurrence?.occurrencePath
+  });
   if (item.node) return inspectGraphNode(view.full, item.node, options);
   const logicalNet = view.full?.edges.some(edge => edge.net === item.name);
   return inspectGraphNet(view.full, item.name, { ...options,

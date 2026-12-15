@@ -53,7 +53,9 @@ export function renderObjectDetails(inspection, options = {}) {
     if (block.kind === "pins") return pinTable("attributes");
     if (block.kind === "signal") return `<section class="connection-section" data-inspector-signals>
       <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
-        ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
+        ["Name", inspection.signal.name],
+        ...(inspection.coverageRows && inspection.kind === "port" ? [] : [["Width", bitCount(inspection.signal.width)]]),
+        ...(inspection.coverageRows || [])
       ])}</dl></section>`;
     return renderAttributeBlock(block, options);
   }).join("");

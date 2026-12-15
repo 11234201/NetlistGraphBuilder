@@ -64,6 +64,14 @@ export function findGraphNodeByName(graph, kind, name, occurrencePath) {
   return findGraphNodesByName(graph, kind, name, occurrencePath)[0] || null;
 }
 
+// A declaration selection must not inherit the ID of an invisible first
+// bit. A bit selection still keeps its own logical ID in both modes.
+export function displayedPartialPort(graph, ref) {
+  if (!graph?.hiddenOutputBits || !["output", "port"].includes(ref?.kind)) return null;
+  const port = findGraphNodeByName(graph, "output", ref.localId, ref.occurrencePath);
+  return port?.outputCoverage && (port.ref.parentName || port.ref.name) === ref.localId ? port : null;
+}
+
 export function graphTerminalPorts(node, terminalId) {
   if (!terminalId || node?.kind !== "cell") return [];
   // Positioned ports can omit logicalPins. The projection descriptors keep
@@ -215,6 +223,21 @@ export function resolveGraphSignalRange(graph, reference) {
 export function normalizeSignalRange(reference) {
   const { signalId, left, right } = reference || {};
   return typeof signalId === "string" && signalId.length && safeInterval(left, right) ? { signalId, left, right } : null;
+}
+
+// Only an interval made entirely of omitted members requires a new view.
+// The graph's canonical signal IDs distinguish escaped scalar lookalikes.
+export function isHiddenOutputRange(graph, reference) {
+  const hidden = graph?.hiddenOutputBits;
+  if (!hidden || !reference) return false;
+  const range = signalReference(graph, reference);
+  if (!range || range.left === undefined || !Object.hasOwn(hidden, range.signalId)) return false;
+  const low = Math.min(range.left, range.right), high = Math.max(range.left, range.right);
+  const bits = hidden[range.signalId];
+  if (low === high) return bits.includes(low);
+  let count = 0;
+  for (const bit of bits) if (bit >= low && bit <= high) count++;
+  return count === high - low + 1;
 }
 
 function signalReference(graph, reference) {

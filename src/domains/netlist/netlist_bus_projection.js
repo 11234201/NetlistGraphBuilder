@@ -1,4 +1,5 @@
 import { isPreferredTimingRecord } from "../../timing/timing_records.js";
+import { formatPortSelection } from "../../analysis/output_coverage.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
 import { DEFAULT_MAXIMUM_MATERIALIZED_BITS, getConnectionSourceReferences, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
@@ -6,7 +7,7 @@ import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 13;
+export const NETLIST_BUS_PROJECTION_VERSION = 14;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -130,7 +131,7 @@ export function projectPrimaryBusPorts(nodes) {
     const completeInputRange = first.kind === "input" &&
       Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) &&
       Math.abs(range.msb - range.lsb) + 1 === range.width;
-    if (group.length < 2 && !completeInputRange) continue;
+    if (group.length < 2 && !completeInputRange && !first.outputCoverage) continue;
     const id = `bus-port:${JSON.stringify([first.kind, root])}`;
     const baseLabel = first.ref?.rootDisplayName || root;
     const memberIds = group.map((node) => node.id);
@@ -226,20 +227,6 @@ function wholePortRange(node) {
   if (node.kind !== "input" && node.kind !== "output" || node.ref?.bitIndex !== undefined) return null;
   const range = node.ref?.range;
   return range?.width > 1 && Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) ? range : null;
-}
-
-function formatPortSelection(indices) {
-  const ranges = [];
-  let first = indices[0], previous = first;
-  for (const index of indices.slice(1)) {
-    if (Math.abs(index - previous) !== 1) {
-      ranges.push(first === previous ? `[${first}]` : `[${first}:${previous}]`);
-      first = index;
-    }
-    previous = index;
-  }
-  ranges.push(first === previous ? `[${first}]` : `[${first}:${previous}]`);
-  return ranges.join(",");
 }
 
 function portRoot(node) {

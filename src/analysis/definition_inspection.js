@@ -1,5 +1,10 @@
 import { inspectOperatorEvidence } from "./operator_inspection.js";
 
+export function formatPinConversion({ kind, direction, fromWidth, toWidth }) {
+  return kind === "unresolved" ? `${direction} width conversion unresolved`
+    : `${direction} · ${kind} · ${fromWidth} → ${toWidth} bits`;
+}
+
 // Derive both projections from the same semantic facts. The remote interface
 // retains its legacy subtitle, library spelling and missing-field placeholders.
 export function inspectDefinition(node, signal) {
@@ -38,10 +43,7 @@ export function inspectDefinition(node, signal) {
   for (const { rawPin, connectionConversion } of node.portDescriptors || []) {
     if (connectionConversion) conversions.set(rawPin, connectionConversion);
   }
-  for (const [pin, { kind, direction, fromWidth, toWidth }] of conversions) {
-    record(`${pin} connection`, kind === "unresolved" ? `${direction} width conversion unresolved`
-      : `${direction} · ${kind} · ${fromWidth} → ${toWidth} bits`, overview);
-  }
+  for (const [pin, conversion] of conversions) record(`${pin} connection`, formatPinConversion(conversion), overview);
   const definitionPresentation = { overview, details: operatorInfo || builtin || library ? definitionRows : [] };
   const definition = { definitionRows, definitionPresentation, definitionAdditional };
   if (!node.kind) return definition; // A net's expression driver contributes only evidence.

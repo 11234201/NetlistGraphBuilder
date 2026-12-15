@@ -6,6 +6,7 @@ import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occu
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
 import { inspectDefinition } from "./definition_inspection.js";
+import { displayedOutputCoverage, inspectOutputCoverage } from "./output_coverage.js";
 import { createRangeTarget, formatConnectionRange, rangeLabel, summarizeSignalConnections } from "./signal_connection_summaries.js";
 import { inspectPinSignals, inspectSelectedRange, inspectWireSignal, portSignal } from "./signal_inspection.js";
 
@@ -13,9 +14,16 @@ export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
     return null;
   }
+  if (node.outputCoverage && node.logicalNodeIds?.length) {
+    return inspectGraphPortGroup(graph, node.ref.name, node.kind, { ...options,
+      occurrencePath: node.ref.occurrencePath, displayPort: node });
+  }
   const slotEdges = node.kind === "cell" ? [] : null;
   const { nodeById, endpoints, connections } = prepareNodeConnections(graph, node, slotEdges);
+  const coverage = displayedOutputCoverage(node, options.displayGraph);
+  const port = coverage && inspectOutputCoverage(coverage, [node], connections);
   const signal = node.signalFragment || node.signalJoin ? { name: node.label, width: node.busWidth }
+    : coverage && Number.isSafeInteger(node.ref.bitIndex) ? { name: node.label, width: 1 }
     : ["input", "output"].includes(node.kind) && node.ref?.bitIndex === undefined
       ? portSignal(node.ref?.displayName || node.label, node.ref?.range) : null;
   let pinSignals, pinGroupEvidence;
@@ -39,9 +47,14 @@ export function inspectGraphNode(graph, node, options = {}) {
       return new Map(modules.map(module => [module.name, module]));
     }
   }, options);
+  const definition = inspectDefinition(node, signal);
+  if (port) {
+    definition.summary.push(...port.coverageRows);
+    definition.displaySummary.push(...port.coverageRows);
+  }
   return {
     kind: node.kind,
-    ...inspectDefinition(node, signal),
+    ...definition, ...port,
     ...(["input", "output"].includes(node.kind) && { portDirection: node.ref?.direction || node.kind }),
     ...(pinSignals && { pinSignals, pinGroupEvidence }),
     ...(signal && { signal }),
@@ -73,9 +86,14 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   const first = members[0], label = first.ref?.rootDisplayName || portName;
   const roots = members.map(node => node.id);
   const traversal = inspectTraversal(graph, roots, byId);
+  const coverage = displayedOutputCoverage(options.displayPort || first, options.displayGraph);
+  const port = coverage && inspectOutputCoverage(coverage, members, connections);
+  const summary = [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length],
+    ["Visible terminals", coverage?.visible.length ?? members.length]];
   return { kind: "port", portName, portKind: kind, portDirection: first.ref?.direction || kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
-    summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
+    summary: port ? [...summary, ...port.coverageRows] : summary,
+    ...(port && { ...port, displaySummary: port.coverageRows }),
     ...inspectPortAttributes(graph, portName, members, options),
     connections, portLabels: inspectPortLabels(connections, byId),
     hierarchyConnections: inspectParentHierarchyConnections(graph, options.hierarchyContext, connections), traversal };
@@ -269,12 +287,16 @@ function netRow(driver, net, netTarget, endpoint, peerTargets, reason = "-") {
 
 function describeNet(graph, nodes, options, { target, label, selection, signal, drivers, loads, expressions, statistic }) {
   const connections = [...drivers, ...loads];
+  // Keep the original implicit adjacency in the connection evidence. It
+  // must not appear as a real source in the remote summary of a single bit.
+  const sources = drivers.filter(row => row.endpoint.kind !== "implicit");
   return {
     kind: "net", signal,
     summary: [
       ["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
-      ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
-      ["Loads", loads.map(row => row.peers).join(", ") || "-"], statistic
+      ["Driver", sources.map(row => row.peers).join(", ") || "-"],
+      ["Loads", loads.map(row => row.peers).join(", ") || "-"],
+      ...(statistic[0] !== "Coverage" && drivers.length && !sources.length ? [["Coverage", "undriven"]] : []), statistic
     ],
     ...(expressions && inspectExpressionDrivers(expressions)),
     ...inspectNetAttributes(graph, selection, options),
@@ -301,11 +323,14 @@ function inspectSignalRange(graph, signalRange, result, options) {
       selectedRange: target.signalRange, requestedRange: match.requested, sourceRange: match.source, proof: match.proof
     };
   });
+  const segments = result.drivers.segments;
+  const coverage = result.partial ? "partial" : !segments.some(segment => segment.driverCount === 0)
+    ? "complete" : segments.some(segment => segment.driverCount > 0) ? "partly undriven" : "undriven";
   const inspection = describeNet(graph, nodes, options, {
     target, label, selection: signalRange, signal: inspectSelectedRange(label, signalRange),
     drivers: rows(result.drivers.matches, true), loads: rows(result.loads.matches, false),
     expressions: expressionDriverNodes(result.drivers.matches, nodes),
-    statistic: ["Coverage", result.partial ? "partial" : "complete"]
+    statistic: ["Coverage", coverage]
   });
   inspection.signalRange = { ...signalRange };
   inspection.signalConnections = result;

@@ -52,7 +52,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   const readConnectionMode = side => (side ? services.compareViewSessions?.readState?.(side)
     : services.singleViewSession?.readState?.())?.presentationPolicy?.connectionMode;
   const beginAttributes = createAttributeInspectionLog(logAttributesFailure);
-  const inspectionQueries = { beginAttributes, readGraph: readFullGraph, readHierarchyContext: currentHierarchyInspectionContext };
+  const inspectionQueries = { beginAttributes, readGraph: readFullGraph, readDisplayGraph, readHierarchyContext: currentHierarchyInspectionContext };
   function clearCellTarget(side) {
     inspectAnalysis?.(side, null);
     services.updateCellDefinitionControls(null);
@@ -67,11 +67,11 @@ export function createInspectorController({ state, elements, services, netRoutin
   });
   const selectionQueries = { ...inspectionQueries, readDetails, readOptions: inspectionOptions, onSelection: clearCellTarget };
   const portInspection = createNetlistPortInspection(selectionQueries);
-  const renderOrdinaryNetSelection = createNetlistNetInspection({ ...selectionQueries, readDisplayGraph,
+  const renderOrdinaryNetSelection = createNetlistNetInspection({ ...selectionQueries,
     onFocusGlue: focusOverviewGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
   const renderNetSelection = (name, side = null) => inspect(side, "net", name, () =>
     providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side));
-  const inspectFanout = createNetlistFanoutInspection({ ...inspectionQueries, readDisplayGraph, reportFailure: logFanoutInspectionFailure });
+  const inspectFanout = createNetlistFanoutInspection({ ...inspectionQueries, reportFailure: logFanoutInspectionFailure });
   const inspectNode = createNetlistNodeInspection({ ...inspectionQueries, reportFailure: logPinSignalsFailure });
 
   function renderStats() {

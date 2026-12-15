@@ -7,7 +7,7 @@ import { conventionalGateOutline, createConventionalGateShape, gateRightEdge } f
 import { getTimingBadgeLayout } from "./netlist_timing_badge.js";
 import { hasHierarchyPinTargets, resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
 import { getNetlistCellCaptions, getNetlistCaptionTextLength, getNetlistWiringCaption } from "./netlist_caption.js";
-import { getNetlistPinPresentation, getNetlistPortSlotSuffix } from "./netlist_pin_presentation.js";
+import { getNetlistPinPresentation, getNetlistPortSlotSuffix, outputCoverageTooltip, pinConversionLabels } from "./netlist_pin_presentation.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -88,17 +88,20 @@ function createPortPrimitive(node, portKind) {
     slew: node.timing.slew
   } : null);
   const children = [];
-  if (node.busWidth > 1) children.push(title(`${node.label}; ${node.busWidth}-bit bus`));
+  const coverage = outputCoverageTooltip(node);
+  if (!coverage && node.busWidth > 1) children.push(title(`${node.label}; ${node.busWidth}-bit bus`));
   if (node.boundaryDirection) {
     children.push(title(`${node.title || "Focused boundary"}: ${node.label}; hidden endpoint(s): ${node.hiddenEndpointCount || 0}`));
   }
+  let description = coverage;
   if (timingMetrics) {
     const values = Object.entries(timingMetrics)
       .filter(([, value]) => Number.isFinite(value))
       .map(([name, value]) => `${name} ${formatTimingValue(value)}`).join(", ");
     const edgeSuffix = node.timing?.edge ? ` (${node.timing.edge === "r" ? "rise" : "fall"})` : "";
-    if (values) children.unshift(title(`${node.label}: ${values} ${node.timing.unit || "ns"}${edgeSuffix}`));
+    if (values) description = `${coverage || node.label}: ${values} ${node.timing.unit || "ns"}${edgeSuffix}`;
   }
+  if (description) children.unshift(title(description));
   const badge = getTimingBadgeLayout(node);
   const hasBadge = Boolean(badge);
   const labelY = hasBadge ? round(y + height / 2 - 2) : round(y + height / 2 + 4);
@@ -114,6 +117,16 @@ function createPortPrimitive(node, portKind) {
   if (hasBadge) children.push(createTimingBadge(badge));
   const timingClass = getTimingClass(node);
   const attributes = nodeAttributes(node, `node ${portKind}${timingClass}`);
+  if (coverage) {
+    attributes["aria-label"] = coverage;
+    // Inside the port outline so the hint also paints in Canvas without
+    // extending the measured bounds or marking individual driven bit nodes.
+    if (node.logicalNodeIds?.length && height >= 24 && width >= 32) {
+      const right = x + width - 2, top = y + 2;
+      children.push(svgElement("polygon", { class: "port-undriven-hint", fill: "var(--warn, #a15c00)",
+        points: `${right - 8},${top} ${right},${top} ${right},${top + 8}` }));
+    }
+  }
   if ((portKind === "input" || portKind === "output") && node.ref?.name) {
     attributes["data-port-name"] = node.ref.parentName || node.ref.name;
     attributes["data-port-net"] = node.ref.name;
@@ -332,6 +345,7 @@ function lookupPortTiming(pins, port) {
 
 function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDecorations } = {}) {
   const ports = node.ports || [];
+  const conversions = pinConversionLabels(node);
   const crowdedSides = getCrowdedPinSides(ports, node.height);
   const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
   return ports.flatMap((port) => {
@@ -347,8 +361,11 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     const timingClass = timing ? (isCritical ? " pin-critical" : " pin-timing") : "";
     const widthText = port.busWidth > 1 ? `${displayLabel}; ${port.busWidth}-bit port`
       : operatorShape || outline || hideLabel ? displayLabel : "";
-    const markerChildren = [...(timing ? [title(formatPinTimingTooltip(pinLabel, timing, node.timing.unit))] : []),
-      ...(widthText ? [title(widthText)] : [])];
+    const conversion = conversions?.get(port.pin);
+    const timingText = timing ? formatPinTimingTooltip(pinLabel, timing, node.timing.unit) : "";
+    const markerChildren = conversion
+      ? [title([widthText || displayLabel, conversion, timingText].filter(Boolean).join(" · "))]
+      : [...(timingText ? [title(timingText)] : []), ...(widthText ? [title(widthText)] : [])];
     const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
     const terminal = port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin);
