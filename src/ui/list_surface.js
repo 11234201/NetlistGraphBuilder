@@ -44,7 +44,7 @@ export function scrollParent(host) {
 }
 
 function fixedArea(host, root) {
-  const selector = ".panel-tabs,.inspector-tabs,.aig-inspector-context,.aig-panel-tabs,.aig-object-filters,[data-list-sticky]";
+  const selector = ".panel-tabs,.inspector-tabs,.aig-inspector-context,.aig-panel-tabs,.aig-object-filters,.aig-structure-details > .inspector-object-header,[data-list-sticky]";
   let height = 0;
   for (const element of root.querySelectorAll(selector)) {
     if (!element.offsetHeight || element.closest(".aig-inspector-context") !== null && !element.matches(".aig-inspector-context")) continue;
@@ -60,11 +60,15 @@ export function createSurface(host, root, options) {
     revealLabel = "Show selection", selectedIndex = -1 } = options;
   const table = tag === "table";
   const kind = table ? "table" : tag === "ul" ? "ul" : "div";
-  const tools = textAt || selectedIndex >= 0;
+  const tools = textAt || selectedIndex >= 0 || options.categories;
+  const categories = options.categories;
+  const choices = categories ? `<select data-list-category aria-label="${attr(categories.label)}"><option value="">All</option>${
+    categories.values.map(([value, name]) => `<option value="${attr(value)}">${html(name)}</option>`).join("")
+  }</select>` : "";
   const filter = textAt ? `<input type="search" data-list-filter aria-label="Filter ${attr(label)}" placeholder="${attr(placeholder || "Filter " + label)}" autocomplete="off">
     <button type="button" data-list-clear hidden aria-label="Clear filter">×</button>` : "";
   host.dataset.continuousList = options.ref || label;
-  host.innerHTML = `${tools ? `<div class="list-tools">${filter}<button type="button" data-list-reveal hidden>${html(revealLabel)}</button></div>` : ""}
+  host.innerHTML = `${tools ? `<div class="list-tools">${choices}${filter}<button type="button" data-list-reveal hidden>${html(revealLabel)}</button></div>` : ""}
     <div class="list-box"><${kind} class="continuous-rows ${attr(className)}" aria-label="${attr(label)}"${kind === "div" ? ' role="list"' : ""}>${table ? header + "<tbody></tbody>" : ""}</${kind}></div>
     <div class="list-empty" hidden>No matches</div>
     ${footer ? `<div class="list-foot" hidden><span data-list-range></span><label>Go to <input type="text" inputmode="numeric" data-list-go aria-label="Go to ${attr(label)} row" placeholder="#"></label></div>` : ""}
@@ -76,17 +80,21 @@ export function createSurface(host, root, options) {
   const range = find("[data-list-range]"), empty = find(".list-empty");
   const reveal = find("[data-list-reveal]"), input = find("[data-list-filter]"), clear = find("[data-list-clear]");
   const go = find("[data-list-go]");
-  let inset = 0;
+  let inset = 0, paddingTop = 0, paddingBottom = 0;
   function resize() {
+    const style = getComputedStyle(root);
+    paddingTop = parseFloat(style.paddingTop) || 0;
+    paddingBottom = parseFloat(style.paddingBottom) || 0;
     inset = fixedArea(host, root);
     host.style.setProperty("--list-top", inset + "px");
     host.style.setProperty("--list-head", inset + (toolsBar?.offsetHeight || 0) + "px");
     box.classList.toggle("list-wide", box.scrollWidth > box.clientWidth + 1);
   }
   function metrics() {
-    const top = root.getBoundingClientRect().top + root.clientTop + inset + (toolsBar?.offsetHeight || 0) + (head?.offsetHeight || 0);
+    const fixed = paddingTop + inset + (toolsBar?.offsetHeight || 0) + (head?.offsetHeight || 0);
+    const top = root.getBoundingClientRect().top + root.clientTop + fixed;
     const y = top - rows.getBoundingClientRect().top;
-    const height = Math.max(1, root.clientHeight - inset - (toolsBar?.offsetHeight || 0) - (head?.offsetHeight || 0) - (foot?.offsetHeight || 0));
+    const height = Math.max(1, root.clientHeight - fixed - paddingBottom - (foot?.offsetHeight || 0));
     return { y, height, top };
   }
   function noteText(message, failed = false) {
@@ -106,15 +114,20 @@ export function createSurface(host, root, options) {
       range.title = total + " / " + count + " " + label;
     }
   }
-  return { rows, input, clear, go, retry, reveal, status, metrics, resize, noteText, toolsBar };
+  return { rows, input, clear, go, retry, reveal, status, metrics, resize, noteText, toolsBar, category: find("[data-list-category]") };
+}
+
+function parseRow(parent, markup) {
+  if (markup?.nodeType === 1) return markup;
+  const wrapper = parent.ownerDocument.createElement(parent.tagName);
+  wrapper.innerHTML = markup;
+  if (wrapper.children.length !== 1) throw new Error("Expected one root element per list row");
+  return wrapper.firstElementChild;
 }
 
 export function buildRow(parent, options, index, pos, total) {
   const { renderRow, rowNumber = i => i + 1, numbers = true } = options;
-  const wrapper = parent.ownerDocument.createElement(parent.tagName);
-  wrapper.innerHTML = renderRow(index);
-  const row = wrapper.firstElementChild;
-  if (!row || wrapper.children.length !== 1) throw new Error("Expected one root element per list row");
+  const row = parseRow(parent, renderRow(index));
   row.dataset.listIndex = String(index);
   row.dataset.listPosition = String(pos);
   if (numbers) (row.cells?.[0] || row).dataset.rowNumber = String(rowNumber(index));

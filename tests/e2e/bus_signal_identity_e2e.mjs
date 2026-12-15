@@ -46,6 +46,12 @@ async function inspect({ page, inspector, panel }, key, role) {
   const title = await summary.locator("[data-selection-label]").innerText();
   const stats = await summary.locator("dt").evaluateAll(keys =>
     Object.fromEntries(keys.map(dt => [dt.innerText, dt.nextElementSibling.innerText])));
+  const disclosure = panel.locator(".connection-adapter-details:not([open])");
+  if (await disclosure.count()) {
+    assert.equal(await disclosure.locator("tbody tr").count(), 0, "Closed mappings stay unmounted");
+    await disclosure.locator("summary").click();
+    await panel.locator("[data-bus-mapping] tbody tr").first().waitFor();
+  }
   const mapping = await panel.locator("[data-bus-mapping] tbody tr").evaluateAll(rows =>
     rows.map(row => Array.from(row.cells, cell => cell.textContent.trim())));
   const sources = await panel.locator("[data-signal-sources] tbody tr").evaluateAll(rows =>

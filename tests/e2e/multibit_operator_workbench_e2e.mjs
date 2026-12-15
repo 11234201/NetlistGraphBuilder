@@ -173,7 +173,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const row = (kind, pin) => mapping(kind).locator(`[data-bus-mapping-pin=${JSON.stringify(pin)}]`);
   const clickAdapter = adapter => adapter.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 } });
   const connections = selection.locator('[data-inspection-list="connections"]');
-  const driverPeers = connections.getByRole("row", { name: /^driver / }).locator("td:last-child > div");
+  const driverPeers = connections.getByRole("row").filter({ has: page.getByText("driver", { exact: true }) }).locator("td:last-child > div");
   await canvas.locator('.wire-label[data-wire-hit-net="a[7:0]"]').click();
   await label.filter({ hasText: /^a\[7:0\]$/ }).waitFor();
   await driverPeers.getByText(/^a\[(?:7:0|0)\]$/).waitFor();
@@ -217,7 +217,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await connections.getByRole("row", { name: /Display source.*Join\.out/ }).waitFor();
   await connections.getByRole("row", { name: /Display sink.*y_rep/ }).waitFor();
   await selection.locator("details.connection-adapter-details > summary").click();
-  await mapping("join").waitFor();
+  await mapping("join").locator("tbody tr").first().waitFor();
   assert.equal(await mapping("join").locator("tbody tr").count(), copyRanges.length + 1);
   for (const [index, bits] of copyRanges.entries()) {
     assert.deepEqual(await row("join", String(index + 1)).locator("td").allTextContents(), [bits, copyNets[index], "a [7:0]"]);
@@ -234,7 +234,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const shift = await fixture("03_shift_compare");
   await page.locator("#fileInput").setInputFiles(file("03_shift_compare.v", `${shift}\n${shift.replace("module top", "module peer")}`));
-  const connectionRows = connections.locator(":scope > .connection-table-wrap > table > tbody > tr");
+  const connectionRows = connections.locator(":scope > .list-box > table > tbody > tr");
   const compactRows = connectionRows.filter({ has: page.locator("details[data-connection-bit-details]") });
   const pin = (kind) => connectionRows.filter({ has: page.getByText(kind, { exact: true }) });
   const shiftLoads = { and: "y_logic[15:0] (&).A[15:0]", xor: "y_logic[15:0] (^).A[15:0]" };
@@ -324,8 +324,19 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#fitButton").click();
   await clickWire(page, canvas, "a[15:0]");
   await label.filter({ hasText: /^a\[15:0\]$/ }).waitFor();
-  assert.equal(await pin("driver").count(), 16);
-  assert.equal(await pin("load").count(), 7);
+  const allFallback = await connections.evaluate(async list => {
+    const { continuousListAt } = await import("/src/ui/continuous_list.js");
+    const result = new Map();
+    for (let i = 0; i < 23; i += 5) {
+      continuousListAt(list).goTo(i, { focus: false });
+      for (const row of list.querySelectorAll("tbody > tr[data-list-index]")) {
+        result.set(Number(row.dataset.listIndex), row.firstElementChild.textContent);
+      }
+    }
+    return [...result.values()];
+  });
+  assert.equal(allFallback.filter(name => name === "driver").length, 16);
+  assert.equal(allFallback.filter(name => name === "load").length, 7);
   assert.equal(await compactRows.count(), 0);
   await clickWire(page, canvas, "a[15:0]");
   await page.locator("#toggleProcessLogButton").click();

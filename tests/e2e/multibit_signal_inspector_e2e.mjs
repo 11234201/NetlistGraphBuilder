@@ -135,13 +135,16 @@ await runBrowserTest(async ({ browser, url }) => {
       await tab(name);
       assert.equal(await inspector.locator('[data-inspection-list="pin-signals"]').count(), 1);
       const rows = section.locator(".pin-signal-table > tbody > tr");
-      assert.equal(await rows.count(), 100);
-      await section.getByRole("button", { name: "Next" }).click();
+      await rows.first().waitFor();
+      assert.ok(await rows.count() < 100);
+      const go = section.locator('[data-inspection-list="pin-signals"] [data-list-go]');
+      await go.fill("101");
+      await go.press("Enter");
       assert.match(await section.innerText(), /P101\s+input\s+8 bits\s+a\[7:0\]/);
-      assert.deepEqual(await rows.locator("th code").allTextContents(), ["P100", "P101", "Y"]);
+      assert.deepEqual((await rows.locator("th code").allTextContents()).slice(-3), ["P100", "P101", "Y"]);
     }
     await tab("attributes");
-    assert.equal(await attributes.locator(".pin-signal-table > tbody > tr").count(), 3);
+    await attributes.locator('.pin-signal-table > tbody > tr[data-list-index="102"]').waitFor();
 
     // The full-width carrier bypasses three operators. Select the middle
     // of its longest segment, then a short tap of the very same input.

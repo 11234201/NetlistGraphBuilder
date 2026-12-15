@@ -76,7 +76,7 @@ export function createInspectorController({ state, elements, services, netRoutin
 
   function renderStats() {
     refreshAnalysis?.();
-    renderInspectorStats(state, elements, { readCompareSource, beginAttributes });
+    renderInspectorStats(state, elements, { readCompareSource, beginAttributes, logSelectionFailure });
   }
 
   function applyCompareHighlights(previousGraphs) {

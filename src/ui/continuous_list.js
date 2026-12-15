@@ -1,4 +1,4 @@
-import { listMatches, listWindow, matchedPosition, rowHeights } from "./list_window.js";
+import { categoryRows, listMatches, listWindow, matchedPosition, rowHeights } from "./list_window.js";
 import { buildRow, continuousListAt, createSurface, scrollParent, trackList } from "./list_surface.js";
 import { registerListProvider } from "./list_registry.js";
 
@@ -18,19 +18,25 @@ export function mountContinuousList(host, options) {
   const root = options.scrollRoot || scrollParent(host);
   let selectedIndex = options.selectedIndex ?? -1;
   const surface = createSurface(host, root, options);
-  const { rows, input, clear, go, retry, reveal } = surface;
+  const { rows, input, clear, go, retry, reveal, category } = surface;
   const events = new AbortController();
   const listen = (element, type, fn) => element?.addEventListener(type, fn, { signal: events.signal });
   let count = options.count, matches, heights, total = 0, lastWindow, frame, failed = false, disposed = false;
   let current = page, lastScroll, pending, hidden = false, dirty = true, width = 0, composing = false;
   let retryFilter;
+  let base = categoryRows(options.categories, state.category, count);
+  if (category) category.value = base ? state.category : "";
+  const rowOptions = category ? { ...options, rowNumber: i => matchedPosition(base, i) + 1 } : options;
   const original = pos => matches ? matches[pos] : pos;
   const position = index => matchedPosition(matches, index);
   const getRow = pos => rows.querySelector(':scope > [data-list-position="' + pos + '"]');
   const pages = () => Math.max(1, Math.ceil(total / pageSize));
 
   function indexRows(query) {
-    matches = listMatches(count, textAt, query);
+    if (base) {
+      const positions = listMatches(base.length, i => textAt(base[i]), query);
+      matches = positions ? positions.map(i => base[i]) : base;
+    } else matches = listMatches(count, textAt, query);
     total = matches?.length ?? count;
     heights = rowHeights(total, estimate);
     lastWindow = null;
@@ -64,7 +70,7 @@ export function mountContinuousList(host, options) {
     if (!dirty) for (const row of rows.children) existing.set(Number(row.dataset.listPosition), row);
     const next = [];
     for (let i = first; i < last; i++) {
-      next.push(existing.get(i) || buildRow(rows, options, original(i), i, total));
+      next.push(existing.get(i) || buildRow(rows, rowOptions, original(i), i, total));
     }
     const keep = new Set(next);
     const active = host.ownerDocument.activeElement;
@@ -157,7 +163,7 @@ export function mountContinuousList(host, options) {
       const end = Math.min(total, heights.index(top + win.shift + height - 0.5) + 1);
       const range = { start, end, total };
       const selected = position(selectedIndex);
-      surface.status(range, count, selectedIndex >= 0 && (selected < start || selected >= end), heights.offset(total), height);
+      surface.status(range, base?.length ?? count, selectedIndex >= 0 && (selected < start || selected >= end), heights.offset(total), height);
       if (target != null) save(target, request.inset || 0);
       else if (total && start < total && top + height > 0 && (lastScroll !== scroll || lastScroll == null)) {
         save(start, top < 0 ? 0 : top + win.shift - heights.offset(start));
@@ -204,6 +210,10 @@ export function mountContinuousList(host, options) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= count) return false;
     surface.noteText("");
     if (position(index) < 0) {
+      if (base && matchedPosition(base, index) < 0) {
+        base = null;
+        category.value = state.category = "";
+      }
       filter("", index);
       surface.noteText("Filter cleared to show this row.");
     }
@@ -221,12 +231,12 @@ export function mountContinuousList(host, options) {
     if (event.target === go && event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      const n = Number(go.value.trim()), max = options.maxNumber ?? count;
+      const n = Number(go.value.trim()), max = base?.length ?? options.maxNumber ?? count;
       if (!/^\d+$/.test(go.value.trim()) || !Number.isSafeInteger(n) || n < 1 || n > max) {
         surface.noteText("Enter a row from 1 to " + max + ".");
         return;
       }
-      const i = options.findNumber ? options.findNumber(n) : n - 1;
+      const i = base ? base[n - 1] : options.findNumber ? options.findNumber(n) : n - 1;
       if (i < 0) options.onMissingNumber?.(n);
       else goTo(i);
       return;
@@ -256,6 +266,7 @@ export function mountContinuousList(host, options) {
   const controller = {
     get page() { return current + 1; },
     get pages() { return pages(); },
+    get order() { return matches; },
     goTo, openPage,
     setSelection(index) { selectedIndex = index; schedule(); },
     refresh() { dirty = true; paint(failed ? pending || { pos: restored() } : undefined); },
@@ -284,6 +295,12 @@ export function mountContinuousList(host, options) {
   };
   const untrack = trackList(host, controller);
   listen(host, "keydown", keydown);
+  listen(category, "change", () => {
+    state.category = category.value;
+    base = categoryRows(options.categories, state.category, count);
+    delete state.beforeFilter;
+    filter(state.query, base?.[0] ?? 0);
+  });
   listen(input, "compositionstart", () => { composing = true; });
   listen(input, "compositionend", () => { composing = false; filter(input.value); });
   listen(input, "input", event => { if (!composing && !event.isComposing) filter(input.value); });

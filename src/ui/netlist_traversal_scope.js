@@ -2,18 +2,19 @@
 // Refresh from the Inspector's existing observer after a selection or page change.
 export function updateTraversalScope(container, graph, { kind, visibleNodes } = {}) {
   const table = container.querySelector(".traversal-table");
-  if (!table) return;
+  const targets = table || container.querySelector('[data-inspection-list^="traversal:"]');
+  if (!targets) return;
   const displayed = kind === "hub";
-  const caption = table.caption || table.createCaption();
+  const caption = table && (table.caption || table.createCaption());
   const text = (displayed ? "Displayed graph" : "Full module") +
     " · Counts exclude starting nodes. Depth is the maximum shortest-path distance in hops.";
-  if (caption.textContent !== text) caption.textContent = text;
+  if (caption && caption.textContent !== text) caption.textContent = text;
 
   const mode = graph?.view?.mode || "whole";
   const clipped = !displayed && (mode !== "whole" || graph?.path);
   const projection = graph?.busProjection?.displayNodeIds;
   let index;
-  for (const target of table.querySelectorAll("[data-selection-target-id]")) {
+  for (const target of targets.querySelectorAll("[data-selection-target-id]")) {
     const { selectionTargetId: id, selectionTargetModule } = target.dataset;
     // Targets scoped to a Provider source occurrence use that module's local
     // IDs. Comparing them against projected trace IDs would give false misses.

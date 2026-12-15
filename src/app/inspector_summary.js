@@ -1,10 +1,10 @@
 import { renderDefinitionRows as statsRows } from "../ui/html.js";
 import { mountModuleAttributes } from "../ui/attributesPanel.js";
 
-// Navigator pages belong to the module occurrence, independently of the
+// Navigator positions belong to the module occurrence, independently of the
 // selected object and independently of the other side of a comparison.
 export function readModuleAttributePanel({ compare, currentModule, graph, occurrenceContext }, { readCompareSource, beginAttributes }) {
-  const identities = {};
+  const identities = {}, contexts = {};
   function moduleSummary(side) {
     const key = side || "single";
     const sideGraph = side ? compare.fullGraphs?.[side] || compare.graphs?.[side] : graph;
@@ -20,6 +20,7 @@ export function readModuleAttributePanel({ compare, currentModule, graph, occurr
       context.rootModuleName = scope?.rootModuleName || moduleName;
       context.occurrencePath = scope?.occurrencePath || [];
       identities[key] = JSON.stringify([key, source?.sourceIdentity, context]);
+      contexts[key] = { side, ...context };
       const selected = !side && currentModule ? currentModule : source?.modules?.find(item => item.name === moduleName);
       const matchingGraph = sideGraph?.moduleName && sideGraph.moduleName !== moduleName ? null : sideGraph;
       return { name: moduleName, displayName: selected?.displayName || matchingGraph?.moduleDisplayName,
@@ -35,13 +36,15 @@ export function readModuleAttributePanel({ compare, currentModule, graph, occurr
   const options = compare.active
     ? { compareActive: true, leftModule: moduleSummary("left"), rightModule: moduleSummary("right") }
     : { currentModule: currentModule || graph ? moduleSummary(null) : null };
-  return { options, identities };
+  return { options, identities, contexts };
 }
 
 export function renderInspectorStats(state, elements, queries) {
   if (elements.moduleAttributes) {
-    const { options, identities } = readModuleAttributePanel(state, queries);
-    mountModuleAttributes(elements.moduleAttributes, options, identities);
+    const { options, identities, contexts } = readModuleAttributePanel(state, queries);
+    mountModuleAttributes(elements.moduleAttributes, options, identities, (source, failure) => {
+      queries.logSelectionFailure?.({ ...contexts[source], ...failure });
+    });
   }
   elements.stats.innerHTML = statsRows(inspectorRows(state));
 }

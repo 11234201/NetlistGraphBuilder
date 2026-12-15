@@ -1,9 +1,10 @@
+import { mountInspectionWindow } from "./inspection_windows.js";
 import { escapeHtml, renderDefinitionRows } from "./html.js";
-import { bindInspectionPages, clampInspectionPage, focusInspectionPage, getPage,
+import { getPage, bindInspectionPages, clampInspectionPage,
   INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "./inspection_paging.js";
 
-// Conflicts span the whole declaration. Group only the visible page and
-// retain source order and offsets, including identical repeated rows.
+// Conflicts span the whole declaration. The grouping boundaries belong to
+// the source sequence, never the moving viewport or the current filter.
 function conflictingKeys(entries, keyFor) {
   const first = new Map(), multiple = new Set();
   entries.forEach((entry, index) => {
@@ -45,25 +46,65 @@ function annotations(source, heading, entries, origins = [], coverage = []) {
     const id = scopeAt(coverage, index)?.signalId ?? origins[index];
     return JSON.stringify([category || "attr", id, range?.left, range?.right, range ? null : bitTarget, key]);
   }
-  function render(pages) {
+  // Preserve the original category runs in each compatibility block. A
+  // window can cross several blocks and must not regroup the visible rows.
+  const runs = new Map();
+  function at(position) {
+    const start = position - position % INSPECTION_ROW_PAGE_SIZE;
+    if (!runs.has(start)) {
+      const groups = new Map();
+      for (let i = start; i < Math.min(entries.length, start + INSPECTION_ROW_PAGE_SIZE); i++) {
+        const index = sourceIndex(i, primary), entry = entries[index];
+        const scope = scopeAt(coverage, index), category = entry?.category || "attr";
+        const id = JSON.stringify([scope?.signalId, category]);
+        if (!groups.has(id)) groups.set(id, []);
+        const label = scope ? (scope.primary ? "Declaration · " : "Folded alias · ") : "";
+        const groupRows = groups.get(id);
+        groupRows.push({ index, scope, category, label, first: !groupRows.length });
+      }
+      runs.set(start, [...groups.values()].flat());
+    }
+    return runs.get(start)[position - start];
+  }
+  function body({ index, scope }) {
+    const entry = entries[index];
+    if (!entry?.key) return "";
     multiple ??= conflictingKeys(entries, keyFor);
+    return renderRow(entry, index, origins[index] ?? scope?.name, multiple.has(keyFor(entry, index)), scope);
+  }
+  const title = ({ label, category }) => `<h4>${label}<code>${escapeHtml(category)}</code></h4>`;
+  function render(pages) {
     const { items, start, pager } = getPage(entries, group, pages);
-    const groups = new Map();
+    const groups = [];
     items.forEach((_, offset) => {
-      const index = sourceIndex(start + offset, primary), entry = entries[index];
-      if (!entry?.key) return;
-      const scope = scopeAt(coverage, index), category = entry.category || "attr";
-      const id = JSON.stringify([scope?.signalId, category]);
-      const label = scope ? (scope.primary ? "Declaration · " : "Folded alias · ") : "";
-      if (!groups.has(id)) groups.set(id, { category, label, rows: [] });
-      groups.get(id).rows.push(renderRow(entry, index, origins[index] ?? scope?.name, multiple.has(keyFor(entry, index)), scope));
+      const item = at(start + offset);
+      if (item.first) groups.push({ title: title(item), rows: [] });
+      groups.at(-1).rows.push(body(item));
     });
-    return [...groups.values()].map(({ category, label, rows }) => `<div class="attributes-group">
-      <h4>${label}<code>${escapeHtml(category)}</code></h4>
-      <dl class="stats-list attribute-list">${rows.join("")}</dl>
+    return groups.map(item => `<div class="attributes-group">${item.title}
+      <dl class="stats-list attribute-list">${item.rows.join("")}</dl>
     </div>`).join("") + pager;
   }
-  return { kind: "annotations", group, heading, count: entries.length, render };
+  const table = {
+    ref: group, label: heading, rows: entries, tag: "div", className: "inspection-annotations",
+    placeholder: "Filter keys, text or origin…", estimate: 57,
+    keyAt(position) {
+      const { index } = at(position);
+      return JSON.stringify([index, keyFor(entries[index], index)]);
+    },
+    textAt(position) {
+      const { index, scope, category } = at(position);
+      const entry = entries[index];
+      return [category, entry.key, entry.value ?? entry.rawValue, origins[index] ?? scope?.name,
+        entry.bitTarget, entry.line].join(" ");
+    },
+    renderRow(position) {
+      const item = at(position);
+      return `<div class="attributes-group" aria-label="${escapeHtml(item.label + item.category)}">
+        ${item.first ? title(item) : ""}<dl class="stats-list attribute-list">${body(item)}</dl></div>`;
+    }
+  };
+  return { kind: "annotations", group, heading, count: entries.length, render, table };
 }
 
 const suffixFor = (left, right) => `[${left}${left === right ? "" : ":" + right}]`;
@@ -106,41 +147,55 @@ function renderRow(entry, index, name, multiple, scope) {
 }
 
 function attributeList(block, pages = {}, defer = false) {
+  if (pages?.tables) {
+    pages.tables.set(pages.tab + "/" + block.group, block.table);
+    return `<div data-inspection-list="${block.group}"></div>`;
+  }
   const lazy = defer && block.count > INSPECTION_ROW_PAGE_SIZE;
   return `<div data-inspection-list="${block.group}"${lazy ? " data-deferred-list" : ""}>${lazy ? "" : block.render(pages)}</div>`;
 }
 
 const navigatorState = new WeakMap();
 
-export function mountModuleAttributes(container, { compareActive, currentModule, leftModule, rightModule }, identities = {}) {
+export function mountModuleAttributes(container, { compareActive, currentModule, leftModule, rightModule }, identities = {}, onFailure) {
   const previous = navigatorState.get(container);
-  const pages = {}, blocks = new Map();
+  const states = {}, blocks = new Map();
+  const pages = {};
+  for (const control of previous?.controls || []) control.destroy();
   function moduleSection(source, module, label) {
     const entries = module?.attributeState !== "unavailable" && Array.isArray(module?.attributes) ? module.attributes : [];
     const title = label ? label + " · " + (module?.displayName || module?.name || label) : "Module attributes";
     const block = annotations(source, title, entries);
     const { group, count } = block;
     if (identities[source] && previous?.identities[source] === identities[source]) {
-      pages[group] = clampInspectionPage(count, previous.pages[group]);
+      states[group] = previous.states[group];
+      if (!container.ownerDocument) pages[group] = clampInspectionPage(count, previous.pages[group]);
     }
-    if (count > INSPECTION_ROW_PAGE_SIZE) blocks.set(source, block);
+    if (count) blocks.set(source, block);
     const tag = label ? "h4" : "h3";
     const empty = module?.attributeState === "unavailable" ? "Attributes unavailable." : "No module attributes.";
     return `<div data-module-attribute-panel="${source}"${label ? ' class="module-attributes-side"' : ""}>
-      <${tag}>${escapeHtml(title)}</${tag}>${count ? attributeList(block, pages) : `<p class="details-empty">${empty}</p>`}</div>`;
+      <${tag}>${escapeHtml(title)}</${tag}>${count ? (container.ownerDocument ? `<div data-inspection-list="${group}"></div>` : attributeList(block, pages)) : `<p class="details-empty">${empty}</p>`}</div>`;
   }
   container.innerHTML = compareActive
     ? "<h3>Module attributes</h3>" + moduleSection("left", leftModule, "A") + moduleSection("right", rightModule, "B")
     : currentModule ? moduleSection("single", currentModule) : "";
-  navigatorState.set(container, { identities, pages });
+  const controls = [];
+  navigatorState.set(container, { identities, states, controls, pages });
   for (const panel of container.querySelectorAll?.("[data-module-attribute-panel]") || []) {
     const block = blocks.get(panel.dataset.moduleAttributePanel);
     if (!block) continue;
-    bindInspectionPages(panel, (list, page) => {
-      pages[block.group] = page;
-      list.innerHTML = block.render(pages);
-      focusInspectionPage(panel, list);
-    });
+    if (!container.ownerDocument) {
+      bindInspectionPages(panel, (list, page) => {
+        pages[block.group] = page;
+        list.innerHTML = block.render(pages);
+      });
+      continue;
+    }
+    const source = panel.dataset.moduleAttributePanel;
+    const host = panel.querySelector("[data-inspection-list]");
+    controls.push(mountInspectionWindow(host, block.table, states[block.group] ??= {},
+      failure => onFailure?.(source, { ...failure, tab: "design" })));
   }
 }
 
@@ -188,11 +243,23 @@ export function renderAttributeBlock(block, { pages = {}, deferLists } = {}) {
     </section>`;
   }
   const { overview = [], details = [] } = block;
+  let additional;
+  if (pages?.tables && details.length) {
+    pages.tables.set(pages.tab + "/inference", {
+      ref: "inference", label: "Inference details", rows: details, tag: "div",
+      compact: details.length <= INSPECTION_ROW_PAGE_SIZE
+        ? () => `<dl class="stats-list">${renderDefinitionRows(details)}</dl>` : null,
+      placeholder: "Filter inference details…", className: "inspection-inference",
+      textAt: i => details[i].join(" "), keyAt: i => JSON.stringify([i, details[i][0]]),
+      renderRow: i => `<div><dl class="stats-list">${renderDefinitionRows([details[i]])}</dl></div>`
+    });
+    additional = '<div data-inspection-list="inference"></div>';
+  }
   return `<section class="connection-section attributes-section">
     <h3>Definition &amp; inference</h3>
     ${overview.length ? `<dl class="stats-list">${renderDefinitionRows(overview)}</dl>` : ""}
     ${details.length ? `<details data-inspector-inference-details><summary>Inference details</summary>
-      <dl class="stats-list"${deferLists ? " data-deferred-list" : ""}>${deferLists ? "" : renderDefinitionRows(details)}</dl>
+      ${additional ?? `<dl class="stats-list"${deferLists ? " data-deferred-list" : ""}>${deferLists ? "" : renderDefinitionRows(details)}</dl>`}
     </details>` : ""}
   </section>`;
 }

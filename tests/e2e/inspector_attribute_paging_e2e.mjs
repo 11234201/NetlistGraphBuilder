@@ -79,61 +79,81 @@ async function checkLanding(page, first, label, checkFocus = true) {
   }
 }
 
-async function checkNotes(container, prefix, pageNumber) {
-  await container.locator('[data-current-page="' + pageNumber + '"]').waitFor();
-  const start = (pageNumber - 1) * 100;
-  const values = Array.from({ length: Math.min(annotationCount - start, 100) }, (_, i) => prefix + "_" + (i + start));
-  assert.deepEqual((await container.locator(".attribute-list dd:visible").allInnerTexts()).sort(), values.sort());
-  assert.equal(await container.locator(".attribute-list dt").count(), values.length);
-  assert.deepEqual((await container.locator(".attributes-group h4").allInnerTexts()).sort(), [category, "ordinary"]);
+async function jump(container, index) {
+  const go = container.locator("[data-list-go]");
+  await go.fill(String(index + 1));
+  await go.press("Enter");
+  await container.locator('[data-list-index="' + index + '"]').waitFor();
+}
+
+async function checkNotes(container, prefix) {
+  // Adjacent windows overlap. Compare by original ordinal and preserve the
+  // old primary/category order within each compatibility interval.
+  const indexes = Array.from({ length: annotationCount }, (_, i) => i);
+  const position = i => Math.floor(i / 100) * 100 + (i % 2) * 50 + Math.floor(i % 100 / 2);
+  indexes.sort((a, b) => position(a) - position(b));
+  const result = await container.evaluate(async host => {
+    const { continuousListAt } = await import("/src/ui/continuous_list.js");
+    const control = continuousListAt(host), rows = new Map();
+    const seen = new Set();
+    for (let i = 0; i < 205;) {
+      control.goTo(i, { focus: false });
+      let last = -1;
+      for (const row of host.querySelectorAll("[data-list-index]")) {
+        const pos = Number(row.dataset.listIndex);
+        const entry = [Number(row.querySelector("dt").dataset.attributeIndex), row.querySelector("dd").textContent];
+        if (rows.has(pos) && rows.get(pos)[0] !== entry[0]) throw Error("Viewport regrouped an annotation");
+        rows.set(pos, entry);
+        seen.add(row.getAttribute("aria-label"));
+        last = pos;
+      }
+      if (last < i) throw Error("Missing annotation " + i);
+      i = last + 1;
+    }
+    return { rows: [...rows].sort(([a],[b]) => a - b).map(([,row]) => row), groups: [...seen] };
+  });
+  assert.deepEqual(result.rows, indexes.map(i => [i, prefix + "_" + i]));
+  assert.deepEqual(result.groups.sort(), [category, "ordinary"]);
 }
 
 await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare }) => {
   const connections = list(inspector.locator("[data-object-connections]"), "pin-signals");
   const cell = name => page.locator(`#schematicMount [data-node-id="cell:${name}"] .node-shape`).first();
   const signals = list(attributes, "pin-signals");
-  const allPinRows = list(inspector, "pin-signals").locator("tbody tr");
   const object = list(attributes, "attributes:object");
   const child = list(attributes, "attributes:module");
   const pinToggle = attributes.locator("details[data-inspector-pin-details] > summary");
-  const next = container => container.getByRole("button", { name: "Next", exact: true });
   const remotePage = (ref, number) => page.evaluate(async args => {
     const { createPanelCommands } = await import("/src/app/remote_panel_commands.js");
     return createPanelCommands({ document, context: () => ({ mode: "Single" }) })({ name: "ui page", args });
   }, [ref, String(number)]);
-
-  async function checkSignals(container, count) {
-    const rows = container.locator("tbody tr");
-    await rows.first().waitFor();
-    assert.equal(await rows.count(), count);
-    assert.equal(await allPinRows.count(), count, "no hidden copy of the pin table");
-  }
+  const active = (container, index) => container.locator('[data-list-index="' + index + '"]');
+  const pin = active(signals, 100);
 
   await load("pins", macro);
   await cell("one").click();
-  await checkSignals(connections, 100);
+  await active(connections, 0).waitFor();
   await tab("attributes");
-  await checkSignals(signals, 100);
-  assert.equal(await attributes.locator(".attribute-list dt").count(), 91);
+  assert.equal(await connections.count(), 0, "inactive pin table is released");
   assert.equal((await page.locator("#inspectorPanel").boundingBox()).width, 320);
-  await next(signals).click();
-  await checkLanding(page, signals.locator("tbody tr").first(), "103 pins");
-  await checkSignals(signals, 3);
-  assert.deepEqual(await signals.locator("tbody th code").allInnerTexts(), ["P100", "P101", "Y"]);
+  await jump(signals, 100);
+  await checkLanding(page, pin, "103 pins");
+  assert.deepEqual((await signals.locator("tbody th code").allInnerTexts()).slice(-3), ["P100", "P101", "Y"]);
   await cell("one").click();
-  await checkSignals(signals, 3);
-  await checkLanding(page, signals.locator("tbody tr").first(), "reselected pins", false);
+  await checkLanding(page, pin, "reselected pins", false);
   await tab("connections");
-  await checkSignals(connections, 100);
+  await active(connections, 0).waitFor();
+  assert.equal(await signals.count(), 0);
   await tab("attributes");
-  await checkSignals(signals, 3);
+  await pin.waitFor();
   await pinToggle.press("Enter");
-  await signals.locator("tbody tr").first().waitFor({ state: "detached" });
+  await pin.waitFor({ state: "detached" });
   await assert.rejects(remotePage("pin-signals", 1), /unavailable/);
   await cell("one").click();
-  assert.equal(await allPinRows.count(), 0);
+  assert.equal(await inspector.locator(".pin-signal-table").count(), 0);
   await pinToggle.press("Enter");
-  await checkSignals(signals, 3);
+  await pin.waitFor();
+  await jump(object, 0);
   const resize = page.locator("#inspectorResizeHandle");
   for (const width of [320, 336, 560, 320]) {
     const delta = width - Number(await resize.getAttribute("aria-valuenow"));
@@ -149,26 +169,26 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare 
   await load("catalog", hierarchy);
   await cell("branch").click();
   await tab("attributes");
-  await checkNotes(object, "object", 1);
-  await checkNotes(child, "leaf", 1);
   await checkText(signals.locator("th code").first(), longPin);
   await checkText(signals.locator("td code").first(), escaped);
-  await next(object).click();
-  await checkLanding(page, object.locator(".attribute-list dt").first(), "object notes");
-  await checkNotes(object, "object", 2);
-  await checkNotes(child, "leaf", 1);
-  await next(object).press("Enter");
-  await checkLanding(page, object.locator(".attribute-list dt").first(), "object tail");
-  await checkNotes(object, "object", 3);
+  await checkNotes(object, "object");
+  await checkNotes(child, "leaf");
+  await jump(object, 100);
+  await checkLanding(page, active(object, 100), "object notes");
+  await jump(object, 200);
+  await checkLanding(page, active(object, 200), "object tail");
   assert.deepEqual(await remotePage("attributes:module", 2), { list: "attributes:module", page: 2 });
-  await checkNotes(child, "leaf", 2);
+  await checkLanding(page, active(child, 100), "module notes");
+  const anchor = async () => (await active(child, 100).boundingBox()).y;
+  const before = await anchor();
   await cell("branch").click();
-  await checkNotes(object, "object", 3);
-  await checkNotes(child, "leaf", 2);
+  await checkLanding(page, active(child, 100), "reselected module notes", false);
+  assert.ok(Math.abs((await anchor()) - before) <= 1, "same module selection retains the anchor within 1 CSS pixel");
   await tab("connections");
   await assert.rejects(remotePage("attributes:object", 2), /unavailable/);
   await tab("attributes");
-  await checkNotes(object, "object", 3);
+  await checkLanding(page, active(child, 100), "module note after tab switch", false);
+  assert.ok(Math.abs((await anchor()) - before) <= 1, "switching tabs retains the anchor within 1 CSS pixel");
 
   const navigatorToggle = page.locator("#toggleNavigatorButton");
   if (await navigatorToggle.getAttribute("aria-expanded") !== "true") await navigatorToggle.click();
@@ -177,19 +197,18 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare 
   assert.equal((await page.locator("#navigatorPanel").boundingBox()).width, 220);
   const navigator = page.locator("#moduleAttributes");
   const single = list(navigator, "attributes:single");
-  await checkNotes(single, "catalog", 1);
+  await jump(single, 0);
   await checkText(single.locator(".attributes-group h4").first(), category);
   await checkText(single.locator(".attribute-list dt").first(), pinKey);
   await checkText(single.locator(".attribute-list dd").first(), "catalog_0");
-  await next(single).click();
-  await checkLanding(page, single.locator(".attribute-list dt").first(), "navigator notes");
-  await checkNotes(single, "catalog", 2);
-  await checkNotes(object, "object", 3);
+  await checkNotes(single, "catalog");
+  await jump(single, 100);
+  await checkLanding(page, active(single, 100), "navigator notes");
+  await active(child, 100).waitFor();
   await page.locator('#schematicMount .node[data-kind="output"] .node-shape').first().click();
   await inspector.locator("[data-selection-label]").filter({ hasText: /^z/ }).waitFor();
   await cell("branch").click();
-  await checkNotes(object, "object", 1);
-  await checkNotes(child, "leaf", 1);
+  await active(object, 0).waitFor();
 
   await compare();
   await page.locator("#designTab").click();
@@ -197,11 +216,12 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare 
   const right = list(navigator, "attributes:right");
   const peer = await page.locator("#rightModuleSelect").inputValue();
   assert.ok(["peer", "leaf"].includes(peer));
-  await checkNotes(left, "catalog", 1);
-  await checkNotes(right, peer, 1);
-  await next(right).click();
-  await checkNotes(right, peer, 2);
-  await checkNotes(left, "catalog", 1);
+  await checkNotes(left, "catalog");
+  await checkNotes(right, peer);
+  await jump(right, 100);
+  await checkLanding(page, active(right, 100), "Compare B");
+  await jump(left, 0);
+  assert.equal(await active(left, 0).locator("dd").innerText(), "catalog_0");
 
   const formula = `!(${longPin} Y)`;
   await load("wide_formula", `module wide_formula(input a,b,output z);
@@ -223,4 +243,4 @@ await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare 
   await raw.waitFor({ state: "detached" });
 });
 
-console.log("Attribute paging, sticky tabs, focus, hidden rows, long text and independent module scopes passed.");
+console.log("Continuous attributes, sticky tabs, focus, hidden rows, long text and independent module scopes passed.");

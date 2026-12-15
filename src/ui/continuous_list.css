@@ -17,7 +17,8 @@
   z-index: 2;
 }
 .list-tools { top: var(--list-top); }
-.list-tools:not(:has(input,button:not([hidden]))) { display: none; }
+.list-tools:not(:has(input,select,button:not([hidden]))) { display: none; }
+.list-tools select { color: var(--text); font: inherit; max-width: 90px; height: 26px; border: 1px solid var(--ui-border); background: white; border-radius: 4px; }
 .list-foot, .list-note { bottom: 0; border-top: 1px solid var(--ui-border); color: var(--ui-muted); }
 .list-note { color: #864800; z-index: 3; }
 .list-foot { justify-content: space-between; font-variant-numeric: tabular-nums; }

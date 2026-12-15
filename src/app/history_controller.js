@@ -1,6 +1,7 @@
 import { hasOpenDesign, createCompareState, restoreCompareWorkspace } from "./appState.js";
 import { createViewHistoryTransaction, bindRenderCallbacks, viewCommandLabel } from "./viewHistoryTransaction.js";
 import { isCanvasShortcutBlocked } from "../ui/focus_shortcut.js";
+import { markInspectorReturn } from "../ui/inspector_tabs_controller.js";
 import {
   replaceCurrentViewHistory,
   createViewHistoryEntry,
@@ -137,6 +138,9 @@ export function createHistoryController({ state, elements, services, activity, r
     const endRestore = (outcome = {}) => {
       if (activeRestoreId !== restoreId) return;
       const succeeded = !outcome?.cancelled && !Object.hasOwn(outcome || {}, "error");
+      if (succeeded && !archive && state.document === restoreDocument && nextHistory?.index < previousHistory.index) {
+        markInspectorReturn(elements.moduleBackButton?.ownerDocument);
+      }
       if (deferred && nextHistory && succeeded && state.document === restoreDocument) {
         state.viewHistory = nextHistory;
       }

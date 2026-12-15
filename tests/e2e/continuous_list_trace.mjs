@@ -51,13 +51,28 @@ async function trace({ page, mount, inspector }) {
   };
   await capture();
   await next(2);
+  const go = host.locator("[data-list-go]").first();
+  if (await go.count()) {
+    await go.fill("100");
+    await go.press("Enter");
+  }
   await shot("netlist");
   await capture();
   await next(3);
   await capture();
   for (let i = 0; i < 5; i++) { await next(1); await next(2); }
-  const go = host.locator("[data-list-go]").first();
   if (await go.count()) {
+    const direction = host.getByRole("combobox", { name: "Pin direction" });
+    await direction.selectOption("output");
+    assert.deepEqual((await capture()).map(row => row[0]), ["Y"]);
+    assert.equal(await controls(), undefined, "one output has no remote pager");
+    await direction.selectOption("input");
+    await host.locator("[data-list-filter]").fill("P100");
+    assert.deepEqual(await rows.locator("th code").allTextContents(), ["P100"]);
+    assert.match(await rows.innerText(), /Bit mapping \(2 \/ 2\)/);
+    await host.locator("[data-list-filter]").fill("");
+    await direction.selectOption("");
+    assert.equal((await controls()).pages, 3);
     for (const step of [1, -1]) {
       for (let i = step === 1 ? 1 : 206; i > 0 && i <= 206;) {
         await go.fill(String(i));

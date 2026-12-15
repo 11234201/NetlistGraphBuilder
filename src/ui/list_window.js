@@ -70,3 +70,10 @@ export function matchedPosition(matches, index) {
   }
   return matches[lo] === index ? lo : -1;
 }
+
+export function categoryRows(categories, category, count) {
+  if (!category || !categories?.values.some(([key]) => key === category)) return null;
+  const order = [];
+  for (let i = 0; i < count; i++) if (categories.valueAt(i) === category) order.push(i);
+  return order;
+}

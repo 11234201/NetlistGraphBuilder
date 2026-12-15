@@ -22,3 +22,9 @@
 - 接续 5b39727d。Netlist 的 Related、两条路径和并集独立定位。AIG 的重收敛、块、见证、用途及关联项分别保留阅读状态。领域接口从完整集合取页，ui page 对可见结果定位。新增 [长路径及失败注入](../../tests/e2e/netlist_list_e2e.mjs)。
 - 检视修复了筛选构造失败时逻辑页与旧动作不一致、抽屉返回时旧按钮已卸载、关联项返回后焦点转移到页签等问题。注入错误后保留见证和相机，重试不重复记录，原异常与 JSONL 对齐。首次集成漏同步 domain_workbench.js，验证暴露诊断分类不一致，补齐后重跑通过。
 - main 下 l2.f 130/130、l2.finalaig 430/430。l2.long2、l2.nr、l2.fail2、l2.analysis、l2.finaldisp、l2.structure、l2.remote 均退出 0。覆盖真实 15 边长路径、并集、单侧与比较切换、25+25 关联、201 条用途、远程 analysis 组和失败恢复。
+
+## L3 · Netlist Inspector
+
+- 接续 eb100e65。Connections、Pin signals、父层、Traversal、同栏多目标和长位详情，以及 Attributes、Design 的模块注释改用同一滚动区。方向与文本取交集，命令和动作保留原始下标。补充了历史返回、失败恢复、离屏逻辑页子项的反例。
+- 检视发现未挂载的第 61 行经命令打开对端再 Esc 时，恢复可能落在页脚下方。修正重建期间的恢复顺序、滚动区内边距及吸顶缝隙。筛选后 P100 应额外显示命中数 2 / 2，单独断言此提示。未筛选的完整正反向记录与 L0 的 SHA256 一致。1366×768 首次挂载 7 行、170 个元素，原来 100 行、1580 个元素。l3.trace3 首选 151.6 ms，预热后五轮命令往返中位数 52.6 ms，最大 56.1 ms。截图 main/dc_runs/list_trace/netlist.png 可同时看到 P99、P100。
+- main 的 l3.f2 300/300，l3.trace3、l3.pins3、l3.pins4、l3.attrs3、l3.failure2、l3.nav2、l3.parent 退出 0。涵盖 100/101/103/206 个引脚、205 条注释、重复位、320/432 px 宽度及抽屉、Single Buses/Bits、Compare 父层、撤销、失败日志。分项复测在 inspector/l3-t3-*.log 与 l3-t4-*.log。

@@ -1,6 +1,15 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
 import { updateInspectionPanel } from "./inspection_paging.js";
 
+// A history restoration and an ordinary selection can name the very same
+// object. Only a successful Back may restore the source of a followed link.
+const returning = new WeakSet();
+export function markInspectorReturn(document) {
+  if (!document) return;
+  returning.add(document);
+  queueMicrotask(() => returning.delete(document));
+}
+
 const TAB_LABELS = Object.freeze({
   connections: "Connections",
   attributes: "Attributes",
@@ -33,6 +42,7 @@ export function createInspectorTabsController({
   let preferredTab = activeTab;
   let identity = null;
   const pageState = new Map();
+  let linkSource;
   function tabState(tab = activeTab) {
     if (!pageState.has(tab)) pageState.set(tab, {});
     return pageState.get(tab);
@@ -145,6 +155,15 @@ export function createInspectorTabsController({
     if (nextIdentity !== identity) {
       identity = nextIdentity;
       pageState.clear();
+      if (identity && linkSource?.identity === identity && returning.has(container.ownerDocument)) {
+        preferredTab = linkSource.tab;
+        pageState.set(preferredTab, linkSource.state);
+        linkSource = null;
+      } else if (linkSource?.destination && identity !== linkSource.destination) {
+        linkSource = null;
+      } else if (linkSource && identity) {
+        linkSource.destination = identity;
+      }
       returnTab = null;
       resultScroll = 0;
     }
@@ -241,6 +260,14 @@ export function createInspectorTabsController({
   }
 
   async function handleClick(event) {
+    if (identity && event.target.closest?.("[data-selection-target-kind]")) {
+      handleScroll();
+      const state = tabState();
+      // Retain navigation coordinates only. Do not retain selection models,
+      // target arrays, DOM or actions after the user follows an endpoint.
+      linkSource = { identity, tab: activeTab, state: { ...state,
+        stack: state.stack?.map(({ parent, index, key, ref, view }) => ({ parent, index, key, ref, view })) } };
+    }
     const tab = event.target.closest?.("[data-inspector-tab]");
     if (tab && container.contains(tab)) {
       selectTab(tab.dataset.inspectorTab);
@@ -282,7 +309,7 @@ export function createInspectorTabsController({
     if (visibleResult) resultScroll = scrollContainer.scrollTop;
     else tabState().scrollTop = scrollContainer.scrollTop;
   }
-  container.addEventListener("click", handleClick);
+  container.addEventListener("click", handleClick, true);
   container.addEventListener("keydown", handleKeydown);
   scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
   refresh();
@@ -312,7 +339,7 @@ export function createInspectorTabsController({
       canonicalDetails = null;
       pageState.clear();
       container.style?.removeProperty("--inspector-summary-height");
-      container.removeEventListener("click", handleClick);
+      container.removeEventListener("click", handleClick, true);
       container.removeEventListener("keydown", handleKeydown);
       scrollContainer.removeEventListener("scroll", handleScroll);
     }

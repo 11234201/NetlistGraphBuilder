@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listMatches, listWindow, matchedPosition, rowHeights } from "../../src/ui/list_window.js";
+import { categoryRows, listMatches, listWindow, matchedPosition, rowHeights } from "../../src/ui/list_window.js";
 import { registerListProvider, panelLists } from "../../src/ui/list_registry.js";
 
 test("variable heights update both directions at exact row boundaries", () => {
@@ -44,6 +44,15 @@ test("filter matches the full series and preserves original positions", () => {
   assert.equal(matchedPosition(matches, 2), -1);
   assert.equal(matchedPosition(null, 3), 3);
   assert.equal(listMatches(1, () => assert.fail(), " "), null);
+});
+
+test("direction defines the base sequence, while original terminal indexes stay addressable", () => {
+  const directions = ["input", "output", "input", "input", "output"];
+  const config = { values: [["output", "Outputs"]], valueAt: i => directions[i] };
+  const base = categoryRows(config, "output", directions.length);
+  assert.deepEqual(base, [1, 4]);
+  assert.equal(matchedPosition(base, 4), 1);
+  assert.equal(categoryRows(config, "stale", directions.length), null);
 });
 
 test("distant sections retain their extent without mounting trailing buffers", () => {

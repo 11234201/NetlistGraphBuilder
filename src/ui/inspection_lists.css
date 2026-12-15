@@ -1,0 +1,22 @@
+/* Inspector list windows share the panel's scrollport. Keep long, escaped
+   names readable when the two narrowest docks are used. */
+:is(#selectionDetails, #moduleAttributes) [data-continuous-list] { min-width: 0; overflow-anchor: none; }
+#selectionDetails:has([data-continuous-list]) .inspector-object-header {
+  box-shadow: 0 -12px var(--ui-surface), 0 6px var(--ui-surface);
+}
+#selectionDetails[data-analysis-result] .inspector-tabs { box-shadow: 0 -12px var(--ui-surface); }
+#selectionDetails :is(.list-foot,.list-note) { box-shadow: 0 12px var(--ui-surface); }
+#selectionDetails [data-continuous-list] .connection-table { table-layout: fixed; width: 100%; }
+#selectionDetails [data-continuous-list] .connection-table :is(td, th, code) { white-space: normal; overflow-wrap: anywhere; }
+#selectionDetails [data-continuous-list] .connection-table code { white-space: break-spaces; }
+#selectionDetails [data-continuous-list] .selection-link { max-width: 100%; text-align: left; }
+#selectionDetails .inspection-target-count { color: var(--ui-accent); font-weight: 600; }
+#selectionDetails .inspection-detail > h3 { margin: 8px 0 4px; font-size: 13px; overflow-wrap: anywhere; }
+#selectionDetails [data-inspection-back] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#selectionDetails .inspection-target { display: flex; align-items: baseline; gap: 6px; border-bottom: 1px solid var(--ui-border); padding: 3px 4px; }
+#selectionDetails .inspection-target .selection-link { min-width: 0; overflow-wrap: anywhere; }
+#selectionDetails .inspection-target .selection-link code { white-space: break-spaces; }
+:is(#selectionDetails, #moduleAttributes) .inspection-annotations .attributes-group { margin: 0; overflow-wrap: anywhere; padding-block: 4px; }
+:is(#selectionDetails, #moduleAttributes) .inspection-annotations .attributes-group h4 { margin: 0 0 3px; }
+:is(#selectionDetails, #moduleAttributes) :is(.inspection-annotations,.inspection-inference) .stats-list { margin: 0; }
+#selectionDetails .inspection-inference .stats-list { padding-block: 3px; }

@@ -660,11 +660,12 @@ async function boundedInspector(browser, url) {
       const stickySummary = await expectInsideViewport(page, page.locator("[data-inspector-summary]"), "scrolled object summary");
       const stickyTabs = await expectInsideViewport(page, page.locator("[data-inspector-tabs]"), "scrolled Inspector tabs");
       assert.ok(stickySummary.y >= detailsBox.y - 1 && stickyTabs.y >= stickySummary.y + stickySummary.height - 1, "Summary and tabs remain visible without overlapping");
-      const next = page.locator('[data-inspection-page-group="connections"][data-inspection-page="1"]');
-      await next.click();
-      assert.match(await table.textContent(), /A104|\bY\b/, "Pagination reaches the tail of the complete pin list");
+      const go = table.locator("[data-list-go]");
+      await go.fill("106");
+      await go.press("Enter");
+      assert.match(await table.textContent(), /A104|\bY\b/, "Row navigation reaches the tail of the complete pin list");
       await expectNoHorizontalOverflow(page);
-      await screenshot(page, "long-name-connections-page-2");
+      await screenshot(page, "long-name-connections-tail");
       return { firstPageRows, pinCount: 106, instanceLength: instance.length };
     } catch (error) { await captureFailure(page, error); throw error; }
     finally { await context.close(); }

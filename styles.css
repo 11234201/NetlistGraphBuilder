@@ -1,6 +1,7 @@
 
 @import url("./src/ui/continuous_list.css");
 @import url("./src/ui/aig_lists.css");
+@import url("./src/ui/inspection_lists.css");
 
 :root {
   --danger: #b91c1c;

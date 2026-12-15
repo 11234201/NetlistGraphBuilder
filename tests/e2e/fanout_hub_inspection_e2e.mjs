@@ -80,7 +80,7 @@ await runBrowserTest(async ({ browser, url }) => {
     }, { mountId, moduleName });
     const connections = page.locator('#selectionDetails [data-object-connections]');
     await connections.locator('[data-selection-target-id="input:s"]').waitFor();
-    await connections.locator('[data-selection-target-id^="bus-join:"]').first().waitFor();
+    await connections.locator('[data-inspection-targets="peers:1"]').waitFor();
     assert.equal(await page.locator("#selectionDetails [data-selection-label]").innerText(), "s");
   };
   const changeCellSpacing = async (mountId, moduleName, value) => {
@@ -120,22 +120,31 @@ await runBrowserTest(async ({ browser, url }) => {
         await assertHubSelection(mountId, moduleName);
         const connections = page.locator('#selectionDetails [data-object-connections]');
         await connections.locator('[data-selection-target-id="input:s"]').waitFor();
-        const peers = connections.locator('[data-inspection-list="peers:1"]');
+        const open = connections.locator('[data-inspection-targets="peers:1"]');
+        const detail = connections.locator(".inspection-detail");
+        const peers = detail.locator('[data-inspection-list="peers:1"]');
         const links = peers.locator('[data-selection-target-id^="bus-join:"]');
-        const firstPage = await links.allTextContents();
-        assert.equal(firstPage.length, 20);
-        assert.equal(new Set(firstPage).size, 20);
-        await peers.locator('[data-inspection-page="1"]').click();
-        const lastPage = await links.allTextContents();
-        assert.equal(lastPage.length, 5);
-        const labels = [...firstPage, ...lastPage];
+        await open.click();
+        const all = new Map();
+        for (const index of [1, 10, 20, 25]) {
+          const go = peers.locator("[data-list-go]");
+          await go.fill(String(index));
+          await go.press("Enter");
+          for (const [ordinal, label] of await links.evaluateAll(nodes => nodes.map(node =>
+            [Number(node.closest("[data-list-index]").dataset.listIndex), node.textContent]))) {
+            if (all.has(ordinal)) assert.equal(all.get(ordinal), label);
+            all.set(ordinal, label);
+          }
+        }
+        const labels = [...all.values()];
+        assert.equal(all.size, 25);
         assert.equal(new Set(labels.map(label => label.split(" · ")[0])).size, 25);
-        const labelsToCheck = !compare && backend === "svg" ? labels : [lastPage.at(-1)];
+        await detail.locator("[data-inspection-back]").click();
+        const labelsToCheck = !compare && backend === "svg" ? labels : [all.get(24)];
         for (const label of labelsToCheck) {
           assert.match(label, /^u\d+\.A · Join\./);
-          const pageIndex = firstPage.includes(label) ? 0 : 1;
-          const pageButton = peers.locator('[data-inspection-page="' + pageIndex + '"]');
-          if (await pageButton.count()) await pageButton.click();
+          await open.click();
+          await peers.locator("[data-list-filter]").fill(label.split(" · ")[0]);
           const link = links.filter({ hasText: label });
           const joinId = await link.getAttribute("data-selection-target-id");
           await link.click();
@@ -184,9 +193,9 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator("#closeProcessLogButton").click();
     await page.evaluate(() => { globalThis.failFanoutInspection = false; });
     await clickHub("rightSchematicMount", "peer");
-    await connections.locator('[data-selection-target-id^="bus-join:"]').first().waitFor();
+    await connections.locator('[data-inspection-targets="peers:1"]').waitFor();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });
 
-console.log("Fanout hubs retain all Join connections, pagination and navigation through spacing renders and SVG/Canvas switches in Single/Compare; failure Log/JSONL and recovery passed.");
+console.log("Fanout hubs retain all Join connections, continuous browsing and navigation through spacing renders and SVG/Canvas switches in Single/Compare; failure Log/JSONL and recovery passed.");
