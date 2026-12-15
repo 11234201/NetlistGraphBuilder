@@ -5,6 +5,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { collectFixtureWorker } from "./fixture_worker_output.mjs";
 
 // Offline product gate. Each fixture/mode/provider owns a bounded process;
 // neither a provider fallback nor a successful child exit can hide bad metrics.
@@ -12,14 +13,15 @@ import { isDeepStrictEqual } from "node:util";
 const tool = fileURLToPath(import.meta.url);
 const modes = ["bus", "bits"], providers = ["native-layered", "elk-layered"];
 const ids = Array.from({ length: 10 }, (_, index) => String(index + 1).padStart(2, "0"));
-const outputLimit = 2 * 1024 * 1024;
 
-try {
-  if (process.argv[2] === "--worker") await verifyFixture(...process.argv.slice(3));
-  else await runMatrix(process.argv.slice(2));
-} catch (error) {
-  console.error(JSON.stringify({ operation: "multibit-fixtures.verify", passed: false, error: errorDetails(error) }));
-  process.exitCode = 1;
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    if (process.argv[2] === "--worker") await verifyFixture(...process.argv.slice(3));
+    else await runMatrix(process.argv.slice(2));
+  } catch (error) {
+    console.error(JSON.stringify({ operation: "multibit-fixtures.verify", passed: false, error: errorDetails(error) }));
+    process.exitCode = 1;
+  }
 }
 
 async function runMatrix(args) {
@@ -43,10 +45,12 @@ async function runMatrix(args) {
   console.log(`multibit configuration: fixtures=${fixtures.length}, modes=${modes.join(",")}, providers=${providers.join(",")}, timeoutMs=${timeoutMs}, strict=true, noCollapse=true`);
   const results = [];
   for (const fixture of fixtures) for (const mode of modes) for (const provider of providers) {
-    const execution = await runWorker(root, fixture, mode, provider, timeoutMs);
+    const execution = await runMultibitWorker(root, fixture, mode, provider, timeoutMs);
     let metrics = null;
-    try { metrics = JSON.parse(execution.stdout); } catch { /* Bad JSON fails the gate. */ }
-    const passed = execution.code === 0 && !execution.timedOut && !execution.outputLimited && metrics?.passed === true;
+    if (!execution.failure) {
+      try { metrics = JSON.parse(execution.stdout); } catch { /* Bad JSON fails the gate. */ }
+    }
+    const passed = execution.code === 0 && !execution.signal && !execution.timedOut && !execution.outputLimited && metrics?.passed === true;
     const result = { fixture: basename(fixture), mode, provider, passed, ...execution, metrics };
     delete result.stdout;
     results.push(result);
@@ -65,26 +69,14 @@ async function runMatrix(args) {
   process.exitCode = summary.failed ? 1 : 0;
 }
 
-function runWorker(root, fixture, mode, provider, timeoutMs) {
-  return new Promise(done => {
-    const started = Date.now(), child = spawn(process.execPath, [tool, "--worker", root, fixture, mode, provider],
-      { cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    let stdout = "", stderr = "", timedOut = false, outputLimited = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
-    child.stdout.on("data", chunk => {
-      if (stdout.length + chunk.length > outputLimit) { outputLimited = true; child.kill("SIGKILL"); }
-      else stdout += chunk;
-    });
-    child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-16_384); });
-    child.once("error", error => {
-      clearTimeout(timer);
-      done({ code: null, timedOut, outputLimited, elapsedMs: Date.now() - started, stdout, stderr, error: errorDetails(error) });
-    });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      done({ code, signal, timedOut, outputLimited, elapsedMs: Date.now() - started, stdout, ...(stderr ? { stderr } : {}) });
-    });
-  });
+export async function runMultibitWorker(root, fixture, mode, provider, timeoutMs, spawnWorker = spawn) {
+  const started = Date.now(), child = spawnWorker(process.execPath, [tool, "--worker", root, fixture, mode, provider],
+    { cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const result = await collectFixtureWorker(child, { started, timeoutMs, stderrLimit: 16_384, suite: "multibit-fixtures",
+    context: { fileName: fixture, jobId: `${basename(fixture)}:${mode}:${provider}`, mode, provider } });
+  if (!result.stderr) delete result.stderr;
+  if (result.failure && !result.outputLimited) result.error = result.failure.details.error;
+  return result;
 }
 
 async function verifyFixture(root, fixture, mode, providerId) {

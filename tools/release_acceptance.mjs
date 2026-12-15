@@ -247,7 +247,7 @@ async function main() {
     checkCheckout(commit, ["package.json", "tools/release_acceptance.mjs", "tools/release_policy.mjs",
       "tools/release_evidence.mjs", "tools/release_diagnostics.mjs", "tools/release_diagnostic_policy.mjs",
       "tests/e2e/acceptance_diagnostics.mjs", "tests/e2e/acceptance_diagnostics.py",
-      "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs",
+      "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs", "tools/fixture_worker_output.mjs",
       "tools/build-windows-release.ps1", "tests/fixtures/mapped", "src/layout/providerDefaults.js",
       "src/app/processLog.js", "src/foundation/log_details.js"]);
     console.log(verifyReceipt(read(resolve(reportPath)), commit, version()));

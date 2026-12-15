@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createProcessLog } from "../src/app/processLog.js";
+import { collectFixtureWorker } from "./fixture_worker_output.mjs";
 import { NETLIST_STAGES, NETLIST_STAGE_MODES, isStageWorkerSuccess, matchesStageWorkerContext, parseStageOptions, readStageFixtureNames,
   resolveStageManifest, snapshotStageManifest, stageMatrixEvidence, validateStageManifest } from "./netlist_stage_policy.mjs";
 export { NETLIST_STAGES, isStageWorkerSuccess, validateStageManifest } from "./netlist_stage_policy.mjs";
@@ -22,40 +23,24 @@ export function stageFailure(error, context = {}) {
 }
 
 export function stageWorkerResult(execution, context) {
+  if (execution.failure) return { passed: false, failure: execution.failure };
   let metrics, parseError;
   try { metrics = JSON.parse(execution.stdout); } catch (error) { parseError = error; }
   const passed = isStageWorkerSuccess(execution, metrics, context);
   const ownedFailure = matchesStageWorkerContext(metrics, context) ? metrics?.failure : undefined;
   const cause = parseError || metrics?.failure?.details?.error;
-  const failure = passed ? undefined : ownedFailure || execution.failure || stageFailure(new Error(
+  const failure = passed ? undefined : ownedFailure || stageFailure(new Error(
     execution.timedOut ? "Stage worker timed out" : execution.outputLimited ? "Stage worker exceeded output limit" : "Stage worker failed or returned invalid metrics",
     cause ? { cause } : undefined
   ), { ...context, exitCode: execution.code, elapsedMs: execution.elapsedMs, stderr: execution.stderr });
   return { passed, metrics, failure };
 }
 
-export async function runStageWorker(args, { timeoutMs, cwd = process.cwd() }) {
-  return new Promise(done => {
-    const started = Date.now();
-    const child = spawn(process.execPath, [tool, "--worker", ...args], { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "", timedOut = false, outputLimited = false, settled = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      done({ ...result, stdout, stderr, timedOut, outputLimited, elapsedMs: Date.now() - started });
-    };
-    child.stdout.on("data", chunk => {
-      if (stdout.length + chunk.length > 2 * 1024 * 1024) { outputLimited = true; child.kill("SIGKILL"); }
-      else stdout += chunk;
-    });
-    child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8192); });
-    child.once("error", error => finish({ code: null, failure: stageFailure(error, {
-      fileName: args[0], jobId: `${args[1]}:${args[2]}`, mode: args[2], provider: args[3]
-    }) }));
-    child.once("close", (code, signal) => finish({ code, signal }));
-  });
+export async function runStageWorker(args, { timeoutMs, cwd = process.cwd(), context, spawnWorker = spawn }) {
+  const started = Date.now();
+  const child = spawnWorker(process.execPath, [tool, "--worker", ...args], { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  return collectFixtureWorker(child, { started, timeoutMs, stderrLimit: 8192, suite: "netlist-stages",
+    context: { ...context, fileName: args[0], jobId: `${args[1]}:${args[2]}`, mode: args[2], provider: args[3] } });
 }
 
 async function checkedFile(path, expected, label) {
@@ -147,8 +132,9 @@ export async function runMatrix(args, { cwd = process.cwd(), env = process.env, 
     for (const [index, entry] of manifest.cases.entries()) {
       if (selected && !selected.includes(entry.name)) continue;
       for (const mode of modes) {
-        const execution = await runStageWorker([manifestPath, String(index), mode, providerId], { timeoutMs, cwd });
         const context = { caseName: entry.name, stage: entry.stage, mode, provider: providerId };
+        const execution = await runStageWorker([manifestPath, String(index), mode, providerId], { timeoutMs, cwd,
+          context: { ...context, moduleName: manifest.top } });
         const { passed, metrics, failure } = stageWorkerResult(execution, { ...context, fileName: manifestPath,
           moduleName: manifest.top, jobId: `${index}:${mode}` });
         if (failure) failures.push(failure);
