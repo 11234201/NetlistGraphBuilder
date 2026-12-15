@@ -115,6 +115,7 @@ async function verifyWorker(manifestPath, indexText, mode, providerId) {
     assert.ok(renderSvgScene(workspace.scene).endsWith("</svg>"), "Incomplete SVG Scene");
     assert.deepEqual(checked.design, immutableDesign, "Workspace/render mutated source IR");
     console.log(JSON.stringify({ passed: true, ...context, semantics: checked.metrics,
+      rawNodes: workspace.fullGraph.nodes.length, rawEdges: workspace.fullGraph.edges.length,
       nodes: graph.nodes.length, edges: graph.edges.length, violations: 0, layoutStatus: graph.layoutStatus }));
   } catch (error) {
     console.log(JSON.stringify({ passed: false, ...context, failure: stageFailure(error, context) }));

@@ -160,6 +160,7 @@ test("stage runner follows the product provider, honors explicit overrides and m
       assert.equal(row.metrics.provider, expected);
       assert.equal(row.metrics.violations, 0);
       assert.equal(row.metrics.layoutStatus, "routed");
+      assert.ok(row.metrics.rawNodes > 0 && row.metrics.rawEdges > 0);
       assert.ok(row.metrics.semantics.pinBits > 0);
     }
     assert.equal(await readFile(f.report.replace(/\.json$/, ".jsonl"), "utf8"), "");

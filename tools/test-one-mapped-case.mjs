@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
-import { applyWorkspaceGraphTransforms } from "../src/app/graphWorkspace.js";
+import { buildWorkspaceGraph } from "../src/domains/netlist/netlist_graph_projection.js";
+import { queryNetlistView } from "../src/domains/netlist/netlist_view_query.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
-import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
-import { projectNetlistBuses } from "../src/domains/netlist/netlist_bus_projection.js";
+import { projectForeignTerminalJoins, projectNetlistBuses } from "../src/domains/netlist/netlist_bus_projection.js";
 import { auditDisplayScene } from "./audit_display_scene.mjs";
 import { sanitizeLogDetails } from "../src/foundation/log_details.js";
 
@@ -27,9 +27,10 @@ if (!module) throw new Error(`No Verilog module found in ${input}`);
 
 const graphStarted = performance.now();
 console.error("stage=graph");
-const rawGraph = buildSchematicGraph(module, { connectionMode });
-const transformed = applyWorkspaceGraphTransforms(rawGraph);
-const graph = connectionMode === "bus" ? projectNetlistBuses(transformed) : transformed;
+const rawGraph = buildWorkspaceGraph(module, { connectionMode, moduleLibrary: design.modules });
+const { visibleGraph } = queryNetlistView(rawGraph, { mode: "whole" });
+const graph = projectForeignTerminalJoins(connectionMode === "bus"
+  ? projectNetlistBuses(visibleGraph, rawGraph) : visibleGraph, rawGraph);
 const graphMs = performance.now() - graphStarted;
 const layoutStarted = performance.now();
 console.error("stage=layout");

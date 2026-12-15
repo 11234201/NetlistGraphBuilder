@@ -150,6 +150,12 @@ node --test tests/unit/layout-policy.test.js tests/unit/layout-golden-import.tes
 node --test tests/unit/signed_coordinates_compat.test.js tests/unit/multi-source-import.test.js tests/unit/startup-input-lifecycle.test.js tests/unit/workspace-cache-dependencies.test.js
 ```
 
+### partial-output
+
+Whole 显示的输出位数与声明不同，先核对 `src/netlist/graph.js` 在别名折叠前采集的 `partialOutputLoads`，再看 `src/domains/netlist/partial_output_projection.js` 的 `hiddenOutputBits` 和端口 `outputCoverage`。对照完整图的 `net-unresolved-driver`、未截断的实际端点及 `netlist.connections-partial`。搜索隐藏位应打开 Focused，Show Path 在缺驱动处停止。旧 Golden 的端口尺寸在 `compatibleGoldenSizes` 核对，坐标与尺寸分开恢复。
+
+Join 绕线先比较 provider 初排与自动靠近后的同一拓扑。看 `terminal_translations.js` 的端段复用条件、`positionedRouting.js` 的失效边预算及 `routeScoring.js` 的物理交叉和额外线长。用 `node --test tests/unit/partial_output_*.test.js` 复查三种接法、未精简的 Join 对照和导航，浏览器入口为 `node tests/e2e/partial_output_e2e.mjs`。详见[专项修复计划](plans/partial_output_and_join_routing_2026_12.md)。
+
 ### golden-export
 
 普通 `Save Golden` 不包含 `edges`、`diff`、`quality` 或 `svgSnapshot` 是预期行为；恢复依靠身份、节点几何、覆盖、布局策略与视图设置，连线按当前源图重新计算。`domains/netlist/layout_golden.js` 保持 v1～v5 加载兼容，旧诊断字段不参与恢复。旧投影几何迁移和 `golden_geometry.js` 的合法自动布局回退仍属于正式恢复路径；旧档 padding 缺省补 160，显式 p 与绝对坐标继续有效，普通/诊断新档写出实际 p，包括 0。

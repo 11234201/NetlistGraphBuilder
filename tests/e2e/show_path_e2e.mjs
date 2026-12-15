@@ -496,10 +496,11 @@ await runBrowserTest(async ({ browser, url }) => {
       "module builtin_logic(input a,input b,input c,output z); wire n; sg13g2_and2_1 G(.A(a),.B(b),.X(n)); AOI21_X1 C(.A(n),.B1(b),.B2(c),.ZN(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:C"] .node-shape').first().click();
     await page.locator('[data-inspector-tab="attributes"]').click();
-    assert.match(await page.locator("#selectionDetails").innerText(), /builtin/);
-    await page.locator('[data-inspector-inference-details] summary').click();
-    assert.match(await page.locator("#selectionDetails").innerText(), /complex/);
-    assert.match(await page.locator("#selectionDetails").innerText(), /Inputs for ZN/);
+    assert.match(await page.locator("#selectionDetails").innerText(), /Inference\s+builtin\b/);
+    assert.match(await page.locator("#selectionDetails").innerText(), /Gate\s+aoi\b/);
+    const inference = page.locator("[data-inspector-inference-details]");
+    await inference.locator("summary").click();
+    await inference.getByText("Inputs for ZN", { exact: true }).waitFor();
     await page.locator('#schematicMount [data-node-id="cell:G"] .node-shape').first().click();
     await page.locator("#editCellDefinitionButton").click();
     assert.equal(await page.locator("#cellDefinitionGateKind").inputValue(), "AUTO");

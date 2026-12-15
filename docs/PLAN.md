@@ -47,6 +47,7 @@ Structural Verilog
 - **阶段 6（时序、聚焦浏览与 EDA 集成）**：`docs/STAGE_6_PLAN.md`
 - **阶段 7（多领域图形工作台架构演进）**：已完成架构基线落地与全量审计，详见 [阶段 7 计划](STAGE_7_PLAN.md) 与 [目标架构](architecture_evolution.md)。
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
+- **部分连接的输出总线与 Join 绕线（2026-12-15，已实施）**。自动靠近端口的 Join 保留合法折点，Whole 省略已证实孤立的缺驱动位。Inspector、搜索和路径分析保留原始连接证据。详见[方案与验收记录](plans/partial_output_and_join_routing_2026_12.md)。
 - **Netlist Inspector 的 Attributes（2026-12-14，完成）**。已按[属性显示专项检查与重构计划](plans/inspector_attributes_refactor_2026_12.md)修复选区归属，分开源码、推断和显示覆盖，支持长内容换行、独立分页与同选区刷新。
 - **Netlist 与 AIG 的 Analysis（2026-12-14，完成）**。已按[分析显示专项检查与重构计划](plans/analysis_display_refactor_2026_12.md)分离对象和结果，支持按需查看并集、独立分页、找回当前结果及抽屉焦点恢复，处理选中线和端点文字遮挡。
 - **Netlist Inspector 的 Connections（2026-12-14，已完成）**。已修复父层定位和位序，区分逻辑驱动与显示接点，合并引脚和连接列表。四阶段检视与验收见[专项检查与重构计划](plans/inspector_connections_refactor_2026_12.md)。
