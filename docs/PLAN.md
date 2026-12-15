@@ -47,6 +47,7 @@ Structural Verilog
 - **阶段 6（时序、聚焦浏览与 EDA 集成）**：`docs/STAGE_6_PLAN.md`
 - **阶段 7（多领域图形工作台架构演进）**：已完成架构基线落地与全量审计，详见 [阶段 7 计划](STAGE_7_PLAN.md) 与 [目标架构](architecture_evolution.md)。
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
+- **Netlist 与 AIG 长列表连续浏览（2026-12-15，实施中）**。首批覆盖两领域的 Analysis 和 Connections，并纳入 AIG Objects、Names、Source 与 CI 原始字段。后续处理搜索续取和比较结果。范围、兼容页码及验收见[工作台长列表改造计划](plans/workbench_continuous_lists_2026_12.md)。
 - **总线信号身份与属性继承（2026-12-15，已完成）**。异宽赋值按源位置对齐。算子输出、Split、Join 的身份、范围注释、复制和搜索使用同一份接线证据。详见[调研与复现](research/bus_signal_identity_and_attributes_2026_12.md)和[重构计划](plans/bus_signal_identity_and_attributes_refactor_2026_12.md)。
 - **部分连接的输出总线与 Join 绕线（2026-12-15，已实施）**。自动靠近端口的 Join 保留合法折点，Whole 省略已证实孤立的缺驱动位。Inspector、搜索和路径分析保留原始连接证据。详见[方案与验收记录](plans/partial_output_and_join_routing_2026_12.md)。
 - **Netlist Inspector 的 Attributes（2026-12-14，完成）**。已按[属性显示专项检查与重构计划](plans/inspector_attributes_refactor_2026_12.md)修复选区归属，分开源码、推断和显示覆盖，支持长内容换行、独立分页与同选区刷新。
