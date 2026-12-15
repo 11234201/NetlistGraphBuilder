@@ -363,7 +363,8 @@ test("state events and search pages reject out-of-budget, ambiguous or non-progr
 test("server search supersedes pending results, escapes labels and uses the next opaque cursor", async () => {
   const elements = { searchInput: { value: "old" }, searchClearButton: {},
     searchResults: { innerHTML: "", hidden: true, insertAdjacentHTML(_, text) { this.innerHTML += text; } } };
-  const pending = [], controls = createSearchControls({ elements, getIndex: () => [], onChange() {},
+  let visible;
+  const pending = [], controls = createSearchControls({ elements, getIndex: () => [], onChange(state) { visible = state.searchResults; },
     search: (_, query, options) => new Promise(resolve => pending.push({ resolve, options })) });
   controls.handleSearchInput();
   elements.searchInput.value = "current";
@@ -375,7 +376,8 @@ test("server search supersedes pending results, escapes labels and uses the next
   await Promise.resolve();
   assert.match(elements.searchResults.innerHTML, /&lt;unsafe&gt;/);
   assert.doesNotMatch(elements.searchResults.innerHTML, /<unsafe>|old/);
-  controls.handleSearchResultClick({ target: { closest() { return { dataset: { searchNext: "" } }; } } });
+  visible.show(0, 1);
+  assert.equal(visible.at(0).label, "<unsafe>");
   assert.equal(pending[2].options.cursor, "next");
   controls.clearSearch();
   assert.ok(pending[2].options.signal.aborted);

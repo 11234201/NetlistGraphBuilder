@@ -61,14 +61,21 @@ export function buildAigSearchIndex(model) {
 }
 
 export function searchAigIndex(index, query = "", limit = 100) {
+  const rows = aigSearchWindow(index, query, limit);
+  return Array.from({ length: rows.length }, (_, i) => rows.at(i));
+}
+
+// Keep references to indexed entries. Construct mapped labels, aliases
+// and binding lists only for the rows the caller actually reads.
+export function aigSearchWindow(index, query = "", limit = index.length) {
   const term = String(query).trim().toLowerCase();
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : index.length;
-  if (!count) return [];
-  if (!term) return index.slice(0, count).map((entry) => {
-    if (!entry.primaryNameMapping) return entry;
+  if (!term || !count) return { length: Math.min(count, index.length), at(i) {
+    const entry = index[i];
+    if (!entry?.primaryNameMapping) return entry;
     const named = describeBindings(entry, [entry.primaryNameMapping]);
     return { ...named, label: entry.label, detail: `${entry.primaryNameMapping.name} · ${named.detail}` };
-  });
+  } };
   const words = term.split(/\s+/);
   const ports = [], exact = [], partial = [];
   const field = "\n" + term + "\n";
@@ -83,8 +90,13 @@ export function searchAigIndex(index, query = "", limit = 100) {
       } else if (exact.length < count) exact.push(entry);
     } else if (partial.length < count && words.every((word) => entry.text.includes(word))) partial.push(entry);
   }
-  const matches = ports.concat(exact.slice(0, count - ports.length));
-  return matches.concat(partial.slice(0, count - matches.length)).map((entry) => describeHit(entry, term, words));
+  const length = Math.min(count, ports.length + exact.length + partial.length);
+  return { length, at(i) {
+    if (i < 0 || i >= length) return;
+    const entry = i < ports.length ? ports[i] : i < ports.length + exact.length
+      ? exact[i - ports.length] : partial[i - ports.length - exact.length];
+    return describeHit(entry, term, words);
+  } };
 }
 
 function describeHit(entry, term, words) {

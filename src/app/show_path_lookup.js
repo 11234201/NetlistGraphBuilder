@@ -15,6 +15,7 @@ export function createPathLookupRuntime(createWorker, idleMs = 30000) {
   }
   async function run(owner, query, { signal, onProgress, isCurrent }) {
     if (signal?.aborted || isCurrent?.() === false) throw workerAbortError();
+    if (query.kind === "release-scan" && !lane) return;
     const source = {};
     if (query.kind === "distances") requirePathLevels(owner.path);
     if (query.kind === "distances" && lane?.reader !== owner.path.fromStart) {
@@ -31,7 +32,7 @@ export function createPathLookupRuntime(createWorker, idleMs = 30000) {
       lane.scope = owner.scope;
     }
     if (query.kind === "distances") lane.reader = owner.path.fromStart;
-    else if (lane.full !== owner.full && !query.acrossHierarchy && query.kind !== "timing") {
+    else if (lane.full !== owner.full && !query.acrossHierarchy && !["timing", "release-scan"].includes(query.kind)) {
       source.full = owner.full;
       lane.full = owner.full;
     }
@@ -67,5 +68,7 @@ export function pathLookupFor(owner) {
   // small visible module can lead to a much larger occurrence catalog.
   if (owner.design?.modules?.length === 1 &&
       owner.full.nodes.length + owner.full.edges.length <= SEARCH_FIRST_NODE_THRESHOLD) return null;
-  return (query, options) => panel.request(owner, query, options);
+  const lookup = (query, options) => panel.request(owner, query, options);
+  lookup.releaseScan = stream => panel.request(owner, { kind: "release-scan", stream });
+  return lookup;
 }

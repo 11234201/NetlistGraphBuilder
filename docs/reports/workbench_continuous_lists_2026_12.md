@@ -39,3 +39,10 @@
 - 真实抽屉检查发现 1024×600 时固定区覆盖正文，125% CSS 缩放时测量单位混用。限制短窗口的摘要高度，统一滚动与测量坐标，修复底部漏字。新增 [连续往返用例](../../tests/e2e/continuous_list_stability.mjs)，测 760、1024、1366、1440、1600、1920，Inspector 320/336/560。均能命中 100、201、206 行，另测 125% 下的 101 行。这里用 CSS zoom 模拟缩放，不代表操作系统缩放设置。
 - main/l4.stress5 在 1920×1080，560px Inspector，206 引脚加 21 个接收端。50 轮跳首尾、进入第 21 个目标、返回原行并切换两次页签。第 5、25、50 轮 GC 后均为 1 文档、14518 DOM 节点、292 监听，JS 堆约 12.33 / 12.54 / 12.12 MB。除前五轮，首行、尾行、打开、返回 P95 为 35.5 / 54.2 / 59.7 / 67.9 ms。减少重复样式写入并隔离绘制后，150 个帧间隔中位 16.7 ms、P95 33.4 ms，较初测 50 ms 改善，仍略超 33 ms 建议值，留到集成阶段复测。
 - main/l4.unit 431/431，aig/aig4.log 432/432。l4.browser、l4.final、l4.views、l4.scoped、l4.analysis、l4.remote（navigation,analysis）、l4.stress5、l4.attrs、l4.pins、l4.trace5 全部退出 0。pins.json 与 L0 一致。截图 main/dc_runs/continuous_lists/aig_{workspace,objects,connections}.png 和 main/dc_runs/list_trace/。远端本阶段仍用 L0 隔离底本，工作区同期有独立 LIM 系列提交，联测时再核对合并版本。
+
+## L5 · 搜索续取及 Show Path
+
+- 接续 40bf7419。本地排名序列一次生成，远程命令另读。Live 默认 30 条一批，前向游标保留至多 12 批，达到预算明确提示缩小范围。Path 每批 20 条加探测项，后台读者可从指定页重新开始顺序扫描。恢复缓存外的行时，不把等待中的焦点交给别的结果。
+- 检视修复了关闭 Navigator 仍保留端点读者、清空草稿可能沿用跨层候选、回读丢键盘焦点、同游标被反复重试、回到起点后逐批重复扫描前缀等问题。新增命令第 3 页 Home 后逐行定位、100 批后回读 88 批、真实 Provider 重复游标、根与模式过期等反例。未知总量的可访问行数为 -1。
+- main/l5.unit2 190/190。l5.t82、l5.compare、l5.path2、l5.live、l5.real（bp_quad、netcard）和 l5.nav2 均退出 0。按服务器已有 e62b276c 加本次列表文件创建 integrated 验证副本，包含同期已提交的 LIM 系列。integrated/l5.t83、l5.arch 退出 0。验证 Netlist 25、AIG 101、Live 31、Path 21、跨侧、草稿、恢复及错误导出。
+- test:large-shell 初轮有并发忙态及交互性能失败。integrated/l5.shell2 仅剩万门 Whole 画布交互帧间隔 P95 为 36.5 ms，原门槛 <20 ms。相同环境 baseline/l0.interact 为 36.8 ms，也失败。相应选中 P95 新版 90.4 ms，旧版 97.0 ms。ROI P95 327.6 / 358.4 ms。保留原门槛并在 L7 复验。远程协议初跑缺 build/native/ngb，待打包检查补齐。

@@ -4,17 +4,20 @@ import { hasPathDraftChanges } from "./show_path_report.js";
 import { createPathReportView } from "./show_path_report_view.js";
 import { resolvePathEndpoint, resolveTimingPath } from "../search/path_endpoint_search.js";
 import { createPathSearch } from "./show_path_search.js";
+import { createQueryList } from "./query_list.js";
 import { beginPathRequest, createPathDistanceQuery } from "./show_path_activity.js";
 import { parseNavigationList } from "../contracts/remote_navigation.js";
 
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult, activity }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
+  const navigator = panel.closest?.("#navigatorPanel");
+  const editorHidden = () => panel.hidden || navigator?.hidden || navigator?.inert;
   const sidePicker = get("pathSide"), search = get("pathFind"), message = get("pathMessage");
   const acrossHierarchy = get("pathAcrossHierarchy"), timingPathList = get("pathTimingPaths");
   const showPathButton = get("showPathButton"), pathToolbar = get("pathToolbar"), pathToolbarSummary = get("pathToolbarSummary");
   const reportDialog = get("pathReportDialog"), reportMessage = get("pathReportMessage");
-  let current, scope, saved, draft, explicitSide, pending, matches = [], sourceLevels;
-  let page = 0, searchPage = 0, section = "starts", frame = null, lastGraph, selection;
+  let current, scope, saved, draft, explicitSide, pending, sourceLevels;
+  let page = 0, section = "starts", frame = null, lastGraph, selection;
   const sideDrafts = new Map();
   const distances = createPathDistanceQuery();
   let activeSide, lastPath, navigation = 0;
@@ -115,7 +118,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (changed) {
         closeReport(false);
         section = "starts";
-        pending?.controller.abort(); pending = null; search.value = ""; searchPage = 0; message.textContent = "";
+        pending?.controller.abort(); pending = null; search.value = ""; message.textContent = "";
       }
     }
     if (changed || changedQuery || lastPath !== current?.path) {
@@ -124,7 +127,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (section === "levels" && lastPath?.distancesAvailable === false) section = "starts";
     }
     lastGraph = current?.graph;
-    if ((panel.hidden && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force)) return;
+    if (changed || graphChanged || editorHidden()) lookup.clear();
+    if ((editorHidden() && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force)) return;
     get("pathScope").textContent = current?.label || "Open a design";
     try { candidates(); drawDraft(); drawReport(); }
     catch (error) { reportFailure(error, "show-path.inspect"); }
@@ -140,19 +144,36 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       const revision = dialogRevision;
       return (error, operation, owner) => reportFailure(error, operation, owner, undefined, revision);
     } });
-  const lookup = createPathSearch({ context: () => current, getDraft: () => draft, redraw: drawDraft, fail: reportFailure, display });
-  function candidates() { lookup.refresh(search.value, searchPage); }
-  function display(found, term, pageIndex) {
-    if (term !== undefined) { search.value = term; searchPage = pageIndex; }
-    matches = found || [];
-    const host = get("pathCandidates");
-    if (!found) { host.textContent = found === null ? "Finding endpoints…" : ""; return; }
-    if (!current || !search.value.trim()) { host.replaceChildren(); return; }
-    host.innerHTML = matches.slice(0, pageSize).map((e, i) => `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(e.kind)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`).join("") ||
-      "No matching endpoints";
-    if (searchPage) host.insertAdjacentHTML("beforeend", button("Previous", "search-prev", 0));
-    if (matches.length > pageSize) host.insertAdjacentHTML("beforeend", button("Next", "search-next", 0));
+  const host = get("pathCandidates"), editor = host.closest?.(".path-editor");
+  search.closest?.("label")?.setAttribute("data-list-sticky", "");
+  const candidateList = createQueryList({
+    host, label: "Endpoint matches", estimate: 68, scrollRoot: editor,
+    empty: () => "No matching endpoints",
+    onFailure: (error, start, end) => candidateFailure(error, "show-path.candidates", current, { start, end }),
+    renderRow(i, e) {
+      return `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(e.kind)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`;
+    }
+  });
+  const lookup = createPathSearch({ context, getDraft: () => draft, redraw: drawDraft, fail: candidateFailure, display });
+  let endpointError;
+  function candidateFailure(error, operation, owner, details) {
+    reportFailure(error, operation, { ...owner, diagnostic: { ...owner?.diagnostic, ...details } });
+    if (operation === "show-path.find") endpointError = message.textContent;
   }
+  function candidates(edited = false) { if (!editorHidden()) lookup.refresh(search.value, edited); }
+  function display(rows, { changed, term, index } = {}) {
+    if (!rows || changed) {
+      if (endpointError && endpointError === message.textContent) message.textContent = "";
+      endpointError = null;
+    }
+    if (!rows) { candidateList.clear(); return; }
+    if (term !== undefined) search.value = term;
+    candidateList.update(rows, changed);
+    if (index !== undefined) candidateList.goTo(index);
+  }
+  host.addEventListener("click", event => {
+    if (event.target.closest("[data-query-resume]")) candidateList.resume();
+  });
   function drawDraft() {
     lookup.prepareLabels(current, draft);
     if (acrossHierarchy) acrossHierarchy.checked = Boolean(draft?.acrossHierarchy);
@@ -214,7 +235,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       ...scoped, starts: scoped.starts.filter(key => !current?.hierarchy?.label(key)),
       ends: scoped.ends.filter(key => !current?.hierarchy?.label(key))
     });
-    searchPage = 0; candidates();
+    candidates(true);
   }
   function add(key, side) {
     if (!current || !key || !current.lookup && !(draft.acrossHierarchy && current.hierarchy?.label(key, draft.rootModuleName)) &&
@@ -227,7 +248,10 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const owner = current;
     if (!owner) return;
     if (action === "clear" && !owner.query && !pending) {
-      draft = { starts: [], ends: [] }; message.textContent = ""; drawDraft(); return;
+      draft = { starts: [], ends: [] }; message.textContent = "";
+      candidates(true);
+      drawDraft();
+      return;
     }
     const applyDraft = replacement ?? (acrossHierarchy === undefined ? draft : draftForScope(acrossHierarchy, false));
     let candidate = timingPath ? { acrossHierarchy: true } : action === "clear" ? null : normalizeShowPath(action === "toggle" ?
@@ -319,12 +343,14 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
       if (type === "timing-path") return await commit("apply", false, undefined, owner.timingPaths[i]);
       if (type === "cancel") { pending?.controller.abort(); message.textContent = "Cancelled"; return; }
-      if (type === "starts" || type === "ends") return add(matches[i]?.key, type);
+      if (type === "starts" || type === "ends") {
+        if (el.isConnected !== false) return add(lookup.at(i)?.key, type);
+        return;
+      }
       if (type.startsWith("remove-")) {
         const side = type.slice(7);
         editDraft({ ...draft, [side]: draft[side].filter((_, index) => index !== i) }); return;
       }
-      if (type.startsWith("search-")) { searchPage += type === "search-prev" ? -1 : 1; candidates(); return; }
       if (type.startsWith("tab-")) { section = type.slice(4); page = 0; }
       if (type === "select-row") { reportView.select(i); return; }
       if (type === "copy-report") return await copyText(reportView.copy());
@@ -351,13 +377,19 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   });
   showPathButton?.addEventListener("click", openPath);
   pathToolbar?.addEventListener("click", action);
-  new doc.defaultView.MutationObserver(() => {
-    if (!panel.hidden) sync(true);
-  }).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
-  search.addEventListener("input", () => {
-    searchPage = 0;
-    try { sync(); candidates(); } catch (error) { reportFailure(error, "show-path.inspect"); }
+  const visibility = new doc.defaultView.MutationObserver(() => {
+    if (!editorHidden()) sync(true);
+    else lookup.clear();
   });
+  visibility.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+  if (navigator) visibility.observe(navigator, { attributes: true, attributeFilter: ["hidden", "inert"] });
+  function searchEndpoints(event) {
+    if (event?.isComposing) { lookup.clear(); return; }
+    if (editor) editor.scrollTop = 0;
+    try { sync(); candidates(true); } catch (error) { reportFailure(error, "show-path.inspect"); }
+  }
+  search.addEventListener("input", searchEndpoints);
+  search.addEventListener("compositionend", searchEndpoints);
   acrossHierarchy?.addEventListener("change", () => {
     try { setAcrossHierarchy(acrossHierarchy.checked); } catch (error) { reportFailure(error, "show-path.cross-hierarchy"); }
   });
@@ -453,7 +485,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       case "path find":
         requireValue(!opts.local || !opts["cross-hierarchy"], "INVALID_ARGUMENT", "Choose either --local or --cross-hierarchy");
         if (opts["cross-hierarchy"]) requireValue(current.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
-        return searchAt(args[0],Number(opts["page-number"] || 1),opts.local ? false : opts["cross-hierarchy"] ? true : undefined);
+        return searchAt(args[0],Number(opts["page-number"] || 1),opts.local ? false : opts["cross-hierarchy"] ? true : undefined,signal);
       case "path add":
       case "path remove": {
         const key = {start:"starts", end:"ends"}[args[0]];
@@ -506,7 +538,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         return reportAt(args[0] || section, Number(opts["page-number"] || 1));
       case "ui page": {
         const targetPage = Number(args[1]);
-        if (args[0] === "path-search") return {list:args[0], ...await searchAt(search.value,targetPage)};
+        if (args[0] === "path-search") return {list:args[0], ...await searchAt(search.value,targetPage,lookup.currentMode(),signal)};
         return reportAt(section,targetPage);
       }
       case "path distances": {

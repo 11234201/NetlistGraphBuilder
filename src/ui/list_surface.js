@@ -142,7 +142,7 @@ export function buildRow(parent, options, index, pos, total) {
   } else {
     if (row.tagName === "DIV" && !row.hasAttribute("role")) row.setAttribute("role", "listitem");
     row.setAttribute("aria-posinset", String(pos + 1));
-    row.setAttribute("aria-setsize", String(total));
+    row.setAttribute("aria-setsize", String(options.setSize?.() ?? total));
   }
   if (!row.matches("button,a,input,[tabindex]") && !row.querySelector("button:not(:disabled),a,input,summary,[tabindex]")) row.tabIndex = 0;
   return row;

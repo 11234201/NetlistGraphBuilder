@@ -305,7 +305,7 @@ const { handleSearchInput, clearSearch } = bindWorkbenchEvents({
   handleViewHistoryShortcut, handleFocusSelectedShortcut,
   },
   compare:compareSettings,
-  search: { getIndex: () => scopeSearchIndex(state.searchIndex), search: domainWorkbench.search,
+  search: { getIndex: () => scopeSearchIndex(state.searchIndex, { window: true }), search: domainWorkbench.search,
     onChange: (search) => { state.searchQuery = search.searchQuery; } }
 });
 const workbenchUi = createWorkbenchUi({

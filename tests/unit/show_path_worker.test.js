@@ -83,14 +83,14 @@ test("an older endpoint search cannot overwrite a newer page or report a stale e
   const pending = [], rows = [], errors = [];
   const owner = { scope: "A", graph: {}, lookup: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) };
   const search = createPathSearch({ context: () => owner, getDraft: () => ({}), fail: error => errors.push(error),
-    display: value => { if (value) rows.push(value); } });
-  search.refresh("first", 0);
-  search.refresh("second", 0);
-  search.refresh("latest", 0);
+    display: value => { if (value?.length) rows.push(value.at(0)); } });
+  search.refresh("first");
+  search.refresh("second");
+  search.refresh("latest");
   pending[2].resolve(["latest"]);
   pending[1].reject(new Error("superseded"));
   pending[0].resolve(["old"]);
   await new Promise(setImmediate);
-  assert.deepEqual(rows, [["latest"]]);
+  assert.deepEqual(rows, ["latest"]);
   assert.deepEqual(errors, []);
 });

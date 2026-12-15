@@ -1,185 +1,215 @@
-import { searchDesignIndex } from "../search/designSearch.js";
+import { designSearchWindow } from "../search/designSearch.js";
 import { escapeAttr, escapeHtml } from "./html.js";
+import { createQueryList } from "./query_list.js";
+import { createQueryStream } from "./query_stream.js";
 
-export function createSearchControls({ elements, getIndex, onActivate, onAdd, onChange, search = searchDesignIndex }) {
+export function createSearchControls({ elements, getIndex, onActivate, onAdd, onChange,
+    search = (index, query) => designSearchWindow(index, query) }) {
+  const { searchResults: host, searchInput: input } = elements;
   const state = { searchQuery: "", searchResults: [], activeSearchResult: -1 };
-  let pending, nextPage;
+  let request, results, expanded = -1, live = false, reopen = false, lastFailure;
+  const list = createQueryList({ host, label: "Search results", estimate: 48, renderRow, empty,
+    onFailure: (error, start, end) => report(error, { start, end }) });
+
+  function empty() {
+    const hint = input.dataset?.searchHint || "Search by module, cell, cell type, net or port name.";
+    return '<div class="search-empty">No matches in the current search scope. ' + escapeHtml(hint) + '</div>';
+  }
+  function report(error, bounds = {}) {
+    try {
+      if (lastFailure?.query === request?.query && lastFailure?.version === request?.scope?.version) return;
+      lastFailure = { query: request?.query, version: request?.scope?.version };
+      request?.scope?.reportFailure?.(error, { ...results?.context, operation: "search.results",
+        code: "search.results-unavailable", retainedPreviousView: true, ...bounds });
+    } catch { /* Diagnostics cannot replace the original search failure. */ }
+  }
+  function current(owner = request) {
+    return owner && request === owner && owner.query === input.value && owner.scope?.current?.() !== false &&
+      results?.current?.() !== false;
+  }
   function stop() {
-    pending?.abort();
-    pending = null;
-    nextPage = null;
+    const previous = request;
+    request = null;
+    previous?.unobserve?.();
+    previous?.controller.abort();
+    results?.destroy?.();
+    results = null;
+    list.clear();
+    expanded = -1;
+    state.searchResults = [];
+    state.activeSearchResult = -1;
   }
   function closeSearch() {
+    reopen = !live && Boolean(results?.length);
+    host.hidden = true;
+    lastFailure = null;
     stop();
-    elements.searchResults.hidden = true;
-    state.activeSearchResult = -1;
-    if (state.searchResults.some(result => result.providerObjectRef)) {
-      state.searchResults = [];
-      elements.searchResults.innerHTML = "";
-      onChange(state);
-    }
-  }
-  function readPage(query, cursor, index = getIndex()) {
-    stop();
-    const request = new AbortController();
-    pending = request;
-    const results = search(index, query, { cursor, signal: request.signal });
-    if (!results?.then) { pending = null; return results; }
-    results.then(page => {
-      if (pending !== request || elements.searchInput.value !== query) return;
-      pending = null;
-      // A cursor belongs to the provider, revision and query that issued it.
-      // Reuse the original scoped reader so it can reject a stale continuation.
-      nextPage = page.nextCursor ? { cursor: page.nextCursor, index, query } : null;
-      state.searchResults = page.items;
-      state.activeSearchResult = page.items.length ? 0 : -1;
-      onChange(state);
-      if (!elements.searchResults.hidden) renderSearchResults();
-    }, error => {
-      if (pending !== request) return;
-      pending = null;
-      if (error?.name === "AbortError") elements.searchResults.hidden = true;
-      else elements.searchResults.innerHTML = '<div class="search-empty">Live search unavailable. Try again.</div>';
-    });
-    return [];
-  }
-  function handleSearchInput({ openResults = true } = {}) {
-    const query = elements.searchInput.value;
-    state.searchQuery = query;
-    state.searchResults = readPage(query, null);
-    state.activeSearchResult = state.searchResults.length > 0 ? 0 : -1;
     onChange(state);
-    renderSearchResults();
-    if (!openResults) elements.searchResults.hidden = true;
+  }
+  // Remote navigation can hide the popup without moving the browser focus.
+  const Observer = host.ownerDocument?.defaultView?.MutationObserver;
+  if (Observer) new Observer(() => {
+    if (request && host.hidden) closeSearch();
+  }).observe(host, { attributes: true, attributeFilter: ["hidden"] });
+  input.addEventListener?.("compositionend", () => queueMicrotask(() => {
+    if (input.ownerDocument?.activeElement === input && request?.query !== input.value) handleSearchInput();
+  }));
+  function publish(rows, changed) {
+    results = rows;
+    state.searchResults = rows;
+    if (rows.length && state.activeSearchResult < 0) state.activeSearchResult = 0;
+    onChange(state);
+    list.update(rows, changed);
+    if (!rows.retryable && !rows.loading && !host.querySelector?.(".list-note:not([hidden])")) lastFailure = null;
+  }
+  function handleSearchInput({ openResults = true, isComposing = false } = {}) {
+    if (isComposing) { closeSearch(); return; }
+    stop();
+    const query = input.value;
+    state.searchQuery = query;
+    elements.searchClearButton.hidden = !query.trim();
+    host.hidden = !query.trim() || !openResults;
+    reopen = false;
+    live = false;
+    if (host.hidden) { onChange(state); return; }
+    host.scrollTop = 0;
+    const owner = request = { controller: new AbortController(), query };
+    try {
+      owner.scope = getIndex();
+      owner.unobserve = owner.scope?.observe?.(() => {
+        if (owner.checking) return;
+        owner.checking = true;
+        queueMicrotask(() => {
+          owner.checking = false;
+          if (owner === request && !current(owner)) closeSearch();
+        });
+      });
+      const index = owner.scope?.readIndex ? owner.scope.readIndex() : owner.scope;
+      const first = search(index, query, { cursor: null, signal: owner.controller.signal, window: true });
+      if (!first?.then) { publish(first); return; }
+      live = true;
+      // The exact scoped reader that issued the cursor must process every
+      // continuation. The Provider logs query failures at its own boundary.
+      let initial = true;
+      const stream = createQueryStream({
+        current: () => current(owner) && !host.hidden,
+        onChange: publish, onCancel: closeSearch,
+        onPartial: (error, loaded) => owner.scope?.reportFailure?.(error, {
+          operation: "search.results", code: "search.results-partial", loaded, outcome: "partial"
+        }, "warning"),
+        read(cursor, signal) {
+          if (initial) { initial = false; return first; }
+          return search(index, query, { cursor, signal, window: true });
+        }
+      });
+      stream.resume();
+    } catch (error) {
+      report(error);
+      if (request === owner) {
+        host.innerHTML = '<div class="search-empty">Search unavailable. <button type="button" data-query-restart>Retry</button></div>';
+        onChange(state);
+      }
+    }
   }
 
   function handleSearchKeydown(event) {
     if (event.isComposing) return;
     if (event.key === "Escape") {
-      if (!elements.searchResults.hidden) event.preventDefault();
+      if (!host.hidden) event.preventDefault();
       closeSearch();
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") {
+    const key = event.key, arrow = key === "ArrowDown" || key === "ArrowUp";
+    if (host.hidden && reopen && arrow) { handleSearchInput(); return; }
+    if (host.hidden || !results?.length || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!current()) { closeSearch(); return; }
+    if (key === "Enter") {
+      event.preventDefault();
+      activateResult(results.at(state.activeSearchResult));
       return;
     }
-    if (state.searchResults.length === 0) {
-      return;
-    }
-
+    // Leave Home and End in the editable query unless the list has focus.
+    if (!arrow && !["PageUp", "PageDown"].includes(key)) return;
     event.preventDefault();
-    if (event.key === "Enter") {
-      if (elements.searchResults.hidden) return;
-      activateResult(state.searchResults[Math.max(0, state.activeSearchResult)]);
-      return;
+    const step = arrow ? 1 : list.step;
+    const movement = key === "ArrowDown" || key === "PageDown" ? step : -step;
+    const index = state.activeSearchResult = Math.min(results.length - 1, Math.max(0, state.activeSearchResult + movement));
+    list.reveal(index);
+    for (const row of host.querySelectorAll?.(".search-result") || []) {
+      const active = row.querySelector("[data-search-index]")?.dataset.searchIndex === String(index);
+      row.classList.toggle("is-active", active);
+      row.setAttribute("aria-current", String(active));
     }
-
-    const direction = event.key === "ArrowDown" ? 1 : -1;
-    state.activeSearchResult = (
-      state.activeSearchResult + direction + state.searchResults.length
-    ) % state.searchResults.length;
-    renderSearchResults();
-    elements.searchResults.querySelector(".search-result.is-active")?.scrollIntoView({ block: "nearest" });
+    results.show?.(index, index + 1);
   }
 
   function handleSearchResultClick(event) {
-    if (event.target.closest("[data-search-next]")?.dataset.searchNext !== undefined && nextPage) {
-      state.searchResults = readPage(nextPage.query, nextPage.cursor, nextPage.index);
-      state.activeSearchResult = -1;
-      onChange(state);
-      renderSearchResults();
-      return;
-    }
-    const toggle = event.target.closest("[data-search-actions]");
+    const target = event.target;
+    if (host.contains && !host.contains(target)) return;
+    if (target.closest("[data-query-restart]")?.dataset.queryRestart !== undefined) { handleSearchInput(); return; }
+    if (!current()) { closeSearch(); return; }
+    if (target.closest("[data-query-resume]")?.dataset.queryResume !== undefined) { list.resume(); return; }
+    const toggle = target.closest("[data-search-actions]");
     if (toggle?.dataset.searchActions !== undefined) {
-      const expanded = toggle.getAttribute("aria-expanded") === "true";
-      for (const item of elements.searchResults.querySelectorAll("[data-search-actions]")) {
-        const open = item === toggle && !expanded;
+      const index = Number(toggle.dataset.searchActions);
+      expanded = expanded === index ? -1 : index;
+      for (const item of host.querySelectorAll("[data-search-actions]")) {
+        const open = Number(item.dataset.searchActions) === expanded;
         item.setAttribute("aria-expanded", String(open));
         item.nextElementSibling.hidden = !open;
       }
       return;
     }
-    const pathButton = event.target.closest("[data-search-path]");
-    if (pathButton?.dataset.searchPath) {
-      elements.searchResults.hidden = true;
-      pathButton.dispatchEvent(new CustomEvent("show-path-add", { bubbles: true, detail: {
-        side: pathButton.dataset.searchPath, result: state.searchResults[Number(pathButton.dataset.resultIndex)] } }));
+    const path = target.closest("[data-search-path]");
+    if (path?.dataset.searchPath) {
+      const result = results.at(Number(path.dataset.resultIndex));
+      if (result) {
+        path.dispatchEvent(new CustomEvent("show-path-add", { bubbles: true, detail: { side: path.dataset.searchPath, result } }));
+        closeSearch();
+      }
       return;
     }
-    const addButton = event.target.closest("[data-search-add-index]");
-    if (addButton) {
-      onAdd(state.searchResults[Number(addButton.dataset.searchAddIndex)]);
+    const add = target.closest("[data-search-add-index]");
+    if (add?.dataset.searchAddIndex !== undefined) {
+      const result = results.at(Number(add.dataset.searchAddIndex));
+      if (result) onAdd(result);
       return;
     }
-    const button = event.target.closest("[data-search-index]");
-    if (!button) {
-      return;
-    }
-    activateResult(state.searchResults[Number(button.dataset.searchIndex)]);
+    const button = target.closest("[data-search-index]");
+    if (button) activateResult(results.at(Number(button.dataset.searchIndex)));
   }
 
   function activateResult(result) {
     if (!result) return;
-    if (result.providerObjectRef) closeSearch();
-    else elements.searchResults.hidden = true;
+    closeSearch();
     onActivate(result);
   }
 
-  function renderSearchResults() {
-    const hasQuery = elements.searchInput.value.trim() !== "";
-    elements.searchClearButton.hidden = !hasQuery;
-    if (!hasQuery) {
-      elements.searchResults.hidden = true;
-      elements.searchResults.innerHTML = "";
-      return;
-    }
-
-    elements.searchResults.hidden = false;
-    if (pending) {
-      elements.searchResults.innerHTML = '<div class="search-empty" role="status">Searching live design…</div>';
-      return;
-    }
-    if (state.searchResults.length === 0) {
-      const hint = elements.searchInput.dataset?.searchHint || "Search by module, cell, cell type, net or port name.";
-      elements.searchResults.innerHTML = `<div class="search-empty">No matches in the current search scope. ${escapeHtml(hint)}</div>`;
-      return;
-    }
-
-    elements.searchResults.innerHTML = state.searchResults
-      .map((result, index) => {
-        const active = index === state.activeSearchResult;
-        const side = result.side === "left" ? "A" : result.side === "right" ? "B" : "";
-        const sideAttribute = side ? ` data-search-side="${escapeAttr(result.side)}"` : "";
-        const context = result.kind === "module"
-          ? result.detail
-          : `${result.detail || ""}${result.moduleName ? ` / ${result.moduleName}` : ""}`;
-        const addAction = result.canFocus || result.kind === "net" || ["cell", "expression"].includes(result.target?.kind)
-          ? `<button class="search-result-add" type="button" data-search-add-index="${escapeAttr(index)}" title="Add ${escapeAttr(result.label)} to Focused roots">Add to Focused</button>`
-          : "";
-        return `<div class="search-result${active ? " is-active" : ""}"${sideAttribute} role="listitem" aria-current="${active}" title="${escapeAttr(result.label)}">
-          <button class="search-result-main"${sideAttribute} type="button" data-search-index="${escapeAttr(index)}">
-            <span class="search-result-kind">${escapeHtml(side ? `${side} · ${result.kind}` : result.kind)}</span>
-            <span class="search-result-label">${escapeHtml(result.label)}</span>
-            <span class="search-result-context">${escapeHtml(context)}</span>
-          </button>
-          ${result.providerObjectRef || result.kind === "module" && !addAction ? "" : `<button class="search-action-toggle" type="button" data-search-actions="${index}" aria-expanded="false" aria-controls="search-actions-${index}" aria-label="Add ${escapeAttr(result.label)} to a view">Add…</button>
-          <div class="search-row-actions" id="search-actions-${index}" hidden>${addAction}${result.kind === "module" ? "" : `<button type="button" data-search-path="starts" data-result-index="${index}">Add as start</button><button type="button" data-search-path="ends" data-result-index="${index}">Add as end</button>`}</div>`}
-        </div>`;
-      })
-      .join("");
-    if (nextPage)
-      elements.searchResults.insertAdjacentHTML("beforeend", '<button type="button" class="mini-button" data-search-next>Next results</button>');
+  function renderRow(index, result) {
+    const active = index === state.activeSearchResult;
+    const side = result.side === "left" ? "A" : result.side === "right" ? "B" : "";
+    const sideAttribute = side ? ` data-search-side="${escapeAttr(result.side)}"` : "";
+    const context = result.kind === "module"
+      ? result.detail
+      : `${result.detail || ""}${result.moduleName ? ` / ${result.moduleName}` : ""}`;
+    const addAction = result.canFocus || result.kind === "net" || ["cell", "expression"].includes(result.target?.kind)
+      ? `<button class="search-result-add" type="button" data-search-add-index="${escapeAttr(index)}" title="Add ${escapeAttr(result.label)} to Focused roots">Add to Focused</button>`
+      : "";
+    return `<div class="search-result${active ? " is-active" : ""}"${sideAttribute} role="listitem" aria-posinset="${index + 1}" aria-setsize="${results.more || results.loading ? -1 : results.length}" aria-current="${active}" title="${escapeAttr(result.label)}">
+      <button class="search-result-main"${sideAttribute} type="button" data-search-index="${escapeAttr(index)}">
+        <span class="search-result-kind">${escapeHtml(side ? `${side} · ${result.kind}` : result.kind)}</span>
+        <span class="search-result-label">${escapeHtml(result.label)}</span>
+        <span class="search-result-context">${escapeHtml(context)}</span>
+      </button>
+      ${result.providerObjectRef || result.kind === "module" && !addAction ? "" : `<button class="search-action-toggle" type="button" data-search-actions="${index}" aria-expanded="${expanded === index}" aria-controls="search-actions-${index}" aria-label="Add ${escapeAttr(result.label)} to a view">Add…</button>
+      <div class="search-row-actions" id="search-actions-${index}"${expanded === index ? "" : " hidden"}>${addAction}${result.kind === "module" ? "" : `<button type="button" data-search-path="starts" data-result-index="${index}">Add as start</button><button type="button" data-search-path="ends" data-result-index="${index}">Add as end</button>`}</div>`}
+    </div>`;
   }
 
   function clearSearch() {
-    stop();
-    elements.searchInput.value = "";
-    state.searchQuery = "";
-    state.searchResults = [];
-    state.activeSearchResult = -1;
-    onChange(state);
-    renderSearchResults();
+    lastFailure = null;
+    input.value = "";
+    handleSearchInput();
   }
   return { handleSearchInput, handleSearchKeydown, handleSearchResultClick, clearSearch, closeSearch };
 }

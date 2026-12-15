@@ -9,6 +9,7 @@ import { wasProviderRequestReported } from "../platform/provider_client.js";
 // Search uses the applied pair, never the uncommitted module picker values.
 export function createWorkbenchSearchScope({ readContext, readSideIndex, subscribe = () => {}, logProcess }) {
   let previousKey, version = 0;
+  const observers = new Set();
   const reported = new WeakSet(), failed = new WeakSet(), documentIds = new WeakMap(), failedIndexes = new WeakMap();
   let nextDocumentId = 0;
   const documentFor = (context, side) => side ? context.documents?.[side] || context.document : context.document;
@@ -37,9 +38,38 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
   subscribe((next, previous) => {
     if ((!next || !previous) && (next || previous)?.sessionId?.startsWith("compare:")) version++;
     snapshot();
+    for (const notify of observers) notify();
   });
-  function scopeSearchIndex(index) {
+  function scopeSearchIndex(index, options) {
     const context = snapshot();
+    if (!options?.window) return readIndex(index, context);
+    const { document, singleGraph, active, modules, version } = context;
+    const { left, right } = context.graphs || {};
+    return {
+      version,
+      observe(notify) {
+        observers.add(notify);
+        return () => observers.delete(notify);
+      },
+      readIndex: () => readIndex(index, context),
+      current() {
+        const now = snapshot();
+        return version === now.version && (active
+          ? left === now.graphs?.left && right === now.graphs?.right
+          : document === now.document && singleGraph === now.singleGraph);
+      },
+      reportFailure(error, details, level = "error") {
+        const message = level === "warning" ? "Search results are partial" : "Could not display search results";
+        writeProcessLogSafely(logProcess, level, "navigation", message, {
+          documentId: document?.documentId, documentRevision: document?.sourceRevision,
+          view: active ? "compare" : "single", moduleName: active ? undefined : context.singleModuleName,
+          ...(active && { leftModule: modules.left, rightModule: modules.right }),
+          ...details, error
+        });
+      }
+    };
+  }
+  function readIndex(index, context) {
     if (!context.active) {
       const source = getProviderModuleSource(context.document?.model?.modules?.[0]);
       if (source?.capabilities.includes("searchObjects")) {

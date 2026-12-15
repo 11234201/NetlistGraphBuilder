@@ -1,7 +1,8 @@
 import { aigPathContext, pathDisplayBoundaries } from "./show_path_context.js";
 import { exportSvg } from "../application/export_tasks.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
-import { searchDesignIndex } from "../search/designSearch.js";
+import { designSearchWindow, searchDesignIndex } from "../search/designSearch.js";
+import { aigSearchWindow } from "../domains/aig/aig_query.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
 import { isSearchTargetInPath } from "./searchLocatePolicy.js";
 
@@ -17,14 +18,23 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
         const result = index.providerSearch(query.trim(), page);
         return page ? result : result.then(({ items }) => items);
       }
-      if (!workspace) return searchDesignIndex(index, query, undefined, netlistSearchGraph).map((hit) => {
+      function describe(hit) {
+        if (!hit) return;
+        if (workspace) return !workspace.visibleNodeIds || workspace.visibleNodeIds.has(hit.id) ? hit :
+          { ...hit, detail: [hit.detail, workspace.path && !workspace.path.nodeIds.has(hit.id)
+            ? "Outside Show Path" : "Outside Focused"].filter(Boolean).join(" · ") };
         const graph = netlistSearchGraph?.(hit.moduleName, hit.side);
         if (isSearchTargetInPath(hit.target, graph)) return hit;
         return { ...hit, detail: [hit.detail, "Outside Show Path"].filter(Boolean).join(" · "), outsidePath: true };
-      });
-      const matches = workspace.search(query, 100);
-      return workspace.visibleNodeIds ? matches.map((match) => workspace.visibleNodeIds.has(match.id) ? match
-        : { ...match, detail: [match.detail, workspace.path && !workspace.path.nodeIds.has(match.id) ? "Outside Show Path" : "Outside Focused"].filter(Boolean).join(" · ") }) : matches;
+      }
+      if (page?.window) {
+        const rows = workspace ? aigSearchWindow(workspace.searchIndex, query)
+          : designSearchWindow(index, query, netlistSearchGraph);
+        return { length: rows.length, at: i => describe(rows.at(i)), current: () => readWorkspace() === workspace,
+          context: workspace ? diagnostics?.context() : null };
+      }
+      // The command reader returns a bounded array, independently of the popup.
+      return (workspace ? workspace.search(query, 100) : searchDesignIndex(index, query, undefined, netlistSearchGraph)).map(describe);
     },
     viewport: Object.freeze({
       read: () => readWorkspace() ? [{ id: "domain", mount, viewport: canvas.viewport() }] : null,

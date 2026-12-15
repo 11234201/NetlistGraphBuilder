@@ -32,9 +32,10 @@ export function createProviderSearch({ source, rootModuleName, isCurrent, wasRep
       if (!current()) throw cancelled();
       if (page.rootModuleName !== undefined && page.rootModuleName !== rootModuleName)
         throw new ProviderDtoError("$.result.rootModuleName", "search page belongs to another hierarchy root");
-      if (page.designId !== designId || page.sourceRevision !== sourceRevision || page.items.length > limit ||
-          page.nextCursor !== null && page.nextCursor === cursor)
+      if (page.designId !== designId || page.sourceRevision !== sourceRevision || page.items.length > limit)
         throw new ProviderDtoError("$.result", "search page does not match the query");
+      if (page.nextCursor !== null && page.nextCursor === cursor)
+        throw new ProviderDtoError("$.result.nextCursor", "search cursor did not advance");
       const items = page.items.map(({ cellType, childCount, ...ref }) => {
         const { moduleName, occurrencePath, canonicalId, kind } = ref;
         const id = JSON.stringify([rootModuleName, moduleName, occurrencePath, kind, canonicalId, ref.signalSpan]);

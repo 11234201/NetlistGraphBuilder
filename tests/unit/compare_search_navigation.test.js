@@ -258,6 +258,7 @@ test("search rows expose escaped A/B context and preserve side identity through 
   assert.match(elements.searchResults.innerHTML, /&lt;unsafe &amp; label&gt;/);
   controls.handleSearchKeydown({ key: "ArrowDown", preventDefault() {} });
   controls.handleSearchKeydown({ key: "Enter", preventDefault() {} });
+  controls.handleSearchInput();
   controls.handleSearchResultClick({ target: { closest: selector => selector === "[data-search-index]"
     ? { dataset: { searchIndex: "0" } } : null } });
   assert.deepEqual(selected, ["right", "left"]);

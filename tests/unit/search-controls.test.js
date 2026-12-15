@@ -24,8 +24,9 @@ test("live paging keeps the original query scope and cannot disclose a cursor to
   const elements = { searchInput: { value: "reg" }, searchClearButton: {},
     searchResults: { innerHTML: "", hidden: true, insertAdjacentHTML(_, text) { this.innerHTML += text; } } };
   const calls = [];
+  let rows;
   let active = "first";
-  const controls = createSearchControls({ elements, getIndex: () => active, onChange() {},
+  const controls = createSearchControls({ elements, getIndex: () => active, onChange(state) { rows = state.searchResults; },
     async search(index, query, { cursor }) {
       calls.push([index, query, cursor]);
       if (index !== active) throw new DOMException("Source replaced", "AbortError");
@@ -34,13 +35,13 @@ test("live paging keeps the original query scope and cannot disclose a cursor to
   controls.handleSearchInput();
   await Promise.resolve();
   active = "second";
-  controls.handleSearchResultClick({ target: { closest: () => ({ dataset: { searchNext: "" } }) } });
-  await Promise.resolve();
+  rows.show(0, 1);
+  await new Promise(setImmediate);
   assert.deepEqual(calls, [["first", "reg", null], ["first", "reg", "private-page"]]);
   assert.equal(elements.searchResults.hidden, true);
 });
 
-test("closing completed live results or fetching the next page retires the previous keyboard targets", async () => {
+test("closing live results retires old targets while a failed continuation preserves the same query", async () => {
   const elements = { searchInput: { value: "reg" }, searchClearButton: {},
     searchResults: { innerHTML: "", hidden: true, querySelector() {}, insertAdjacentHTML(_, text) { this.innerHTML += text; } } };
   let published, activations = 0;
@@ -59,11 +60,13 @@ test("closing completed live results or fetching the next page retires the previ
   assert.equal(elements.searchInput.value, "reg");
   controls.handleSearchInput();
   await Promise.resolve();
-  controls.handleSearchResultClick({ target: { closest: () => ({ dataset: { searchNext: "" } }) } });
-  assert.equal(published.length, 0);
-  await Promise.resolve();
+  published.show(0, 1);
+  assert.equal(published.length, 1);
+  await new Promise(setImmediate);
   assert.match(elements.searchResults.innerHTML, /unavailable/);
-  assert.equal(published.length, 0);
+  assert.equal(published.length, 1);
+  controls.handleSearchKeydown({ key: "Enter", preventDefault() {} });
+  assert.equal(activations, 1);
 });
 
 test("search controls dispatch Enter and explicit Add and clear persisted query", () => {
@@ -86,6 +89,7 @@ test("search controls dispatch Enter and explicit Add and clear persisted query"
   controls.handleSearchInput();
   assert.equal(elements.searchResults.hidden, false);
   controls.handleSearchKeydown({ key: "Enter", preventDefault() {} });
+  controls.handleSearchInput();
   controls.handleSearchResultClick({ target: { closest: () => ({ dataset: { searchAddIndex: "0" } }) } });
   assert.deepEqual(actions, [["activate", "unique_cell"], ["add", "unique_cell"]]);
   controls.clearSearch();

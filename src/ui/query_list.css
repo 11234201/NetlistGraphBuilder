@@ -1,0 +1,29 @@
+.search-results:not([hidden]) { min-height: 44px; overscroll-behavior: contain; overflow-anchor: none; }
+.query-progress {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-muted);
+  font-size: 11px;
+  z-index: 2;
+}
+.query-progress[hidden] { display: none; }
+.path-editor { container: path-editor / size; }
+#pathCandidates .query-progress { position: static; }
+@container path-editor (height >= 216px) {
+  .path-editor > label:has(#pathFind) {
+    position: sticky;
+    top: 0;
+    background: var(--ui-surface);
+    z-index: 3;
+    padding-block: 4px;
+  }
+  #pathCandidates .query-progress { position: sticky; bottom: -8px; }
+}
+.path-editor #pathCandidates .list-note { z-index: 4; }

@@ -1,25 +1,71 @@
 import { SHOW_PATH_POLICY } from "../contracts/show_path.js";
 
-// Keep the panel, remote commands and Worker on the same canonical endpoint
-// matching rules. Only a page and its lookahead row leave the search boundary.
-export function findPathEndpoints({ index, hierarchy }, { term, page, acrossHierarchy, root }) {
-  const found = [];
-  if (!term.trim()) return found;
+function *matchingEndpoints({ index, hierarchy }, { term, acrossHierarchy, root }) {
+  if (!term.trim()) return;
   const terms = term.toLowerCase().trim().split(/\s+/);
-  const skip = SHOW_PATH_POLICY.pageSize * page;
-  let count = 0;
   if (acrossHierarchy && hierarchy) {
     const key = hierarchy.resolve(term.trim(), root);
-    if (key) return page === 0 ? [{ key, label: hierarchy.label(key, root), kind: "endpoint" }] : [];
+    if (key) {
+      yield { key, label: hierarchy.label(key, root), kind: "endpoint" };
+      return;
+    }
   }
   const entries = acrossHierarchy && hierarchy ? hierarchy.entries(root) : index().endpoints.values();
   for (const { key, label, kind, displayId } of entries) {
     const text = (label + " " + kind + " " + key).toLowerCase();
-    if (!terms.every(term => text.includes(term))) continue;
-    if (count++ >= skip) found.push({ key, label, kind, displayId });
-    if (found.length > SHOW_PATH_POLICY.pageSize) break;
+    if (terms.every(term => text.includes(term))) yield { key, label, kind, displayId };
+  }
+}
+
+function readBatch(rows, first, skip = 0) {
+  while (skip-- > 0) if (rows.next().done) return [];
+  const found = first ? [first] : [];
+  while (found.length <= SHOW_PATH_POLICY.pageSize) {
+    const row = rows.next();
+    if (row.done) break;
+    found.push(row.value);
   }
   return found;
+}
+
+// Unrelated random-access command reads do not displace a scrolling reader.
+export function findPathEndpoints(owner, query) {
+  return readBatch(matchingEndpoints(owner, query), null, SHOW_PATH_POLICY.pageSize * query.page);
+}
+
+// At most one sequential scan lives in the shared lookup Worker or local
+// picker. Carry the lookahead row across batches, including the last row.
+export function createEndpointScan() {
+  let scan;
+  function release(stream) {
+    if (scan && (stream === undefined || scan.stream === stream)) {
+      scan.rows.return();
+      scan = null;
+    }
+  }
+  function read(owner, query) {
+    const { stream, page, term, root, acrossHierarchy } = query;
+    if (stream === undefined) return findPathEndpoints(owner, query);
+    const same = scan && scan.stream === stream && scan.term === term &&
+      scan.root === root && scan.acrossHierarchy === acrossHierarchy;
+    // A seek starts another sequential run, including replay of old batches.
+    // Repeated reads after Home must not rescan the prefix for each batch.
+    if (!same || page !== scan.page) {
+      release();
+      scan = { stream, term, root, acrossHierarchy, page, rows: matchingEndpoints(owner, query) };
+    }
+    try {
+      const batch = readBatch(scan.rows, scan.next, scan.next ? 0 : page * SHOW_PATH_POLICY.pageSize);
+      scan.page++;
+      scan.next = batch[SHOW_PATH_POLICY.pageSize];
+      if (!scan.next) release();
+      return batch;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  return { read, release };
 }
 
 export function resolvePathEndpoint({ index, hierarchy }, name, root) {

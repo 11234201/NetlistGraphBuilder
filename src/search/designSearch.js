@@ -54,6 +54,18 @@ export function buildDesignSearchIndex(design) {
 }
 
 export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, readGraph) {
+  const rows = rankedMatches(index, query, readGraph);
+  return rows.slice(0, Math.max(1, Number(limit) || SEARCH_RESULT_LIMIT)).map(({ entry }) => entry);
+}
+
+// Keep one ranking for the current popup. Resolving a new visible window
+// must not repeat ranking, signal selection or Compare scope filtering.
+export function designSearchWindow(index, query, readGraph) {
+  const rows = rankedMatches(index, query, readGraph);
+  return { length: rows.length, at: i => rows[i]?.entry };
+}
+
+function rankedMatches(index, query, readGraph) {
   const normalizedQuery = normalizeSearchText(query);
   if (!normalizedQuery) {
     return [];
@@ -73,9 +85,7 @@ export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, rea
       left.rank - right.rank ||
       KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] ||
       left.entry.normalizedLabel.localeCompare(right.entry.normalizedLabel)
-    )
-    .slice(0, Math.max(1, Number(limit) || SEARCH_RESULT_LIMIT))
-    .map(({ entry }) => entry);
+    );
 }
 
 // Resolve an exact request on demand. A wide port must cost one index entry

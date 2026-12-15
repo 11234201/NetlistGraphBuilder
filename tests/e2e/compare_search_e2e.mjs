@@ -217,21 +217,25 @@ try {
         await applyPair(page);
       });
       await test("delayed old Add as start/end events cannot leave the applied pair", async () => {
-        await rows(page, "b_only");
-        const row = page.locator('.search-result[data-search-side="right"]');
-        await row.locator("[data-search-actions]").click();
-        // Dismiss the popover before reaching the Apply control beneath it.
-        await page.locator("#searchInput").press("Escape");
-        const buttons = await row.locator("[data-search-path]").elementHandles();
-        assert.equal(buttons.length, 2);
+        // Closing the popup releases its rows. Delay the real events emitted
+        // by each menu action at the document boundary, before the adapter.
+        for (const role of ["starts", "ends"]) {
+          await rows(page, "b_only");
+          const row = page.locator('.search-result[data-search-side="right"]');
+          await row.locator("[data-search-actions]").click();
+          await page.evaluate(() => window.addEventListener("show-path-add", event => {
+            event.stopImmediatePropagation();
+            (window.queuedPathEvents ??= []).push(event.detail);
+          }, { capture: true, once: true }));
+          await row.locator('[data-search-path="' + role + '"]').click();
+          assert.equal(await row.count(), 0);
+        }
+        assert.deepEqual(await page.evaluate(() => window.queuedPathEvents.map(event => event.side)), ["starts", "ends"]);
         await applyPair(page, "left_mod", "spare_mod");
         const single = await page.locator("#schematicMount").innerHTML(), before = await geometry(page);
-        for (const button of buttons) {
-          // Deliver a queued action from the actual old menu after Apply hides
-          // it. The production DOM listener, path adapter and workspace run
-          // unchanged; no controller or state object is mocked.
-          assert.equal(await button.evaluate((element) => element.isConnected), true);
-          await button.evaluate((element) => element.click());
+        for (const index of [0, 1]) {
+          await page.evaluate(i => document.dispatchEvent(new CustomEvent("show-path-add",
+            { detail: window.queuedPathEvents[i] })), index);
           await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Search scope changed"));
           await frames(page);
           assert.equal(await page.locator("#compareMount").isVisible(), true);

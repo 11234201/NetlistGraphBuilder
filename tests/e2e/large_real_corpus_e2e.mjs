@@ -60,16 +60,23 @@ export async function runRealCase(entry, indexPath) {
       assert.equal(calls(server, "design.traceSubgraph").length, before);
       report.reusedTrace = true;
       await search.fill(target.canonicalId.slice(0, 1));
-      const next = page.locator("[data-search-next]");
-      await next.waitFor({ timeout: 15000 });
-      const labels = hits.locator(".search-result-label");
-      const firstPage = await labels.allTextContents();
-      await next.click();
+      const popup = page.locator("#searchResults");
+      await popup.locator("[data-search-index]").first().waitFor({ timeout: 15000 });
+      const labels = async () => popup.locator("[data-search-index]").evaluateAll(rows =>
+        rows.map(row => [Number(row.dataset.searchIndex), row.querySelector(".search-result-label").textContent]));
+      const firstPage = await labels();
+      await popup.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await until(() => calls(server, "design.searchObjects").some(r => r.cursor), "flat search cursor");
-      await hits.first().waitFor({ timeout: 15000 });
-      const secondPage = await labels.allTextContents();
+      await popup.locator('[data-search-index="30"]').waitFor({ timeout: 15000 });
+      const secondPage = await labels();
       report.searchPages = [firstPage.length, secondPage.length];
-      assert.ok(firstPage.length && secondPage.length && secondPage.every(label => !firstPage.includes(label)));
+      const initial = new Map(firstPage);
+      assert.ok(firstPage.length && secondPage.length && secondPage.some(([index]) => index >= 30));
+      for (const [index, label] of secondPage) if (initial.has(index)) assert.equal(label, initial.get(index));
+      assert.equal(new Set(secondPage.map(([index]) => index)).size, secondPage.length);
+      await popup.evaluate(el => { el.scrollTop = 0; });
+      await popup.locator('[data-search-index="0"]').waitFor();
+      assert.equal((await labels())[0][1], firstPage[0][1]);
     }
     await page.keyboard.press("Escape");
     if (entry.hierarchical) {

@@ -277,7 +277,7 @@ export function mountContinuousList(host, options) {
       indexRows(state.query);
       if (append) {
         dirty = false;
-        for (const row of rows.children) row.setAttribute("aria-setsize", String(count));
+        for (const row of rows.children) row.setAttribute("aria-setsize", String(options.setSize?.() ?? count));
       }
       paint();
     },
