@@ -9,6 +9,9 @@ import { createHash } from "node:crypto";
 import { beginMerge, checkMerge, instrumentMerge } from "./anchor_1m_merge.mjs";
 
 const SAMPLE_LIMIT = 8;
+// The historical netcard pass had 22 sweeps. Retain the next power-of-two
+// prefix, then use the existing logarithmic cadence for much longer passes.
+const SWEEP_PREFIX = 32;
 
 function sum(target, increments) {
   for (const [key, value] of Object.entries(increments)) target[key] = (target[key] ?? 0) + value;
@@ -127,6 +130,71 @@ function boundary(index, initial) {
   // Capture before the critical splitter can consume the compact arc blocks.
   return { index, segments: initial.segmentCount, pairs: initial.candidatePairCount,
     arcs: initial.dependencies.length, rebuiltArcs: 0, forcedArcs: 0 };
+}
+
+// Edges are already grouped, so selecting the first nonempty and the first
+// widest boundary needs only the length of each bucket. This is a workload
+// proxy, not a prediction of which dependency graph will be most expensive.
+function routingProgress(work, stage, boundaries) {
+  const total = boundaries.length;
+  let first = 0, widest = 0, peak = 0;
+  for (let i = 0; i < total; i++) {
+    const count = boundaries[i].edges.length;
+    if (count > peak) {
+      first ||= i + 1;
+      widest = i + 1;
+      peak = count;
+    }
+  }
+  // Never retain a boundary or any dependency records across iterations.
+  return {
+    begin(boundary, step) {
+      const { sourceLayerIndex } = boundary;
+      const ordinal = sourceLayerIndex + 2; // The outside left boundary is -1.
+      this.current = ordinal <= SAMPLE_LIMIT || ordinal === first || ordinal === widest ||
+        ordinal === total || !(ordinal & (ordinal - 1))
+        ? { ordinal, sourceLayerIndex, total, boundaryEdges: boundary.edges.length,
+          firstNonempty: ordinal === first, mostEdges: ordinal === widest }
+        : null;
+      this.mark(step);
+    },
+    mark(step, counts) {
+      if (!this.current) return;
+      work.sampled(() => {
+        const cumulativeMs = work.values[step + "Ms"];
+        stage("routeEdges", { ...this.current, step, ...counts,
+          ...(cumulativeMs !== undefined && { cumulativeMs }) });
+      });
+    }
+  };
+}
+
+// Extend the instrumented P5 meter only for --timeline. Sample after each
+// existing timer stops and let the meter account for the callback separately.
+function instrumentRoutingProgress(file, { before, after, replace }) {
+  if (file === "routing_segments.js") {
+    before("for(const boundary of boundaries)", `
+      const __trace = __details.routeWork && __details.watchBoundaries(boundaries);`);
+    after("for(const boundary of boundaries) {", '__trace?.begin(boundary, "prepareStart");');
+    before("if(physicalAnchors)boundary.physicalAnchorAliases=", '__trace?.mark("adjacency");');
+    before("const assigned=", '__trace?.mark("anchors");');
+    before("let minimum=Number.MAX_VALUE;", '__trace?.mark("segments", { boundarySegments: segments.length });');
+    after("__details.routeWork?.prepared(boundaries.length, boundary.edges.length, segments.length);",
+      '__trace?.mark("threshold");');
+  } else if (file === "p5_routing.js") {
+    after("const left=boundary.sourceLayerIndex,right=left+1;", '__work.trace.begin(boundary, "boundaryStart");');
+    before("const dependencyResult=buildDependencies(", '__work.trace.mark("place", { boundarySegments: boundary.segments.length });');
+    before("capture('dependencies',", `__work.trace.mark("dependencies", {
+      boundaryPairs: __boundary.pairs, boundaryArcs: __boundary.arcs });`);
+    before("capture('after-critical',", `__work.trace.mark("split", {
+      boundarySplits: split.splits.length, boundaryAfterSplitArcs: split.dependencies.length });`);
+    before("const segmentById=", '__work.trace.mark("slots", { assignedSegments: slotResult.slots.size });');
+    replace("__details.routed(__routing, __boundary, split, slotCount)",
+      "__details.routed(__routing, __boundary, split, slotCount, __work.trace.current)");
+    for (const key of ["nodeWriteMs", "edgeWriteMs", "freezeMs"]) {
+      replace(`__work.step("${key}");`, `__work.milestone("${key}");`);
+    }
+  }
 }
 
 // Exact through 31, then 16 equal-width bins per power of two. Return the
@@ -614,6 +682,26 @@ export function instrumentDetails(path, source, { timeline = false } = {}) {
         let __sweeps = 0;
         const __pass = layoutUnits ? "unit-sweep" : "baseline";
         __details.stage("orderAnchorLayers", { step: "initial", pass: __pass, passSweeps: 0, crossings: bestScore });`);
+      if (timeline) {
+        after("while (true) {", "const __scanStart = performance.now();");
+        before("const score = scoreLayers(current);", "const __scoreStart = performance.now();");
+        after("const improves = score < retainedScore;", `
+          __sweeps++;
+          if (__sweeps <= ${SWEEP_PREFIX} || !(__sweeps & (__sweeps - 1))) {
+            __details.stage("orderAnchorLayers", { step: "sweep", pass: __pass, passSweeps: __sweeps,
+              attempt, model, forward, crossings: score, retained: improves,
+              previousRetained: first ? null : retainedScore, scanMs: __scoreStart - __scanStart,
+              scoreMs: performance.now() - __scoreStart });
+          }`);
+        // A retained sweep beats only its own attempt. Report the independent
+        // decision against the best attempt, including the stable tie break.
+        before("if (improves) { best = retained; bestScore = retainedScore; }", `
+          if (attempt < ${SWEEP_PREFIX} || !((attempt + 1) & attempt)) {
+            __details.stage("orderAnchorLayers", { step: "attempt", pass: __pass, passSweeps: __sweeps,
+              attempt, model, crossings: retainedScore, previousBest: bestScore, retained: improves });
+          }`);
+        break;
+      }
       after("const improves = score < retainedScore;", `
         __sweeps++;
         if ((__sweeps & (__sweeps - 1)) === 0) {
@@ -639,6 +727,7 @@ export function instrumentDetails(path, source, { timeline = false } = {}) {
     case "routing_cycles.js":
     case "restore_edges.js":
       instrumentRouting(file, { before, after, replace });
+      if (timeline) instrumentRoutingProgress(file, { before, after, replace });
       break;
     case "routing_split.js":
       instrumentRouting(file, { before, after, replace });
@@ -724,6 +813,11 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
   return {
     local,
     meter(restoring, now) { return routingMeter(restoring, now, restoring ? undefined : onStage); },
+    watchBoundaries(boundaries) {
+      const work = this.routeWork;
+      work.trace = work.sampled(() => routingProgress(work, this.stage, boundaries));
+      return work.trace;
+    },
     arcAccess: null, routeWork: null, newArcAccess, checkArcAccess, addCounts: sum,
     reset() {
       data = {}; metadata = undefined; joinActive = false; local.reset();
@@ -837,7 +931,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       }
       sum(data.p4.selections ??= {}, { [selected]: 1 });
     },
-    routed(row, item, split, slots) {
+    routed(row, item, split, slots, progress) {
       Object.assign(item, { slots, splits: split.splits.length, afterSplitArcs: split.dependencies.length });
       const { index, ...counts } = item;
       sum(row, { boundaries: 1, ...counts });
@@ -845,8 +939,9 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       row.peakSlots = Math.max(row.peakSlots ?? 0, slots);
       row.peakAfterSplitArcs = Math.max(row.peakAfterSplitArcs ?? 0, item.afterSplitArcs);
       if (row.sample.length < SAMPLE_LIMIT) row.sample.push(item);
-      if (!(row.boundaries & (row.boundaries - 1))) {
-        onStage?.("routeEdges", { step: "boundary", completed: row.boundaries, pairs: row.pairs,
+      if (progress || !(row.boundaries & (row.boundaries - 1))) {
+        onStage?.("routeEdges", { ...(progress && { ...progress, boundarySlots: slots }),
+          step: "boundary", completed: row.boundaries, pairs: row.pairs,
           peakArcs: row.peak.arcs, peakAfterSplitArcs: row.peakAfterSplitArcs, peakSlots: row.peakSlots });
       }
     },
