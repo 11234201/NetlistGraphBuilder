@@ -299,7 +299,20 @@ try {
   await waitFor('document.querySelector("#domainToolbar").hidden && document.querySelector("#schematicMount [data-node-id]")');
   await exerciseViewport(false);
   await openFile("#fileInput", "tests/fixtures/concatenated_registers.v");
-  await waitFor('[...document.querySelectorAll("#schematicMount .gate-kind")].some(e => e.textContent === "ADFFR_PN")');
+  await waitFor('document.getElementById("statusBar").textContent.includes("Loaded concatenated_registers.v")');
+  // The pin roles identify a DFF across cell prefixes, but the name alone cannot prove polarity.
+  const registers = await evaluate(`[...document.querySelectorAll('#schematicMount [data-operator-family="DFF"]')].map(node => ({
+    instance: node.dataset.label, status: node.dataset.operatorStatus, label: node.getAttribute("aria-label"),
+    caption: node.querySelector(".gate-kind")?.textContent,
+    pins: [...node.querySelectorAll(".pin-label")].map(pin => pin.textContent).sort()
+  }))`);
+  assert.deepEqual(registers.map(node => node.instance).sort(), [0, 1, 2, 3].map(bit => `\\capture[${bit}]`));
+  for (const register of registers) {
+    assert.equal(register.caption, "DFF", register.instance);
+    assert.equal(register.status, "unknown", register.instance);
+    assert.match(register.label, /unverified.*ALPHA_ADFFR_PN_CELL.*clock \?/, register.instance);
+    assert.deepEqual(register.pins, ["CLK", "D", "Q", "RST"], register.instance);
+  }
   await evaluate('document.querySelector("[data-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("#netlistAnalysis [data-recon-status=complete], #netlistAnalysis [data-recon-status=partial]")');
   await openFile("#fileInput", "tests/fixtures/multibit/01_vector_mux.v");
