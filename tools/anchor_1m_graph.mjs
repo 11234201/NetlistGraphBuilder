@@ -9,6 +9,8 @@ import { applyWorkspaceGraphTransforms } from "../src/domains/netlist/netlist_gr
 import { projectNetlistBuses } from "../src/domains/netlist/netlist_bus_projection.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../src/layout/providerDefaults.js";
 import { getNetGroupKey } from "../src/layout/layoutTopology.js";
+import { buildNetTreeSegments } from "../src/layout/netTreeRouter.js";
+import { near } from "../src/layout/orthogonalRouting.js";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { createYosysStageCellConfig } from "./netlist_stage_semantics.mjs";
 import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
@@ -92,6 +94,76 @@ export async function runProduct(graph, provider = DEFAULT_LAYOUT_PROVIDER_ID) {
   return layoutProductGraph(selected, graph, { strictRouting: true });
 }
 
+function finitePoint(point) {
+  return Number.isFinite(point?.x) && Number.isFinite(point?.y);
+}
+
+function invalidWire(route, reason) {
+  return Object.assign(new Error("Incomplete physical wire geometry or ownership: " + reason),
+    { code: "invalid-physical-wire", diagnostic: { phase: "verify", wireId: route.id, reason } });
+}
+
+// Measured routing reads these candidate sets and builds fresh ownership.
+const noOwners = new Set();
+
+function samePoint(left, right) {
+  return left.x === right?.x && left.y === right?.y;
+}
+
+function verifyWire(route, layoutEdges, edges) {
+  if (!Array.isArray(route?.logicalEdgeIds) || !route.logicalEdgeIds.length) throw new Error("Empty physical wire membership");
+  const tree = route.topology === "tree" && route.componentCount === 1;
+  const forest = route.topology === "forest" && Number.isSafeInteger(route.componentCount) && route.componentCount > 1;
+  if ((!tree && !forest) || route.segmentHitMembership !== true || route.treeFallback !== false || route.cycleCount !== 0 ||
+      route.reachableTargetCount !== route.logicalEdgeIds.length) throw invalidWire(route, "topology");
+  if (typeof route.id !== "string" || !route.id || typeof route.netGroupKey !== "string" || !route.netGroupKey ||
+      !Array.isArray(route.segments) || !route.segments.length ||
+      !Array.isArray(route.junctions) || !route.junctions.every(finitePoint)) throw invalidWire(route, "geometry");
+  const members = [];
+  for (const id of route.logicalEdgeIds) {
+    const index = edges.get(id);
+    if (typeof index !== "number" || getNetGroupKey(layoutEdges[index]) !== route.netGroupKey) {
+      throw new Error("Invalid physical wire membership");
+    }
+    const edge = layoutEdges[index];
+    if (!Array.isArray(edge.points) || edge.points.length < 2) throw new Error("Invalid layout: missing-route");
+    members.push(edge);
+    edges.delete(id);
+  }
+  for (const segment of route.segments) {
+    if (segment?.physicalOwner !== route.netGroupKey || segment.netGroupKey !== route.netGroupKey ||
+        !finitePoint(segment.start) || !finitePoint(segment.end) ||
+        (segment.start.x !== segment.end.x && segment.start.y !== segment.end.y) ||
+        !Array.isArray(segment.logicalEdgeIds) || !segment.logicalEdgeIds.length) throw invalidWire(route, "segment");
+  }
+
+  // An exact, non-degenerate pin-to-pin segment needs no adjacency table.
+  // Short or rounded segments still use the router's vertex equivalence.
+  if (tree && members.length === 1 && route.segments.length === 1 && members[0].points.length === 2) {
+    const { start, end, logicalEdgeIds } = route.segments[0];
+    const [a, b] = members[0].points;
+    if (logicalEdgeIds.length === 1 && logicalEdgeIds[0] === members[0].id &&
+        (!near(start.x, end.x) || !near(start.y, end.y)) &&
+        ((samePoint(start, a) && samePoint(end, b)) || (samePoint(start, b) && samePoint(end, a)))) return;
+  }
+
+  // Audit the emitted geometry alone. Reconstruct membership from logical
+  // endpoints with the router's own vertex equivalence and multi-source
+  // semantics, without feeding back any claimed owners or discarded paths.
+  const geometry = route.segments.map(({ start, end }) => ({ start, end, logicalEdgeIds: noOwners }));
+  const actual = buildNetTreeSegments(geometry, members, { measuredRoutes: true });
+  if (actual.treeFallback || actual.topology !== route.topology || actual.componentCount !== route.componentCount ||
+      actual.cycleCount !== 0 || actual.reachableTargetCount !== members.length ||
+      actual.segments.length !== route.segments.length) throw invalidWire(route, "disconnected or redundant segments");
+  for (let i = 0; i < actual.segments.length; i++) {
+    const ids = actual.segments[i].logicalEdgeIds;
+    const claimed = route.segments[i].logicalEdgeIds;
+    if (ids.length !== claimed.length || ids.some((id, j) => id !== claimed[j])) {
+      throw invalidWire(route, "segment membership");
+    }
+  }
+}
+
 function verifyOwnership(graph, layout) {
   const nodes = new Set();
   for (const node of graph.nodes) nodes.add(node.id);
@@ -114,19 +186,17 @@ function verifyOwnership(graph, layout) {
     }
     edges.set(edge.id, index);
   }
-  for (const route of layout.wireRoutes) {
-    if (!Array.isArray(route.logicalEdgeIds) || !route.logicalEdgeIds.length) throw new Error("Empty physical wire membership");
-    if (!Array.isArray(route.segments) || !Number.isSafeInteger(route.reachableTargetCount) ||
-        route.segments.some(segment => segment.physicalOwner !== route.netGroupKey)) {
-      throw new Error("Incomplete physical wire geometry or ownership");
-    }
-    for (const id of route.logicalEdgeIds) {
-      const edge = layout.edges[edges.get(id)];
-      if (!edge || getNetGroupKey(edge) !== route.netGroupKey) throw new Error("Invalid physical wire membership");
-      edges.delete(id);
+  for (const route of layout.wireRoutes) verifyWire(route, layout.edges, edges);
+  if (edges.size) throw new Error("Missing physical wire membership");
+  // Complete physical routes must also be addressable unambiguously by
+  // both the renderer and the owner lookup. Keep one set live at a time.
+  for (const field of ["id", "netGroupKey"]) {
+    const seen = new Set();
+    for (const route of layout.wireRoutes) {
+      if (seen.has(route[field])) throw invalidWire(route, "duplicate " + field);
+      seen.add(route[field]);
     }
   }
-  if (edges.size) throw new Error("Missing physical wire membership");
 }
 
 // Same UTF-8 byte stream as the original mod.mjs: one JSON line per node,
@@ -197,8 +267,8 @@ function fingerprint({ nodes, edges, wireRoutes, ...metadata }) {
 export function verifyProduct(graph, layout, provider = DEFAULT_LAYOUT_PROVIDER_ID) {
   const id = typeof provider === "string" ? provider : provider.id;
   if (!isLayoutProviderId(id) || layout.layoutProvider !== id) throw new Error("Unexpected layout provider");
-  if (layout.layoutStatus !== "routed" || layout.layoutDiagnostics?.length ||
-      layout.layoutDiagnosticsTruncated || layout.validationMetrics?.total) {
+  if (layout.layoutStatus !== "routed" || !Array.isArray(layout.layoutDiagnostics) || layout.layoutDiagnostics.length ||
+      layout.layoutDiagnosticsTruncated !== false || layout.validationMetrics?.total !== 0) {
     throw new Error("Layout was not successfully routed");
   }
   if (layout.nodes.length !== graph.nodes.length || layout.edges.length !== graph.edges.length) {

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { profile, readSpec } from "../../tools/profile_anchor_1m.mjs";
@@ -45,6 +46,47 @@ test("1M input inventory rejects changed sources, quotas, missing and duplicate 
   spec.fileSha256 = "0".repeat(64);
   save();
   await assert.rejects(readSpec(manifest, "small"), /Hash mismatch/);
+});
+
+test("1M worker reports incomplete physical wires once at verification and publishes no fingerprint", async t => {
+  const { root, manifest, spec } = fixture(t);
+  const preload = join(root, "bad_wire.mjs");
+  // Keep the worker's warmup intact. Only damage the measured case.
+  writeFileSync(preload, `
+    import { registerHooks } from "node:module";
+    registerHooks({ load(url, context, next) {
+      if (!url.endsWith("/tools/anchor_1m_graph.mjs")) return next(url, context);
+      return { shortCircuit: true, format: "module", source: \`
+        export * from "./anchor_1m_graph.mjs?real";
+        import { runProduct as run } from "./anchor_1m_graph.mjs?real";
+        let warmup = true;
+        export async function runProduct(...args) {
+          const layout = await run(...args);
+          if (warmup) { warmup = false; return layout; }
+          const [route, ...rest] = layout.wireRoutes;
+          return { ...layout, wireRoutes: [{ ...route, segments: [] }, ...rest] };
+        }\` };
+    } });
+  `);
+  const job = { spec: await readSpec(manifest, "small"), names: spec.names, plain: true,
+    providerId: DEFAULT_LAYOUT_PROVIDER_ID };
+  const proc = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, "tools/anchor_1m_worker.mjs", JSON.stringify(job)],
+    { encoding: "utf8", timeout: spec.timeoutMs });
+  assert.equal(proc.status, 0, proc.stderr || proc.error?.message);
+  const events = proc.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(row => row.event), ["ready", "start", "result", "done"]);
+  const row = events[2];
+  assert.equal(row.ok, false);
+  assert.equal(row.sha, undefined);
+  assert.equal(row.code, "invalid-physical-wire");
+  assert.equal(row.details.operation, "benchmark.anchor-1m");
+  assert.equal(row.details.phase, "verify");
+  assert.equal(row.details.moduleName, spec.top);
+  assert.equal(row.details.provider, DEFAULT_LAYOUT_PROVIDER_ID);
+  assert.equal(row.details.error.code, row.code);
+  assert.equal(row.details.error.diagnostic.reason, "geometry");
+  assert.match(row.details.error.diagnostic.wireId, /^wire:/);
+  assert.match(row.details.error.stack, /verifyWire/);
 });
 
 test("1M diagnostic timeline preserves output and measures per-case phase read and write costs",
