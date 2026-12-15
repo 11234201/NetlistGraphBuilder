@@ -14,11 +14,22 @@ function fixture() {
     getAttribute(key) { return this.attributes.get(key); }
     removeAttribute(key) { this.attributes.delete(key); }
     append(...children) { for (const child of children) { this.children.push(child); child.parentElement = this; } }
+    insertBefore(child, before) {
+      child.parentElement = this;
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+    }
+    closest(selector) { return this.attributes.has(selector.slice(1, -1)) ? this : this.parentElement?.closest(selector); }
     replaceChildren(...children) { for (const child of this.children) child.parentElement = null; this.children = []; this.append(...children); }
     addEventListener(type, callback) { if (!this.listeners.has(type)) this.listeners.set(type, new Set()); this.listeners.get(type).add(callback); }
     removeEventListener(type, callback) { this.listeners.get(type)?.delete(callback); }
     remove() { this.removed = true; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = null; }
-    async emit(type) { await Promise.all([...this.listeners.get(type) || []].map(callback => callback({ target: this }))); }
+    async emit(type) {
+      const actions = [];
+      for (let node = this; node; node = node.parentElement) {
+        for (const callback of node.listeners.get(type) || []) actions.push(callback({ target: this }));
+      }
+      await Promise.all(actions);
+    }
     async click() { if (!this.disabled) await this.emit("click"); }
   }
   const document = { createElement: tag => new Element(tag, document) };
@@ -84,41 +95,93 @@ test("Slack delta requires an explicitly comparable complete context and finite 
   panel.dispose();
 });
 
-test("large mappings page bounded rows without changing groups or losing exact callback identities", async () => {
-  const calls = [], model = { source: "provider", groups: Array.from({ length: 121 }, (_, index) => ({ id: "group/" + index, change: "added", from: [], to: [ref("new")] })) };
-  const panel = createMappingComparePanel({ parent: fixture(), onFocus: id => calls.push(id) }); panel.render({ mapping: model });
-  assert.equal(attribute(panel.element, "data-mapping-group").length, 50);
-  await read(panel.element, "data-mapping-page").click(); // Disabled previous page does nothing.
-  await attribute(panel.element, "data-mapping-page", "added:next")[0].click();
-  assert.equal(attribute(panel.element, "data-mapping-group")[0].getAttribute("data-mapping-group"), "group/50");
-  await attribute(panel.element, "data-mapping-page", "added:next")[0].click();
-  assert.equal(attribute(panel.element, "data-mapping-group").length, 21);
-  await attribute(panel.element, "data-mapping-group").at(-1).click(); assert.deepEqual(calls, ["group/120"]);
-  assert.equal(model.groups.length, 121); panel.dispose();
+// Exercise the panel adapter independently from browser measurements.
+function listHarness() {
+  const active = new Map();
+  function mountList(host, options) {
+    const kind = options.scrollRoot.getAttribute("data-mapping-kind");
+    active.set(kind, options);
+    host.append(options.renderRow(options.state.index || 0));
+    return { destroy: () => active.delete(kind) };
+  }
+  return { mountList, active };
+}
+
+test("all five mapping windows keep canonical callbacks and filter every member of N:M groups", async () => {
+  const calls = [], { active, mountList } = listHarness(), base = mapping();
+  const model = { groups: base.groups.flatMap(group => Array.from({ length: 51 }, (_, i) =>
+    ({ ...group, id: group.change + "/" + i }))) };
+  const panel = createMappingComparePanel({ parent: fixture(), onFocus: id => calls.push(id), mountList });
+  panel.render({ mapping: model });
+  assert.equal(active.size, 0);
+  await panel.toggle.click();
+  assert.equal(active.size, 5);
+  assert.equal(attribute(panel.element, "data-mapping-group").length, 5);
+  assert.equal(attribute(panel.element, "data-mapping-page").length, 0);
+  for (const [kind, list] of active) {
+    assert.equal(list.count, 51);
+    assert.equal(list.keyAt(50), kind + "/50");
+    assert.equal(list.findKey(kind + "/49"), 49);
+    if (kind === "restructured") assert.match(list.textAt(50), /a.*b.*c.*d.*e/);
+    const row = list.renderRow(50);
+    list.scrollRoot.append(row);
+    await row.children[0].children[0].click();
+  }
+  assert.deepEqual(calls, [...active.keys()].map(kind => kind + "/50"));
+  assert.equal(model.groups.length, 255);
+  panel.dispose();
+  assert.equal(active.size, 0);
 });
 
-test("mapping drawer keeps a visible direction, filters, and paging independently from comparison and focus", async () => {
+test("mapping filters, category visibility and group anchors are scoped to one pair", async () => {
   const parent = fixture(), shell = parent.ownerDocument.createElement("main");
   parent.closest = () => shell;
-  const focused = [], panel = createMappingComparePanel({ parent, onFocus: id => focused.push(id) });
+  const { active, mountList } = listHarness();
+  const focused = [], panel = createMappingComparePanel({ parent, onFocus: id => focused.push(id), mountList });
   const model = mapping();
   for (let i = 0; i < 50; i++) model.groups.push({ id: "another-" + i, change: "added" });
-  panel.render({ mapping: model, direction: "A 2 → B 1", pairLabel: "chip" });
+  const info = { mapping: model, direction: "A 2 → B 1", pairLabel: "chip" };
+  panel.render(info);
   assert.equal(panel.element.parentElement, shell);
   assert.equal(panel.element.hidden, true); assert.match(parent.textContent, /A 2 → B 1/);
   await panel.toggle.click(); assert.equal(panel.toggle.getAttribute("aria-expanded"), "true");
   const filter = read(panel.element, "data-mapping-filter");
+  const list = active.get("added");
+  Object.assign(list.state, { query: "another", index: 50, key: "another-49" });
   filter.value = "added"; await filter.emit("change");
   assert.equal(attribute(panel.element, "data-mapping-kind").length, 1);
-  await attribute(panel.element, "data-mapping-page", "added:next")[0].click();
+  panel.render(structuredClone(info));
+  assert.equal(active.get("added"), list, "no rebuild when analysis is equivalent");
   await panel.toggle.click(); await panel.toggle.click();
+  assert.equal(active.get("added").state.query, "another");
   assert.equal(attribute(panel.element, "data-mapping-group")[0].getAttribute("data-mapping-group"), "another-49");
   assert.deepEqual(focused, []);
-  panel.render({ mapping: model, direction: "A 1 → B 2", pairLabel: "new pair" });
+  panel.render({ mapping: model, direction: "A 1 → B 2", pairLabel: "chip" });
   assert.equal(attribute(panel.element, "data-mapping-kind").length, 5);
+  assert.deepEqual(active.get("added").state, {});
   assert.match(parent.textContent, /A 1 → B 2/);
   panel.render({}); assert.equal(panel.toggle.hidden, true); assert.equal(panel.element.hidden, true);
   panel.dispose(); assert.deepEqual(shell.children, []);
+});
+
+test("mapping list failures retain the original exception and pair context without serialising the mapping", async () => {
+  const { active, mountList } = listHarness(), model = mapping(), logs = [];
+  model.groups.push({ id: "another", change: "added", to: [ref("private")] });
+  const error = new Error("row unavailable", { cause: new Error("missing label") });
+  const panel = createMappingComparePanel({ parent: fixture(), mountList,
+    onFailure: (original, details) => { logs.push({ original, details }); throw new Error("sink failed"); } });
+  panel.render({ mapping: { ...model, from: { designId: "chip", sourceRevision: 1 }, to: { sourceRevision: 2 } } });
+  await panel.toggle.click();
+  const list = active.get("added");
+  list.onError({ error, start: 0, end: 2 });
+  list.onError({ error: new DOMException("cancelled", "AbortError") });
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].original, error);
+  assert.deepEqual(logs[0].details, { operation: "compare.mapping.list", code: "compare.mapping.list-failed",
+    designId: "chip", fromRevision: 1, toRevision: 2, change: "added", groupId: "new", start: 0, end: 2,
+    retainedPreviousMapping: true });
+  assert.equal(active.get("added"), list);
+  panel.dispose();
 });
 
 test("mapping file import owns only bounded fatal UTF-8 decoding; selection cancellation is quiet", async () => {
@@ -163,20 +226,23 @@ test("new render/dispose invalidate late reads and rejections; sink failures do 
     assert.deepEqual(imported, []); assert.deepEqual(errors, []); panel.dispose();
   }
   const late = deferred(), errors = [], panel = createMappingComparePanel({ parent: fixture(), onFocus: () => late.promise, onFailure: (...args) => errors.push(args) });
-  panel.render({ mapping: mapping() }); const pending = attribute(panel.element, "data-mapping-group")[0].click();
+  panel.render({ mapping: mapping() }); await panel.toggle.click();
+  const pending = attribute(panel.element, "data-mapping-group")[0].click();
   panel.render({ pairLabel: "new pair" }); late.reject(new Error("old focus failed")); await pending; assert.deepEqual(errors, []); panel.dispose();
   const original = new Error("focus failed"), calls = [], sink = createMappingComparePanel({ parent: fixture(), onFocus: () => { throw original; },
     onFailure: (error, details) => { calls.push({ error, details }); throw new Error("sink failed"); } });
-  sink.render({ mapping: mapping() }); await attribute(sink.element, "data-mapping-group")[0].click();
+  sink.render({ mapping: mapping() }); await sink.toggle.click();
+  await attribute(sink.element, "data-mapping-group")[0].click();
   assert.equal(calls[0].error, original); assert.equal(calls[0].details.operation, "compare.mapping.focus"); sink.dispose();
 });
 
 test("disposing only owned nodes/listeners prevents retained buttons and late render from scheduling work", async () => {
   const parent = fixture(), sibling = parent.ownerDocument.createElement("aside"); parent.append(sibling);
   let calls = 0; const panel = createMappingComparePanel({ parent, onFocus: () => calls++, onImport: () => calls++ }); panel.render({ mapping: mapping() });
+  await panel.toggle.click();
   const button = attribute(panel.element, "data-mapping-group")[0], input = read(panel.element, "data-mapping-import");
   panel.dispose(); panel.dispose(); panel.render({ mapping: mapping() }); await button.click(); await select(input, file("{}"));
-  assert.equal(calls, 0); assert.deepEqual(parent.children, [sibling]); assert.equal(button.listeners.get("click").size, 0); assert.equal(input.listeners.get("change").size, 0);
+  assert.equal(calls, 0); assert.deepEqual(parent.children, [sibling]); assert.ok(!button.listeners.get("click")?.size); assert.equal(input.listeners.get("change").size, 0);
   assert.throws(() => createMappingComparePanel({ parent: null }), TypeError);
 });
 
@@ -185,7 +251,8 @@ test("hostile failure metadata getters cannot replace the original asynchronous 
   for (const field of ["name", "code"]) Object.defineProperty(original, field, { get() { throw new Error("metadata getter failed"); } });
   const panel = createMappingComparePanel({ parent: fixture(), onFocus: async () => { throw original; },
     onImport: async () => { throw original; }, onFailure: (error, details) => errors.push({ error, details }) });
-  panel.render({ mapping: mapping() }); await attribute(panel.element, "data-mapping-group")[0].click();
+  panel.render({ mapping: mapping() }); await panel.toggle.click();
+  await attribute(panel.element, "data-mapping-group")[0].click();
   await select(read(panel.element, "data-mapping-import"), file("{}"));
   assert.equal(errors.length, 2); assert.ok(errors.every(row => row.error === original));
   assert.deepEqual(errors.map(row => row.details.code), ["compare.mapping.focus-failed", "compare.mapping.import-failed"]); panel.dispose();
@@ -195,6 +262,7 @@ test("ordinary Compare hides and clears mapping controls and invalidates pending
   const late = deferred(), imported = [], focused = [], panel = createMappingComparePanel({ parent: fixture(),
     onImport: text => imported.push(text), onFocus: id => focused.push(id) });
   panel.render({ mapping: mapping() });
+  await panel.toggle.click();
   const input = read(panel.element, "data-mapping-import"), button = attribute(panel.element, "data-mapping-group")[0];
   const pending = select(input, file("", { arrayBuffer: () => late.promise }));
   panel.render({}); late.resolve(new TextEncoder().encode("old mapping").buffer); await pending; await button.click();

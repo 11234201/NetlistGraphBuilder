@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMockEdaProvider } from "../../tools/mock_eda_provider.mjs";
 import { createMockCellMapping } from "../../tools/mock_provider_mapping_fixture.mjs";
+import { createMappingListProvider, checkMappingLists } from "./mapping_list_cases.mjs";
 import { workbenchCall } from "../../tools/workbench_ipc.mjs";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
 
@@ -20,7 +21,8 @@ const adapter = process.env.NGB_PROVIDER_ADAPTER || "node";
 assert.ok(["node", "python", "native"].includes(adapter));
 const dir = await mkdtemp(join(output, "mapping-" + adapter + "-"));
 const stateFile = join(dir, "session.json"), token = "mapping-private-" + randomUUID();
-const provider = createMockEdaProvider({ token, testControls: true, mappingFixture: true });
+const lists = process.argv.includes("--continuous-lists");
+const provider = lists ? createMappingListProvider(token) : createMockEdaProvider({ token, testControls: true, mappingFixture: true });
 const address = await provider.listen(), upstream = `http://127.0.0.1:${address.port}`;
 const executable = adapter === "native" ? [process.env.NGB_NATIVE_BINARY || join(root, "build/native/ngb")] :
   adapter === "python" ? [process.env.NGB_PYTHON || (process.platform === "win32" ? "python" : "python3"), "tools/serve.py"] :
@@ -213,7 +215,12 @@ try {
     assert.deepEqual((await inspectMounts(["schematicMount"]))[0].transform, singleCamera);
     return { displayedRevision: 1, availableRevision: 2, singleRetained: true };
   });
-  await stage("retained historical snapshots show five real change classes and Slack delta", async () => {
+  if (lists) await stage("five mapping lists preserve position, group identity and both cameras", async () => {
+    await openPair();
+    return checkMappingLists({ page, mapping, mappingButton, kinds, command, until, inspectMounts, settled, expectHit,
+      screenshot: join(dir, "mapping-list-tail.png") });
+  });
+  if (!lists) await stage("retained historical snapshots show five real change classes and Slack delta", async () => {
     await openPair();
     assert.match(await mapping.locator("[data-mapping-pair]").innerText(), /A rev 1 \/ B rev 2/);
     const label = await mapping.locator("[data-mapping-source]").innerText();
@@ -249,7 +256,7 @@ try {
     return { groups, fromCells: 6, toCells: 7, headers, slackDeltaNs: 0.16, historicalHttp: true };
   });
 
-  await stage("snapshot segments and mapping drawer fit desktop windows and retain focus", async () => {
+  if (!lists) await stage("snapshot segments and mapping drawer fit desktop windows and retain focus", async () => {
     const sizes = [[1366, 768], [1920, 1080], [1024, 768], [760, 768], [1700, 1100]];
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
@@ -315,7 +322,7 @@ try {
     return { sizes, direction: "1 → 2", screenshots: 2 * sizes.length };
   });
 
-  if (process.env.NGB_MAPPING_EXPORT_ONLY === "1") {
+  if (!lists && process.env.NGB_MAPPING_EXPORT_ONLY === "1") {
     await stage("independent exported A and B SVG retain source graphs and mapping colours", async () => {
       const exported = [], externalRequests = [];
       for (const backend of ["svg", "canvas"]) {
@@ -353,7 +360,7 @@ try {
     });
   }
 
-  if (process.env.NGB_MAPPING_SMOKE !== "1" && process.env.NGB_MAPPING_EXPORT_ONLY !== "1") {
+  if (!lists && process.env.NGB_MAPPING_SMOKE !== "1" && process.env.NGB_MAPPING_EXPORT_ONLY !== "1") {
     await stage("shared Canvas preserves all five mapping colours at fit and middle detail", async () => {
       await command("display", "renderer", "canvas"); await settled();
       assert.ok((await inspectMounts()).every(mount => mount.backend === "canvas"));
@@ -609,7 +616,7 @@ try {
   assert.deepEqual(pageErrors, []); assert.deepEqual(sourceFiles, []);
   evidence.sourceFiles = sourceFiles.length;
   await writeFile(join(dir, "requests.json"), JSON.stringify(provider.requests(), null, 2));
-  const suffix = process.env.NGB_MAPPING_EXPORT_ONLY === "1" ? "_export" : process.env.NGB_MAPPING_SMOKE === "1" ? "_smoke" : "";
+  const suffix = lists ? "_lists" : process.env.NGB_MAPPING_EXPORT_ONLY === "1" ? "_export" : process.env.NGB_MAPPING_SMOKE === "1" ? "_smoke" : "";
   await writeFile(join(output, "mapping_compare_" + adapter + suffix + ".json"), JSON.stringify(evidence, null, 2));
   console.log(JSON.stringify(evidence, null, 2));
 } catch (error) {

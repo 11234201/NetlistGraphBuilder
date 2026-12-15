@@ -3,6 +3,7 @@
 @import url("./src/ui/aig_lists.css");
 @import url("./src/ui/inspection_lists.css");
 @import url("./src/ui/query_list.css");
+@import url("./src/ui/mapping_list.css");
 
 :root {
   --danger: #b91c1c;
@@ -2322,7 +2323,6 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .mapping-compare-groups [data-mapping-group] { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 8px; border-inline-start: 3px solid var(--change-color); text-align: left; }
 .mapping-compare-groups [data-mapping-group] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mapping-compare-groups [data-mapping-group] small { flex: 0 0 auto; color: var(--ui-muted); font: 11px/1.35 Consolas, monospace; }
-.mapping-compare-groups [data-mapping-page] { margin-left: 4px; }
 @media (min-width: 1151px) {
   .mapping-compare-panel[data-compact=true] { height: min(134px, 34vh); }
 }

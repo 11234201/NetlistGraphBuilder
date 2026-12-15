@@ -1,8 +1,8 @@
 import { CELL_MAPPING_CHANGES } from "../contracts/provider_snapshot.js";
 import { readErrorField } from "../foundation/log_details.js";
+import { mountContinuousList } from "./continuous_list.js";
 
 export const MAPPING_IMPORT_MAX_BYTES = 32 * 1024 * 1024;
-const pageSize = 50;
 const labels = Object.freeze({ added: "Added", removed: "Removed", replaced: "Replaced", rewired: "Rewired", restructured: "Restructured" });
 const symbols = Object.freeze({ added: "+", removed: "−", replaced: "⇄", rewired: "↝", restructured: "⤨" });
 const cancelled = error => readErrorField(error, "name") === "AbortError" || readErrorField(error, "code") === "CANCELLED";
@@ -13,10 +13,26 @@ function groupLabel(refs) {
   const first = refs[0], name = clip(first.displayName || first.canonicalId);
   return refs.length === 1 ? name : name + " +" + (refs.length - 1);
 }
+function groupText(group) {
+  const text = [group.id];
+  for (const refs of [group.from, group.to]) {
+    for (const ref of refs || []) text.push(ref.canonicalId, ref.displayName);
+  }
+  return text.join(" ");
+}
+
+// Focused navigation may publish a fresh analysis with the same mapping
+// groups. Preserve each unaffected list, including its focused DOM nodes.
+function sameRows(rows, next) {
+  const sameSide = (a = [], b = []) => a.length === b.length && a.every((ref, i) =>
+    ref.canonicalId === b[i].canonicalId && ref.displayName === b[i].displayName && ref.escaped === b[i].escaped);
+  return rows === next || rows.length === next.length && rows.every((row, i) => row === next[i] ||
+    row.id === next[i].id && sameSide(row.from, next[i].from) && sameSide(row.to, next[i].to));
+}
 
 // Presentation and file decoding only. The application validates mapping JSON,
 // owns snapshot/Focused scheduling, and reports original failures to Process Log.
-export function createMappingComparePanel({ parent, onFocus, onImport, onFailure } = {}) {
+export function createMappingComparePanel({ parent, onFocus, onImport, onFailure, mountList = mountContinuousList } = {}) {
   if (!parent?.ownerDocument?.createElement) throw new TypeError("Mapping Compare requires a mounted parent");
   for (const callback of [onFocus, onImport, onFailure])
     if (callback !== undefined && typeof callback !== "function") throw new TypeError("Mapping Compare callbacks must be functions");
@@ -50,7 +66,8 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
   element.id = "mappingDrawer"; element.append(header, body);
   (parent.closest?.(".app-shell") || parent).append(element);
   let disposed = false, generation = 0, importTicket = 0, focusTicket = 0;
-  let buckets = new Map(), pages = new Map(), removers = [], pairIdentity;
+  const columns = new Map();
+  let pairIdentity, context;
   const log = document.getElementById?.("processLogList"), diagnostics = document.getElementById?.("diagnosticsDrawer");
   const otherDrawers = [log, diagnostics].filter(Boolean);
   const observer = document.defaultView?.MutationObserver && new document.defaultView.MutationObserver(() => {
@@ -58,6 +75,7 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
   });
   function hide() {
     observer?.disconnect(); element.hidden = true; toggle.setAttribute("aria-expanded", "false");
+    for (const column of columns.values()) unmount(column);
   }
   function closeDetails() {
     hide(); toggle.focus?.();
@@ -67,7 +85,7 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
     if (log && !log.hidden) document.getElementById("closeProcessLogButton")?.click();
     if (diagnostics && !diagnostics.hidden) document.getElementById("closeDiagnosticsButton")?.click();
     for (const drawer of otherDrawers) observer?.observe(drawer, { attributes: true, attributeFilter: ["hidden"] });
-    element.hidden = false; toggle.setAttribute("aria-expanded", "true"); filter.focus?.();
+    element.hidden = false; toggle.setAttribute("aria-expanded", "true"); drawGroups(); filter.focus?.();
   }
   function applyFilter() { body.scrollTop = 0; drawGroups(); }
   toggle.addEventListener("click", toggleDetails); close.addEventListener("click", closeDetails);
@@ -79,56 +97,97 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
     try { onFailure?.(error, { operation, code, retainedPreviousMapping: true, ...details }); }
     catch { /* Diagnostics cannot replace the original asynchronous failure. */ }
   }
-  function bind(target, event, listener) {
-    target.addEventListener(event, listener); removers.push(() => target.removeEventListener(event, listener));
-  }
-  async function focus(id, button) {
-    if (disposed || button.disabled || !onFocus) return;
+  async function focus(event) {
+    const button = event.target.closest("[data-mapping-group]");
+    if (disposed || element.hidden || !button || button.disabled || !onFocus) return;
+    const id = button.getAttribute("data-mapping-group");
     const revision = generation, ticket = ++focusTicket;
     button.disabled = true; status.textContent = "";
     try { await onFocus(id); }
     catch (error) {
       if (!disposed && generation === revision && ticket === focusTicket && !cancelled(error)) {
         status.textContent = "Could not focus this mapping group. See Process Log.";
-        report(error, "compare.mapping.focus", { groupId: clip(id) });
+        report(error, "compare.mapping.focus", { ...context, groupId: clip(id) });
       }
-    } finally { if (!disposed && generation === revision) button.disabled = false; }
+    } finally { button.disabled = false; }
   }
-  function drawGroups(focusKind) {
-    for (const remove of removers) remove(); removers = []; groups.replaceChildren();
-    for (const kind of CELL_MAPPING_CHANGES) {
-      if (filter.value !== "all" && filter.value !== kind) continue;
-      const rows = buckets.get(kind) || [], section = document.createElement("section"), title = document.createElement("h4");
-      section.setAttribute("data-mapping-kind", kind); title.textContent = `${symbols[kind]} ${labels[kind]} (${rows.length})`; section.append(title);
-      const page = Math.min(pages.get(kind) || 0, Math.max(0, Math.ceil(rows.length / pageSize) - 1)); pages.set(kind, page);
+  groups.addEventListener("click", focus);
+  function groupRow(group) {
+    const row = document.createElement("li"), button = document.createElement("button");
+    const fromCount = group.from?.length || 0, toCount = group.to?.length || 0;
+    button.type = "button"; button.setAttribute("data-mapping-group", group.id);
+    button.setAttribute("data-mapping-from-count", String(fromCount)); button.setAttribute("data-mapping-to-count", String(toCount));
+    const names = document.createElement("span"), counts = document.createElement("small");
+    names.textContent = groupLabel(group.from) + " → " + groupLabel(group.to);
+    counts.textContent = fromCount + " → " + toCount + " cells";
+    button.title = "Focus " + clip(group.id) + " · " + names.textContent + " · " + counts.textContent;
+    button.append(names, counts);
+    button.disabled = !onFocus;
+    row.append(button);
+    return row;
+  }
+  function unmount(column) {
+    column.list?.destroy();
+    column.section?.remove();
+    column.section = column.list = null;
+  }
+  function mount(column, before) {
+    const { rows, state, kind } = column;
+    const section = column.section = document.createElement("section"), title = document.createElement("h4");
+    section.setAttribute("data-mapping-kind", kind);
+    title.setAttribute("data-list-sticky", "");
+    title.textContent = symbols[kind] + " " + labels[kind] + " (" + rows.length + ")";
+    section.append(title);
+    groups.insertBefore(section, before);
+    if (rows.length <= 1) {
       const list = document.createElement("ul");
-      for (const group of rows.slice(page * pageSize, (page + 1) * pageSize)) {
-        const row = document.createElement("li"), button = document.createElement("button");
-        const fromCount = group.from?.length || 0, toCount = group.to?.length || 0;
-        button.type = "button"; button.setAttribute("data-mapping-group", group.id);
-        button.setAttribute("data-mapping-from-count", String(fromCount)); button.setAttribute("data-mapping-to-count", String(toCount));
-        const names = document.createElement("span"), counts = document.createElement("small");
-        names.textContent = `${groupLabel(group.from)} → ${groupLabel(group.to)}`;
-        counts.textContent = `${fromCount} → ${toCount} cells`;
-        button.title = `Focus ${clip(group.id)} · ${names.textContent} · ${counts.textContent}`;
-        button.append(names, counts);
-        button.disabled = !onFocus; bind(button, "click", () => focus(group.id, button)); row.append(button); list.append(row);
-      }
-      if (!rows.length) { const empty = document.createElement("li"); empty.textContent = "No changes"; list.append(empty); }
+      const row = rows.length ? groupRow(rows[0]) : document.createElement("li");
+      if (!rows.length) row.textContent = "No changes";
+      list.append(row);
       section.append(list);
-      if (rows.length > pageSize) {
-        const range = document.createElement("span"); range.textContent = `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, rows.length)} of ${rows.length}`;
-        section.append(range);
-        for (const [direction, offset] of [["Previous", -1], ["Next", 1]]) {
-          const button = document.createElement("button"); button.type = "button"; button.textContent = direction;
-          button.setAttribute("data-mapping-page", kind + ":" + direction.toLowerCase());
-          button.disabled = page + offset < 0 || (page + offset) * pageSize >= rows.length;
-          bind(button, "click", () => { if (!disposed && !button.disabled) { pages.set(kind, page + offset); drawGroups(kind); } }); section.append(button);
-        }
-      }
-      groups.append(section);
-      if (kind === focusKind) list.querySelector?.("button")?.focus();
+      return;
     }
+    const host = document.createElement("div");
+    section.append(host);
+    column.list = mountList(host, {
+      label: labels[kind] + " mapping groups", placeholder: "Group or cell", tag: "ul",
+      scrollRoot: section, state, count: rows.length, estimate: 32,
+      keyAt: i => rows[i].id, findKey: key => rows.findIndex(group => group.id === key),
+      textAt: i => groupText(rows[i]), renderRow: i => groupRow(rows[i]),
+      onError: ({ error, start, end }) => report(error, "compare.mapping.list", {
+        ...context, change: kind, start, end, groupId: clip(rows[start]?.id)
+      })
+    });
+  }
+  function drawGroups() {
+    if (element.hidden) return;
+    let before = null;
+    for (const kind of [...CELL_MAPPING_CHANGES].reverse()) {
+      const column = columns.get(kind);
+      if (filter.value !== "all" && filter.value !== kind) unmount(column);
+      else {
+        if (!column.section) mount(column, before);
+        before = column.section;
+      }
+    }
+  }
+  function updateColumns(mapping) {
+    for (const kind of CELL_MAPPING_CHANGES) {
+      const rows = mapping.changes?.[kind] || (mapping.groups || []).filter(group => group.change === kind);
+      const old = columns.get(kind);
+      if (old && sameRows(old.rows, rows)) continue;
+      if (old) unmount(old);
+      const state = rows.length > 1 ? old?.state || {} : {};
+      if (state.beforeFilter) {
+        const previous = old.rows[state.beforeFilter.index]?.id;
+        const index = rows.findIndex(group => group.id === previous);
+        if (index >= 0) state.beforeFilter.index = index;
+        else delete state.beforeFilter;
+      }
+      columns.set(kind, { kind, rows, state });
+    }
+    element.setAttribute("data-compact", String([...columns.values()].every(column => column.rows.length <= 1)));
+    drawGroups();
   }
   function sourceLabel(mapping) {
     if (!["provider", "mixed", "json"].includes(mapping?.source))
@@ -186,27 +245,28 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
         hide(); pairIdentity = undefined; summary.textContent = ""; toggle.title = "";
         input.disabled = true; status.textContent = ""; pair.textContent = source.textContent = slack.textContent = "";
         slack.removeAttribute("data-slack-delta");
-        for (const remove of removers) remove(); removers = []; groups.replaceChildren(); buckets.clear(); pages.clear(); return;
+        columns.clear(); context = null; return;
       }
       input.disabled = !onImport; status.textContent = ""; pair.title = pair.textContent = clip(pairLabel, 1024);
       source.textContent = `结构映射来源：${sourceLabel(mapping)}（非形式化等价证明）`;
       summary.textContent = [direction, sourceLabel(mapping)].filter(Boolean).join(" · ");
       toggle.title = pair.textContent + " · " + source.textContent;
-      if (pairIdentity !== pairLabel) {
-        pairIdentity = pairLabel; filter.value = "all"; pages.clear(); body.scrollTop = 0;
+      const identity = JSON.stringify([pairLabel, direction, mapping.from, mapping.to]);
+      if (pairIdentity !== identity) {
+        for (const column of columns.values()) unmount(column);
+        columns.clear();
+        pairIdentity = identity; filter.value = "all"; body.scrollTop = groups.scrollLeft = 0;
       }
-      buckets = new Map(CELL_MAPPING_CHANGES.map(kind => [kind, []]));
-      for (const group of mapping?.groups || []) if (buckets.has(group.change)) buckets.get(group.change).push(group);
-      element.setAttribute("data-compact", String([...buckets.values()].every(rows => rows.length <= 1)));
-      drawSlack(slackComparison); drawGroups();
+      context = { designId: mapping.from?.designId, fromRevision: mapping.from?.sourceRevision, toRevision: mapping.to?.sourceRevision };
+      drawSlack(slackComparison); updateColumns(mapping);
     },
     dispose() {
       if (disposed) return;
       disposed = true; generation++; importTicket++; focusTicket++;
-      input.removeEventListener("change", importFile); for (const remove of removers) remove();
+      input.removeEventListener("change", importFile); groups.removeEventListener("click", focus);
       hide(); toggle.removeEventListener("click", toggleDetails); close.removeEventListener("click", closeDetails);
       filter.removeEventListener("change", applyFilter); toggle.remove();
-      removers = []; buckets.clear(); pages.clear(); element.remove();
+      columns.clear(); element.remove();
     }
   });
 }

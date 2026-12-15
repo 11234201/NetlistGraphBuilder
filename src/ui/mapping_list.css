@@ -1,0 +1,39 @@
+/* Compact comparisons keep the original short drawer. Longer categories
+   share its height and scroll independently, with one column per change. */
+#mappingDrawer[data-compact="false"] .mapping-body {
+  display: flex;
+  flex-direction: column;
+}
+#mappingDrawer[data-compact="false"] .mapping-compare-groups {
+  flex: 1;
+  min-height: 132px;
+  grid-template-columns: none;
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(204px, 100%), 1fr);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+#mappingDrawer[data-compact="false"] [data-mapping-kind] {
+  min-width: 0;
+  overflow: hidden auto;
+  scroll-padding-block: 54px 33px;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#mappingDrawer[data-compact="false"] h4 {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--ui-surface);
+  margin: 0;
+  padding: 3px 0;
+}
+#mappingDrawer .list-tools, #mappingDrawer .list-foot { padding: 3px 0; }
+#mappingDrawer .continuous-rows li { margin: 0; padding-bottom: 4px; }
+#mappingDrawer .continuous-rows [data-mapping-group] { min-width: 0; padding: 5px 6px; }
+#mappingDrawer .continuous-rows [data-mapping-group]:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}

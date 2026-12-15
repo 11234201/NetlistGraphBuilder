@@ -46,3 +46,8 @@
 - 检视修复了关闭 Navigator 仍保留端点读者、清空草稿可能沿用跨层候选、回读丢键盘焦点、同游标被反复重试、回到起点后逐批重复扫描前缀等问题。新增命令第 3 页 Home 后逐行定位、100 批后回读 88 批、真实 Provider 重复游标、根与模式过期等反例。未知总量的可访问行数为 -1。
 - main/l5.unit2 190/190。l5.t82、l5.compare、l5.path2、l5.live、l5.real（bp_quad、netcard）和 l5.nav2 均退出 0。按服务器已有 e62b276c 加本次列表文件创建 integrated 验证副本，包含同期已提交的 LIM 系列。integrated/l5.t83、l5.arch 退出 0。验证 Netlist 25、AIG 101、Live 31、Path 21、跨侧、草稿、恢复及错误导出。
 - test:large-shell 初轮有并发忙态及交互性能失败。integrated/l5.shell2 仅剩万门 Whole 画布交互帧间隔 P95 为 36.5 ms，原门槛 <20 ms。相同环境 baseline/l0.interact 为 36.8 ms，也失败。相应选中 P95 新版 90.4 ms，旧版 97.0 ms。ROI P95 327.6 / 358.4 ms。保留原门槛并在 L7 复验。远程协议初跑缺 build/native/ngb，待打包检查补齐。
+
+## L6 · Mapping Compare
+
+- 接续 5782cab3。Added、Removed、Replaced、Rewired、Restructured 各自持有分区和筛选，关闭抽屉释放行，重开按版本对及组 ID 恢复。检视发现第 51 组曾被底栏遮挡，按实际行高调整估计和上下滚动留白。以 elementFromPoint 验证第 50、51 组真实命中。
+- integrated/l6.unit 58/58。l6.orig 为原 test:mapping-compare，l6.mock 为增加 --continuous-lists 的双版本 Provider 用例，均退出 0。五类各 51 组，切栏不重建其他列，保留双侧相机。验证第 50 组超预算的失败归属与 JSONL，第 51 组在两侧分别定位 2 和 3 个根。截图 integrated/dc_runs/phase5_mapping_compare/mapping-node-ttwutT/mapping-list-tail.png。
