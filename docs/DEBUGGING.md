@@ -251,6 +251,16 @@ node --test tests/unit/workspace_mount_capture.test.js tests/unit/canvas-resize-
 node --test tests/unit/history_commit_migration.test.js tests/unit/navigation_candidates.test.js tests/unit/view-history-transaction.test.js
 ```
 
+### bus-signal-identity
+
+用 [A](../tests/fixtures/multibit/identity_a.v) 从加法器沿 Split 到 Join 复现。先查完整图，再查投影和 Inspector，最后检查复制与定位。
+
+1. 位号或补位错误时查 `netlist/connection_resolver.js` 的赋值对齐和 `signalConnections` 的区间证据。B 的低四位在 8 位源上对应位置 4–7。C 的无关声明不应受损坏别名影响。按所选范围检查 `analysis/folded_attribute_coverage.js` 和日志中的 `netlist.inspector.attributes`。
+2. 声明存在但仍见 `Display segment` 时，对照 `domains/netlist/bus_terminal_ranges.js`、`bus_signal_identity.js` 和 `app/netlist_object_inspection.js`。A 应依次复制 `sum[7:0]`、`y[7:4]`、`y[7:0]`。别将下游切片、匿名拼接或接点键作上游声明。查询失败时核对 `netlist.bus-trunk-mapping-unavailable` 与保留的显示端点。
+3. 复制后高亮错误时查 `domains/netlist/signal_edge_lookup.js`、`graph_object_refs.js` 以及 `app/view_navigation_import.js`。查 A 的低半段只能带出对应分支和相邻主干。换侧、换图或切到 Bits 后，复核物理成员、当前实例和回执。远程过期应拒绝，不能放宽物理网校验。
+
+运行 `node --test tests/unit/bus_*.test.js tests/unit/inspector_graph_index.test.js`、`npm run test:bus-identity-browser` 和 `npm run test:multibit-browser`。更多对照见[分阶段记录](plans/bus_signal_identity_and_attributes_refactor_2026_12.md)。
+
 ### fanout-inspection
 
 父层链接、位序或同名对象定位异常时，检查 `inspector_parent_bindings.js`、`inspector_connection_scope.js`、`compare_pin_hierarchy.js` 和 `inspection_targets.js`。按文档版本、侧别、根模块和实例路径核对来源与目标。运行 `inspector_parent_connections.test.js`、`inspector_connection_scope.test.js` 和 `tests/e2e/inspector_parent_connections_e2e.mjs`。映射失败查 `netlist.inspector.parent`，Compare 跳转失败查 `navigation.hierarchy.connection` 的任务与原异常。
@@ -294,7 +304,7 @@ npm run test:process-log
 | workspace-worker | `src/domains/netlist/workspace_compute_runtime.js` | `createWorkspaceComputeRuntime` | `tests/unit/workspace_compute_worker.test.js` |
 | workspace-worker | `src/domains/netlist/workspace_compute_worker.js` | `installWorkspaceComputeWorker` | `tests/unit/workspace_compute_worker.test.js` |
 | workspace-worker | `src/foundation/worker_request.js` | `requestWorker` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js`, `tests/unit/workspace_compute_worker.test.js`, `tests/unit/worker_reply_chunks.test.js` |
-| workspace-worker | `src/foundation/worker_reply_chunks.js` | `workerReplyChunks` | `tests/unit/worker_reply_chunks.test.js`, `tests/unit/workspace_compute_worker.test.js` |
+| workspace-worker | `src/foundation/worker_reply_chunks.js` | `workerMessageChunks` | `tests/unit/worker_reply_chunks.test.js`, `tests/unit/workspace_compute_worker.test.js` |
 | workspace-worker | `src/foundation/worker_error.js` | `restoreWorkerError` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js` |
 | workspace-worker | `src/app/compareWorkspace.js` | `buildWorkerCompareSide` | `tests/unit/compare-workspace.test.js`, `tests/unit/compare_view_candidate.test.js`, `tests/unit/legacy_join_placement.test.js` |
 | workspace-worker | `src/ui/show_path_controller.js` | `bindShowPath` | `tests/unit/show_path_reporting.test.js` |
@@ -329,6 +339,10 @@ npm run test:process-log
 | import-lifecycle | `src/ui/quick_input_controller.js` | `createQuickInputController` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | render-generation | `src/render/renderGeneration.js` | `createRenderGeneration` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
 | render-generation | `src/app/workspace_render_controller.js` | `createWorkspaceRenderController` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
+| bus-signal-identity | `src/analysis/folded_attribute_coverage.js` | `foldedAttributeCoverage` | `tests/unit/bus_attribute_isolation.test.js`, `tests/unit/bus_attribute_presentation.test.js` |
+| bus-signal-identity | `src/domains/netlist/bus_terminal_ranges.js` | `createResultSpanReader` | `tests/unit/bus_signal_identity.test.js` |
+| bus-signal-identity | `src/domains/netlist/bus_signal_identity.js` | `resolveBusSignalIdentity` | `tests/unit/bus_inspector_identity.test.js`, `tests/unit/bus_identity_remote.test.js` |
+| bus-signal-identity | `src/domains/netlist/graph_object_refs.js` | `queryGraphSignalEdges` | `tests/unit/bus_identity_navigation.test.js` |
 | fanout-inspection | `src/app/netlist_object_inspection.js` | `createNetlistFanoutInspection` | `tests/unit/fanout_hub_inspection.test.js` |
 | history-restore | `src/app/history_controller.js` | `createHistoryController` | `tests/unit/history_commit_migration.test.js` |
 | history-restore | `src/app/state_commands_controller.js` | `createStateCommandsController` | `tests/unit/history_commit_migration.test.js` |

@@ -2,7 +2,7 @@
 
 ## 2026-12-15 总线信号身份与属性继承实施
 
-按[重构计划](bus_signal_identity_and_attributes_refactor_2026_12.md)依次提交 S0 至 S5。每个阶段检视两轮，修复问题并复验，结果随该阶段记录。正式矩阵和交付验证使用集成版本。
+按[重构计划](bus_signal_identity_and_attributes_refactor_2026_12.md)完成基线、位序与属性隔离、端点身份、Inspector、跨视图定位及交付复核。每阶段两轮检视与修复记录见该计划。正式发布验收和 Windows 快照校验绑定同一候选提交。
 
 ## 2026-12-15 总线信号身份与属性继承调研
 

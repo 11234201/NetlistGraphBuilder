@@ -2,6 +2,8 @@
 
 ## 2026-12-15 总线信号身份与属性继承实施
 
+S1 至 S4 依次修正右端对齐与无关属性失败、声明与端点范围、检查面板与复制、跨视图和只读查询。提交为 `c84f3441`、`6be28b37`、`c80c335c`、`973b0cb7`。S5 对照了 449 个多位端点、实际接线位置、浏览器剪贴板、SVG 导出、会话与旧 Golden。未改动布局引擎、编辑权限或源模型。[集成复核记录](../plans/bus_signal_identity_and_attributes_refactor_2026_12.md#7-集成复核记录)保留性能代价、已知边界及复现位置。
+
 按[分阶段记录](../plans/bus_signal_identity_and_attributes_refactor_2026_12.md)执行。S0 在 `mfs-remote` 的 `/home/wzh/my_code/netlistGraphBuilder/bus_inspection_20261215_xjbE7a8h/refactor` 复验 5 项单测、6 份浏览器输入的 24 个实际鼠标选区，文档相对链接检查通过。超短共享段中心可能命中相邻分支，使用命中测试核对所属线段。阶段日志保留在 `dc_runs/`。
 
 ## 2026-12-15 总线信号身份与属性继承调研

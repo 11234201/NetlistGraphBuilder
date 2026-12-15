@@ -94,9 +94,44 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --json inspect connections 'net
 
 选区回执保留 `net:a[7:4]`，负载查询只包含通往 `hi` 的连接，不包含 `lo`。切换画布上的 `Settings → Display → Connections → Buses / Bits` 后，仍按源信号身份解释该区间；当前命令目录没有单独切换 `Connections` 的 `display` 子命令。Compare 中先确认 A/B 已 Apply，并在上述对象命令中加 `--side A` 或 `--side B`。
 
-返回的 `selection` / `object` 对象也可作为 JSON 引用传回后续命令。引用携带的文档、版本、模块、层次 occurrence 和侧别用于校验所属工作区；切换设计或模块后应重新查询。过期引用返回 `STALE_REFERENCE`，不存在或与当前连接无匹配的范围返回 `OBJECT_NOT_FOUND`；被拒绝的 `selection set` 保留原选区。查询结果按现有连接的重叠区间返回，不能用查询成功替代完整声明范围校验。
+普通源对象回执中的 `selection` / `object` 可作为 JSON 引用传回后续命令。工作台会核对文档、版本、模块、实例路径和侧别。切换设计或模块后应重新查询。过期引用返回 `STALE_REFERENCE`，不存在或与当前连接无匹配的范围返回 `OBJECT_NOT_FOUND`。被拒绝的 `selection set` 保留原选区。查询结果按现有连接的重叠区间返回，不能用查询成功替代完整声明范围校验。
 
 **可以检查区间，不代表可以单独关闭该区间的布线。** `net route <net> <on|off>` 只接受当前完整图中的实际 net。上例的 `a[7:4]` 是可检查的组合区间；执行 `net route 'a[7:4]' off` 会返回 `INVALID_ARGUMENT`，不写入布线覆盖。需要关闭布线时，先从 `inspect connections` 或 Inspector 核对实际 net 名，不要把显示主干的合成 ID 或临时区间当作独立线网。失败回执与日志的检查方法见 [Process Log](09-logging-workflows-and-faq.md#91-浏览器-process-log-与-diagnostics)。
+
+### 只读检查当前选中的总线主干和接点
+
+在 Single 中打开[加法器接 Split 和 Join 的示例](../../tests/fixtures/multibit/identity_a.v)，选择 **Buses**，点击加法器与 Split 之间的主干。保持该选区，在另一终端执行以下命令。示例用 Python 3 从 JSON 回执中取出完整的对象引用。Compare 中先在目标侧点击，并在函数的 `--page p1` 后加 `--side A` 或 `--side B`。
+
+```bash
+inspect_bus_page() {
+  ngb cmd --state-file "$HOME/ngb.state" --page p1 --json "$@"
+}
+page=$(inspect_bus_page inspect connections --group segments --page-number 1)
+printf '%s\n' "$page"
+ref=$(printf '%s\n' "$page" | python3 -c 'import json, sys
+print(json.dumps(json.load(sys.stdin)["result"]["object"]))')
+inspect_bus_page inspect tooltip "$ref"
+inspect_bus_page inspect copy "$ref"
+inspect_bus_page inspect show "$ref" --tab attributes
+inspect_bus_page inspect connections "$ref" --group load --page-number 1
+```
+
+| 在示例中点击的位置 | 默认复制内容 | 分段与属性 |
+|---|---|---|
+| 加法器到 Split 的主干 | `sum[7:0]` | 只有 1 段接线，低四位通往 `y[7:4]`。选区仍覆盖整条 8 位总线，能查到高半段的 `high_only` 注释。 |
+| Join 到输出的主干 | `y[7:0]` | 有 2 段接线，`y[7:4]` 来自加法器，`y[3:0]` 来自 `c`。这里不含 `high_only`。 |
+
+点击接点本体时，`object.kind` 为 `wiring`，默认复制公共端信号。每次改选后重新执行示例，取得新的 `ref`。
+
+| 读取内容 | 如何解释回执 |
+|---|---|
+| 对象和信号 | `result.object` 保留 `id`、`name`、`label`。对当前显示图中的合成主干、接点和共享扇出段，`inspect tooltip` 可返回 `result.signalIdentity`，其中 `title` 和 `kind` 描述信号，`primary` 用 `signalId`、`left`、`right` 标明已证实的声明范围。 |
+| 分段来源 | `signalIdentity.segments` 最多预览 100 段，`segmentCount` 为总数。`--group segments` 专用于当前投影选区，从第 1 页起每页最多 100 段，按 `result.items` 和 `result.total` 读取。原有 `driver`、`load` 等连接行独立分页。 |
+| 接线位置 | `width` 是段宽。若有 `position`，它表示从零开始的接线位置。实际位号看 `source`、`target` 中可用的范围。 |
+| 复制 | `inspect copy` 默认返回 `copyName`，加 `--clipboard` 才请求写入浏览器剪贴板。要取原始对象字段，可在传回的对象中添加 `"field":"id"`，也支持 `name`、`label`。 |
+| 无单一信号 | `primary` 为 `null` 时，`inspect show` 和逻辑连接查询返回 `AMBIGUOUS_OBJECT`，可先读分段。若 `copyExpression` 为 `true`，复制的是表达式，不能拿它当网名定位。无可复制内容时默认复制也会返回 `AMBIGUOUS_OBJECT`。 |
+
+**带 `projectionId` 的对象仅供当前图、当前选区只读检查。** 切换选区、重建图、变更文档版本、模块、实例路径或侧别后，旧引用会返回 `STALE_REFERENCE`，应重新选择并读取。普通源对象仍按原规则查询。仅由选区证明的折叠信号可在该选区内用复制名回查，例如 `inspect show 'net:sum[7:0]'`。显示对象引用不会授予 `selection set`、`focus add` 或 `net route` 权限。此入口不适用于 Live Provider 跟踪、层次总览和跨层路径。
 
 ### 层次总览、渲染后端与跨层路径
 
@@ -359,7 +394,7 @@ Live Provider 选区另带可选 `sourceScope`：`documentId/designId/sourceRevi
 Tcl 和 Python 客户端共用 `GET /api/workbench/events?topics=selection,revision,page,job` 订阅选区、页面和任务事件。请求必须来自回环地址，
 使用现有配对凭证 `Authorization: Bearer …`，浏览器 Origin 必须匹配本服务。
 令牌不放在 URL、state 或日志中。断线重连用 `Last-Event-ID` 补发最近 128 条已发布事件；
-没有订阅者时不采集选区，长时间断线应另用 `selection get` 查询当前状态。
+没有订阅者时不采集选区。长时间断线后，普通源对象用 `selection get` 查询当前状态。若选中的是总线投影主干或接点，可用 [`inspect connections --group segments`](#只读检查当前选中的总线主干和接点) 重新读取当前选区。
 Live Provider 的版本变更通过独立的 `/api/provider/events` 接收。
 
 `OnSelection` 依赖 `StartGui` 缓存的会话凭证。仅用 `Connect` 打开的 state 不包含该凭证，

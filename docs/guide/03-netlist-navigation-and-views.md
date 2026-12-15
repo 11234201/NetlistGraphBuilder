@@ -74,7 +74,17 @@
 
 在 `Inspector → Connections` 选中整段总线后，每行信号链接只选中该行覆盖的范围。例如选中 `a[7:0]` 后，接收端使用 `{a[7:6],a[2:1]}`，可分别追踪这两段。点击具体引脚位时，状态栏会注明逻辑位号和对应的共用引脚。开启 `Show aliases` 可查看中间的赋值节点。
 
-点击 Join 输出主干时，`Display segment` 只列出两端的显示对象。沿 `Expression drivers` 可分别追踪各区间的算子，展开 `Pin mapping` 查看接点引脚。若 Split 的一个抽头连到多个 Join，用按钮中的接收实例与引脚区分目的地。
+**从运算结果追到拼接输出**　例如 `assign sum=a+b`，再把 `sum[3:0]` 和 `c[3:0]` 拼成 `y[7:0]`。隐藏赋值别名时，依次点击三段线。
+
+| 点击位置 | 标题和复制结果 | 怎么核对 |
+|---|---|---|
+| 加法器到 Split | `sum[7:0]` | 在 Attributes 查看声明范围和加法表达式 |
+| Split 到 Join 的上半段 | `y[7:4]` | 在 Connections 的 Signal sources 查看 `sum[3:0]` 对应的目的位 |
+| Join 输出 | `y[7:0]` | 高半段来自求和，低半段来自 c。表达式的 Applies to 只覆盖 `y[7:4]` |
+
+点 Split 或 Join 本体可查公共端与各抽头的对应关系。展开 `Pin mapping` 查看引脚，沿 `Expression drivers` 返回运算单元。同一抽头接到多个 Join 时，用接收实例和引脚区分去向。声明注释按所选位段列出，另列补位、驱动冲突及缺驱动的范围。
+
+复制信号后可在同一模块搜索。搜索 `sum[3:0]` 会找到上半段分支，低半段 c 不会被选中。切换到 Bits 后，只有公共端可见、没有实际接线的范围会取消选择。若引脚直接接 `{a, b}` 且没有共同声明，`Copy expression` 复制表达式。仅有显示端点证据时保留 `Display segment`，没有可复制的唯一信号。
 
 在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`：
 
