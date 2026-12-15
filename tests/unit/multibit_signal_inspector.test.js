@@ -167,8 +167,12 @@ test("Join and Split selections report actual signals without replacing navigati
     readGraph: () => full, readDisplayGraph: () => display, readDetails: () => details,
     readOptions: () => ({}), onSelection() {}, logBusTrunkInspectionFailure: assert.fail
   });
-  for (const [kind, expected] of [["join", /\{a\[7:6\], a\[2:1\]\}.*4 bits/], ["split", /a \[7:0\].*8 bits/]]) {
+  for (const [kind, expected] of [["join", /\{a\[7:6\], a\[2:1\]\}.*4 bits/], ["split", /a\[7:0\].*8 bits/]]) {
     const trunk = display.edges.find(edge => edge.syntheticNet && edge.net.startsWith("bus-" + kind));
+    if (kind === "split") {
+      assert.equal(trunk.label, "a[7:0]");
+      assert.deepEqual(trunk.logicalSignalRange, { signalId: "a", left: 7, right: 0 });
+    } else assert.equal(trunk.logicalSignalRange, undefined);
     inspect(trunk.net);
     assert.match(attributes(details.innerHTML), expected);
     assert.doesNotMatch(attributes(details.innerHTML), /bus-(split|join):/);

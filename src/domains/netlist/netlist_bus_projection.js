@@ -4,10 +4,11 @@ import { getNetGroupKey } from "../../layout/layoutTopology.js";
 import { DEFAULT_MAXIMUM_MATERIALIZED_BITS, getConnectionSourceReferences, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
 import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
+import { busRange, createInputSpanReader, createResultSpanReader, sliceBusSpan as sliceSourceSpan } from "./bus_terminal_ranges.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 14;
+export const NETLIST_BUS_PROJECTION_VERSION = 15;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -178,6 +179,7 @@ export function projectForeignTerminalJoins(graph, fullGraph = graph) {
   if (!conflicts.length) return graph;
 
   const byNode = new Map(graph.nodes.map(node => [node.id, node]));
+  const readInput = createInputSpanReader(fullGraph);
   const resolveTrunkNet = createBusTrunkNameResolver(fullGraph, graph);
   const changes = new Map(), joins = [], trunks = [];
   const displayEdgeIds = Object.fromEntries(Object.entries(graph.busProjection?.displayEdgeIds || {})
@@ -194,6 +196,7 @@ export function projectForeignTerminalJoins(graph, fullGraph = graph) {
     const portWidth = target?.portDescriptors?.find(port => port.pin === pin)?.busWidth;
     const widths = sorted.map(branchWidth);
     const width = validWidth(endpointWidth) || validWidth(portWidth) || widths.reduce((largest, current) => Math.max(largest, current), 1);
+    const primary = readInput(target, pin, width, null);
     const commonNet = resolveTrunkNet(trunkId);
     const taps = sorted.map((edge, index) => {
       const branchPin = String(index + 1);
@@ -212,7 +215,8 @@ export function projectForeignTerminalJoins(graph, fullGraph = graph) {
       busAdapter: { nodeId, pin, commonPin: "out", commonNet, taps },
       ref: { name: id, displayName: "Join", ...(occurrencePath?.length ? { occurrencePath } : {}) } });
     trunks.push({ id: trunkId, source: id, sourcePin: "out", target: nodeId, targetPin: pin,
-      net: commonNet, syntheticNet: true, label: `${width} bit`, busWidth: width,
+      net: commonNet, syntheticNet: true, label: primary ? formatBusRange(primary) : `${width} bit`, busWidth: width,
+      ...(primary && { logicalSignalRange: busRange(primary) }),
       logicalEdgeIds: [...new Set(sorted.flatMap(edge => edge.logicalEdgeIds || [edge.id]))].sort(compare),
       busAdapterNodeId: id });
   }
@@ -318,7 +322,7 @@ function createBusEdge(run) {
 
 function formatBusRange({ rootDisplayName, rootName, left, right }) {
   const name = rootDisplayName || rootName || "";
-  return `${name}${name.startsWith("\\") ? " " : ""}[${left}:${right}]`;
+  return `${name}${name.startsWith("\\") ? " " : ""}${formatTapRange({ left, right })}`;
 }
 
 function sequenceStep(run, field) {
@@ -450,6 +454,7 @@ function terminalWidths(nodesByDisplayId, inputCandidates) {
 
 function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focused, unroutedNets, remainingSplitBits }) {
   const originalEdgeCount = edges.length;
+  const readInput = createInputSpanReader(fullGraph);
   let resolveTrunkNet, readOutputSpan, readSplitLoads;
   let omittedSplitAdapters = 0, unverifiedSplits = 0;
   const inputCandidates = new Set();
@@ -554,7 +559,13 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
     const sourcePort = split && sourceNode?.portDescriptors?.find(port => port.pin === pin);
     const endpoints = split && sourceNode?.pinEndpoints
       ? sourceNode.pinEndpoints.filter(endpoint => endpoint.rawPin === (sourcePort?.rawPin || pin)) : [];
-    const labelRange = split ? splitRangeLabeler(sourceNode, sourcePort, endpoints, width, sorted, fullGraph) : null;
+    // Keep the existing wire and route identities. Derive a separate
+    // declaration from the complete terminal before considering visible taps.
+    const span = carrier?.sourceSignalSpan ?? (split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width));
+    const primary = split ? readCarrierSpan(sourceNode, pin, inputSourceSpan, 0, width) || span
+      : readInput(sourceNode, pin, width, span);
+    const labelRange = split && primary ? (start, count) => formatTapRange(sliceSourceSpan(primary, start, count))
+      : split ? splitRangeLabeler(sourceNode, sourcePort, endpoints, width, sorted, fullGraph) : null;
     const hasSourcePosition = edge => split && Number.isSafeInteger(edge.sourceSequencePosition) &&
       edge.sourceSequencePosition >= 0 && edge.sourceSequencePosition + (edge.busWidth || 1) <= width;
     const groupByPosition = split && sorted.every(hasSourcePosition);
@@ -599,6 +610,10 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
         continue;
       }
       const { signalSpan: span } = edge;
+      if (hasSourcePosition(edge) && primary) {
+        const selected = sliceSourceSpan(primary, slot.position, slot.width);
+        if (selected) for (const branch of slot.branches) branch.sourceSignalSpan = selected;
+      }
       const signalRangeLabel = formatTapRange(span);
       for (const branch of slot.branches) if (branch.signalSpan?.width > 1 && formatTapRange(branch.signalSpan)) {
         branch.routingNet ??= branch.net;
@@ -630,7 +645,6 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
       }
     }
     const trunkId = `${id}:trunk`;
-    const span = carrier?.sourceSignalSpan ?? (split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width));
     const syntheticNet = !split || !span;
     const projectedNet = (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(trunkId);
     const commonNet = syntheticNet ? projectedNet : `${span.signalId}[${span.left}:${span.right}]`;
@@ -647,8 +661,8 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
       net: commonNet,
       ...(carrier || (syntheticNet ? { syntheticNet: true } : { routingNet: projectedNet })),
-      ...(syntheticNet && span?.signalId ? { logicalSignalRange: { signalId: span.signalId, left: span.left, right: span.right } } : {}),
-      label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds, busAdapterNodeId: id
+      ...(primary && { logicalSignalRange: busRange(primary) }),
+      label: primary ? formatBusRange(primary) : `${width} bit`, busWidth: width, logicalEdgeIds, busAdapterNodeId: id
     });
   }
 }
@@ -765,15 +779,9 @@ function makeWholePortCarrier(span, routingNet) {
   };
 }
 
-function sliceSourceSpan(span, position, width) {
-  if (!span || !Number.isSafeInteger(position) || position < 0 || position + width > span.width) return null;
-  const step = Math.sign(span.right - span.left);
-  const left = span.left + step * position;
-  return { ...span, left, right: left + step * (width - 1), width };
-}
-
 function createOutputSpanReader(graph) {
   const facts = graph.signalConnections;
+  const readResult = createResultSpanReader(graph);
   const rootById = new Map(Object.entries(facts?.signalIds || {}).map(([root, id]) => [id, root]));
   const indexes = new Map(), displayNamesByTerminal = new Map();
   let byTerminal, compactDisplayNames;
@@ -791,7 +799,7 @@ function createOutputSpanReader(graph) {
     if (!rootName) return null;
     const displayName = compact ? (compactDisplayNames ??= collectCompactDisplayNames(graph.edges)).get(node.id)
       : readOutputDisplayName(node, rawPin, rootName);
-    return { signalId, rootName, rootDisplayName: displayName || rootName, left, right, width };
+    return readResult(node, { signalId, rootName, rootDisplayName: displayName || rootName, left, right, width }, position, width);
   };
 
   function readOutputDisplayName(node, pin, rootName) {
@@ -928,7 +936,7 @@ function joinTrunkSpan(branches, width) {
           span.width !== Math.abs(span.right - span.left) + 1) return null;
       next = span.right + step;
     }
-    return { ...first, right: last.right };
+    return { ...first, right: last.right, width };
   }
   return null;
 }

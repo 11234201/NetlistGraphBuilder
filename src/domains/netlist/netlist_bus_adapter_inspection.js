@@ -24,7 +24,10 @@ export function inspectNetlistBusAdapter(graph, node) {
   const portRange = ["input", "output"].includes(terminal?.kind) ? terminal.ref?.range : null;
   const formalRange = terminal?.portDescriptors?.find(port => port.pin === adapter.pin)?.formalRange;
   // When the instance connection resizes the bus, its actual lanes are not the formal pin's whole range.
-  const range = scalar ? null : portRange || (formalRange?.width === node.busWidth ? formalRange :
+  const selected = trunk?.logicalSignalRange;
+  const commonRange = selected && Math.abs(selected.left - selected.right) + 1 === node.busWidth
+    ? { msb: selected.left, lsb: selected.right, width: node.busWidth } : null;
+  const range = scalar ? null : commonRange || portRange || (formalRange?.width === node.busWidth ? formalRange :
     { msb: node.busWidth - 1, lsb: 0, width: node.busWidth });
   const terminalBits = scalar ? scalarTerminalBitRange(terminal, adapter.pin) : null;
   const scalarBits = scalar ? adapter.taps.map(tap => terminalBits || scalarBitRange(graph, edgeByPin.get(tap.pin)?.[0])) : [];

@@ -125,10 +125,12 @@ diagnostics  受影响的来源或位置、部分结果原因、预算摘要
 
 ### S2　给主干、分支和接点补齐身份（大，依赖 S1）
 
-- [ ] 统一 [expression_graph.js](../../src/netlist/expression_graph.js)、[signal_inspection.js](../../src/analysis/signal_inspection.js) 与总线投影的输出命名依据。根赋值目标必须能从结构映射验证。为无注释向量提供按需查询声明的接口，优先使用当前模块与参数环境已有数据。不得复制整份 AST、完整属性数组或长表达式到每条边。
-- [ ] [netlist_bus_projection.js](../../src/domains/netlist/netlist_bus_projection.js) 复用源端与接收端索引。覆盖普通 Split、全宽旁路、共享分支、Join、外来物理树 Join 和重复源位置。补齐可证范围及分段引用，保留 `syntheticNet`、原 `net`、`routingNet`、逻辑边对应表和接点选择 ID 的独立职责。只为命名增加的证据不改变路由组，不给合成边强填 `signalSpan`。
-- [ ] 按原端口和声明方向修改抽头、空位及别名标签的生成。复用 [Split 槽位逻辑](../../src/domains/netlist/netlist_split_slots.js)，让全图决定未使用与视图外的区别。Whole 已隐藏的缺驱动位仍留在完整逻辑图。同步核对 [moduleWorkspace](../../src/app/moduleWorkspace.js) 与 [netlist_feature](../../src/domains/netlist/netlist_feature.js) 的产品和直接调用路径。
-- [ ] 用结果来源和端点身份校验 [Scene](../../src/domains/netlist/netlist_scene.js) 共享线段、单成员段、回退几何的标签与可访问名称。完整物理树与旧几何的交叉画法保持原策略。确认在测量前确定影响几何的标签。
+**实施与复验**　[端点范围](../../src/domains/netlist/bus_terminal_ranges.js)依据结构化左值、折叠证据和实际引脚接线恢复声明。第一轮统一主干及端口写法，补充非零下标、升序、转义名与父层匿名拼接。第二轮发现仅按赋值 ID 判定折叠不足以排除缺段，改为检查有序位置和两端完整范围，并给匿名运算结果独立标记。表达式图版本升至 5，投影升至 15。498 项聚焦和布局测试通过，SVG / Canvas 的 Single / Compare 共享段命中通过。三阶段 449 个端点均可对应，8 条引用补齐，60 条拼接均未冒用单一名称，106 条原有 Join 范围和全部抽头顺序保持。
+
+- [x] 统一 [expression_graph.js](../../src/netlist/expression_graph.js)、[signal_inspection.js](../../src/analysis/signal_inspection.js) 与总线投影的输出命名依据。根赋值目标必须能从结构映射验证。为无注释向量提供按需查询声明的接口，优先使用当前模块与参数环境已有数据。不得复制整份 AST、完整属性数组或长表达式到每条边。
+- [x] [netlist_bus_projection.js](../../src/domains/netlist/netlist_bus_projection.js) 复用源端与接收端索引。覆盖普通 Split、全宽旁路、共享分支、Join、外来物理树 Join 和重复源位置。补齐可证范围及分段引用，保留 `syntheticNet`、原 `net`、`routingNet`、逻辑边对应表和接点选择 ID 的独立职责。只为命名增加的证据不改变路由组，不给合成边强填 `signalSpan`。
+- [x] 按原端口和声明方向修改抽头、空位及别名标签的生成。复用 [Split 槽位逻辑](../../src/domains/netlist/netlist_split_slots.js)，让全图决定未使用与视图外的区别。Whole 已隐藏的缺驱动位仍留在完整逻辑图。同步核对 [moduleWorkspace](../../src/app/moduleWorkspace.js) 与 [netlist_feature](../../src/domains/netlist/netlist_feature.js) 的产品和直接调用路径。
+- [x] 用结果来源和端点身份校验 [Scene](../../src/domains/netlist/netlist_scene.js) 共享线段、单成员段、回退几何的标签与可访问名称。完整物理树与旧几何的交叉画法保持原策略。确认在测量前确定影响几何的标签。
 
 **通过条件**　A、D 的源干都显示 `sum[7:0]`。无关扇出、不同下游名字、语句和数组重排不会改变它。8 个真实引用端点逐个给出原名及正确范围。60 个拼接端点逐个保留实参次序和来源，不以统一命名率判定通过。仅在来源充分时给现有 106 个有范围 Join 升级主身份，反例不得误命名。重点覆盖 [投影](../../tests/unit/multibit_bus_projection.test.js)、[共享干线](../../tests/unit/multibit_shared_alias_carrier.test.js)、[Focused 投影](../../tests/unit/multibit_bus_focused_projection.test.js)与[表达式标签](../../tests/unit/multibit_expression_labels.test.js)。
 

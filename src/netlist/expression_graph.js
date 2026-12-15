@@ -5,7 +5,7 @@ import { isWritableSignalSequence } from "./connection_sequences.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
 export const EXPRESSION_GRAPH_LIMITS = Object.freeze({ maximumOperators: 20000, maximumSourceText: 1000 });
-export const EXPRESSION_GRAPH_VERSION = 4;
+export const EXPRESSION_GRAPH_VERSION = 5;
 
 export function expressionCellSemantics(cell) {
   const pinDirections = Object.fromEntries(cell.expressionOperator.ports.map((port) => [port.name,
@@ -109,7 +109,9 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     }
     const owner = { kind: "assign", span: assign.span, text: assign.syntax?.rhs, label: assign.syntax?.lhs || "assign",
       identity: assign.alwaysSource?.groupId ? ["always", assign.alwaysSource.structuralId, targetIdentity(lhs)] : ["assign", targetIdentity(lhs)],
-      connectionWidth: lhs.width, targetRange: lhs.range, alwaysSource: assign.alwaysSource };
+      connectionWidth: lhs.width, targetRange: lhs.range, alwaysSource: assign.alwaysSource,
+      resultTarget: lhs.kind === "reference" ? { rootName: lhs.rootName, rootDisplayName: lhs.rootDisplayName,
+        left: lhs.left, right: lhs.right, width: lhs.width } : null };
     const lowered = lower(owner, assign.rhsConnection);
     if (!lowered) return false;
     const rhs = lowered.connection;
@@ -190,10 +192,11 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     // Groups pass through the same reference. A nested, sliced or resized
     // result must keep its own identity rather than inherit the destination.
     const last = cells.at(-1);
-    if (owner.kind === "assign" && last?.pins.at(-1).connection === result &&
+    if (owner.kind === "assign" && owner.resultTarget && last?.pins.at(-1).connection === result &&
         last.expressionOperator.evaluationWidth === owner.connectionWidth) {
       const { source } = last.expressionOperator;
       source.directAssignment = true;
+      source.resultTarget = owner.resultTarget;
       if (owner.targetRange) source.targetRange = owner.targetRange;
     }
     generatedCells.push(...cells);
@@ -243,7 +246,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
         semanticProfileId: "verilog.integral-expression.v1", ports, source, diagnostics: [] };
       cells.push({ type: node.family, typeDisplayName: node.family, instance, instanceDisplayName: owner.label,
         pins, span: node.span, expressionOperator: operatorInfo, declarationOccurrence: source });
-      nets.push({ name, displayName: output.displayName, declaredKind: "wire", signed: node.evaluationSigned,
+      nets.push({ name, displayName: output.displayName, declaredKind: "wire", signed: node.evaluationSigned, expressionResult: true,
         ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
       return output;
     }
@@ -251,7 +254,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     function lowerAssignmentContext(node, rhs) {
       const width = node.selfWidth, name = `${readNames().prefix}/context/${site}/${node.path}`;
       const span = node.span, target = expressionNetReference(name, span), displayName = target.displayName;
-      nets.push({ name, displayName, declaredKind: "wire", signed: node.signed,
+      nets.push({ name, displayName, declaredKind: "wire", signed: node.signed, expressionResult: true,
         ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
       assigns.push({ lhs: name, lhsDisplayName: displayName, rhs: rhs.name || owner.text,
         lhsConnection: target, rhsConnection: rhs, span, expressionWiring: true });
@@ -264,7 +267,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     if (!Number.isSafeInteger(width) || width === info.evaluationWidth) return connection;
     const name = `${readNames().prefix}/input/${site}`;
     const target = expressionNetReference(name, owner.span);
-    generatedNets.push({ name, displayName: target.displayName, declaredKind: "wire", signed: info.evaluationSigned,
+    generatedNets.push({ name, displayName: target.displayName, declaredKind: "wire", signed: info.evaluationSigned, expressionResult: true,
       ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
     generatedAssigns.push({ lhs: name, lhsDisplayName: target.displayName, rhs: connection.name || owner.text,
       lhsConnection: target, rhsConnection: connection, span: owner.span, expressionWiring: true, inputConversion: true });

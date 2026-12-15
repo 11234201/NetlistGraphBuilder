@@ -117,13 +117,17 @@ export function createGraphSignalConnections(module, resolver) {
       }
       const { conflicts, truncated } = findOverlappingDrivers(drivers, aliases, wiring);
       if (truncated) report("connection-interval-incomplete", "drive-conflict-budget");
-      const signalRanges = new Map();
+      const signalRanges = new Map(), declarations = new Map();
       for (const [name, id] of signalIds) {
         const range = resolver.getDeclarationRange(name);
-        if (range?.width > 1) signalRanges.set(id, { msb: range.msb, lsb: range.lsb, width: range.width });
+        if (range?.width > 1) {
+          signalRanges.set(id, { msb: range.msb, lsb: range.lsb, width: range.width });
+          const declaration = resolver.getSignalDeclaration(name);
+          if (declaration) declarations.set(id, declaration);
+        }
       }
       return { drivers, loads, aliases, wiring, conflicts, signalIds: Object.fromEntries(signalIds),
-        signalRanges: Object.fromEntries(signalRanges), diagnostics };
+        signalRanges: Object.fromEntries(signalRanges), declarations: Object.fromEntries(declarations), diagnostics };
     }
   };
 }

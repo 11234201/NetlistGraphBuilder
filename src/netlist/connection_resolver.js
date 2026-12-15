@@ -459,6 +459,14 @@ export function createModuleConnectionResolver(module, options = {}) {
     getSignalId: netKey,
     hasTruncatedAssignRead: name => truncatedAssignSources.has(name),
     getDeclarationRange: name => declarations.get(name)?.range,
+    getSignalDeclaration(name) {
+      const declaration = declarations.get(name);
+      if (!declaration) return null;
+      const { displayName, signed, span, escaped } = declaration;
+      return { name, displayName: displayName || name, signed: signed === true,
+        ...(declaration.expressionResult && { expressionResult: true }),
+        ...(escaped && { escaped: true }), ...(span && { span }) };
+    },
     getNamedLogicLiteral,
     parameterEnvironment,
     getExpressionSequence(expression) {

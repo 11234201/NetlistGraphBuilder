@@ -71,7 +71,9 @@ export function inspectPinSignals(graph, node, endpoints) {
     if (range) name = rangedName(name, range.msb, range.lsb);
     const source = node.operatorInfo?.source;
     if (result && source?.directAssignment && source.target) {
-      name = portSignal(source.target, source.targetRange)?.name || source.target;
+      const target = source.resultTarget;
+      name = target?.width > 1 ? rangedName(target.rootDisplayName || target.rootName, target.left, target.right)
+        : portSignal(source.target, source.targetRange)?.name || source.target;
     }
     return { pin: pinName, rawPin: pin.pin, direction, name, width };
   });
