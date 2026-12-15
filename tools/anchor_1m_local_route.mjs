@@ -166,7 +166,7 @@ export function localRouteProbe() {
 export function newJoinCounts() {
   return { calls: 0, candidates: 0, selected: 0, incidentRejected: 0, invalidated: 0, positioned: 0,
     budgetRejected: 0, declinedEdges: 0, missingEndpoints: 0, routeCalls: 0, adopted: 0,
-    discardedCalls: 0, fallback: 0, unchanged: 0 };
+    reusedEdges: 0, qualityRejected: 0, retainedBatch: 0, discardedCalls: 0, fallback: 0, unchanged: 0 };
 }
 
 // Summing per kind and summing per edge group floating-point terms differently.
@@ -180,7 +180,7 @@ export function checkJoin(row) {
       row.selected + row.incidentRejected > row.candidates || row.fallback + row.adopted > row.calls ||
       Boolean(row.selected) !== Boolean(row.fallback + row.adopted) ||
       row.budgetRejected > row.positioned || row.discardedCalls > row.routeCalls ||
-      row.invalidated !== row.declinedEdges + row.missingEndpoints + row.routeCalls ||
+      row.invalidated !== row.declinedEdges + row.missingEndpoints + row.routeCalls + row.reusedEdges ||
       row.routeCalls !== (row.local?.calls ?? 0)) throw new Error("Incomplete Join routing measurement");
   if (!row.routeCalls) return;
   const { choiceSha, byKind, counts, slow, calls, ms, unroutable, maxGenerated } = row.local;

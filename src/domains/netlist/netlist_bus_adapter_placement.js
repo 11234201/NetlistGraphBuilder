@@ -27,8 +27,13 @@ export function placeNetlistBusJoins(graph, options = {}) {
   if (ordered.length === 0) return apply(nodePositions);
   const targets = new Map(graph.edges.map(edge => [edge.id, edge]));
   const pitch = layoutPolicy?.spacing?.cellPinPitch;
+  const moved = new Set(), resized = new Set();
   const nodes = graph.nodes.map(node => {
     const position = nodePositions.get(node.id), size = nodeSizes.get(node.id);
+    if (position && (position.x !== node.x || position.y !== node.y)) moved.add(node.id);
+    if (size && ((size.width ?? node.width) !== node.width || (size.height ?? node.height) !== node.height)) {
+      resized.add(node.id);
+    }
     return position || size ? getNodeOverrideGeometry(node, position, size, pitch) : node;
   });
   const byId = new Map(nodes.map(node => [node.id, node]));
@@ -44,7 +49,10 @@ export function placeNetlistBusJoins(graph, options = {}) {
     const target = byId.get(trunk?.target);
     if (!target || trunk.source !== join.id || target.id !== join.busAdapter.nodeId) continue;
     const current = byId.get(join.id);
-    const candidatePosition = candidateJoinPosition(current, target, trunk);
+    const resize = resized.has(target.id) || resized.has(join.id);
+    // Replayed coordinates equal to the automatic geometry are a no-op.
+    if (!initial && !resize && !moved.has(target.id)) continue;
+    const candidatePosition = candidateJoinPosition(current, target, trunk, !initial && !resize);
     if (!candidatePosition) continue;
     const position = normalizeNodePosition(candidatePosition);
     // An automatic artifact restored for a legacy camera retains its Join
@@ -61,6 +69,7 @@ export function placeNetlistBusJoins(graph, options = {}) {
   options.signal?.throwIfAborted();
   const candidate = applyPositionedOverrides(graph, { ...options, nodePositions: candidatePositions, nodeSizes,
     validate: true, expandNetGroups: initial ? false : options.expandNetGroups,
+    preserveRouteQuality: initial && !nodePositions.size && !nodeSizes.size,
     maximumRerouteEdges: MAXIMUM_JOIN_REROUTE_EDGES });
   if (candidate?.layoutStatus !== "routed") return apply(nodePositions);
   if (!initial) return candidate;
@@ -68,13 +77,21 @@ export function placeNetlistBusJoins(graph, options = {}) {
   return automatic;
 }
 
-function candidateJoinPosition(join, target, trunk) {
+function candidateJoinPosition(join, target, trunk, followTranslation) {
   const port = getPort(target, trunk.targetPin, "target");
   if (!port) return null;
   const source = getConnectionPoint(join, trunk.sourcePin, "source");
   const end = getConnectionPoint(target, trunk.targetPin, "target");
   const vertical = port.side === "top" || port.side === "bottom";
   if (port.side !== "left" && !vertical) return null;
+  // A quality veto can leave a longer straight trunk. Dragging its consumer
+  // should translate that Join too, without jumping back to the vetoed gap.
+  if (followTranslation && !vertical && trunk.points?.length === 2) {
+    const [start, previous] = trunk.points;
+    if (start.y === previous.y && previous.x - start.x > JOIN_TERMINAL_GAP) {
+      return { x: join.x + (end.x - previous.x), y: join.y + (end.y - previous.y) };
+    }
+  }
   const dx = vertical ? JOIN_TERMINAL_GAP / 2 : JOIN_TERMINAL_GAP;
   const dy = vertical ? (JOIN_TERMINAL_GAP + join.height / 2) * (port.side === "top" ? -1 : 1) : 0;
   const approachGap = port.side === "top" ? end.y - source.y

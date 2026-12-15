@@ -671,13 +671,15 @@ function __placeJoins(graph, options = {}) {`);
       before("candidatePositions.set(join.id, position);", "__details.count('selected');");
       replace("if (incidentEdgeCount + incidentEdges > MAXIMUM_JOIN_REROUTE_EDGES) continue;",
         "if (incidentEdgeCount + incidentEdges > MAXIMUM_JOIN_REROUTE_EDGES) { __details.count('incidentRejected'); continue; }");
-      before("const candidate = applyPositionedOverrides(", "const __prior = __details.routeCount();");
+      before("const candidate = applyPositionedOverrides(",
+        "const __prior = __details.routeCount(), __batch = __details.retainedCount();");
       replace('if (candidate?.layoutStatus !== "routed") return apply(nodePositions);',
         `if (candidate?.layoutStatus !== "routed") {
           __details.count("fallback");
           __details.count("discardedCalls", __details.routeCount() - __prior);
           return apply(nodePositions);
         }
+        if (__details.retainedCount() > __batch) __details.count("discardedCalls", __details.routeCount() - __prior);
         __details.count("adopted");`);
       break;
     case "positionedRouting.js":
@@ -690,13 +692,15 @@ function __placeJoins(graph, options = {}) {`);
           __details.count("declinedEdges", rerouteEdgeIds.size);
           return null;
         }`);
-      replace("if (!rerouteEdgeIds.has(edge.id)) {", "let __edgeId; if (!rerouteEdgeIds.has(__edgeId = edge.id)) {");
+      after("const routedById = new Map(translated?.edges);", "__details.count('reusedEdges', routedById.size);");
+      after("!preservesRouteQuality(positionedGraph, result, edgeIds, keys)) {", "__details.count('qualityRejected');");
+      before("const retainedNodes = positionedGraph.nodes.map(", "__details.count('retainedBatch');");
       after("if (!source || !target) {", "__details.count('missingEndpoints');");
       replace("const nodeIndex = createNodeSpatialIndex(nodes);", "const nodeIndex = __details.time('nodeIndexMs', () => createNodeSpatialIndex(nodes));");
       replace("const reservedSegments = new RouteSegmentIndex(", "const reservedSegments = __details.time('reservedIndexMs', () => new RouteSegmentIndex(");
       replace(".flatMap((edge) => getOwnedRouteSegments(edge)));", ".flatMap((edge) => getOwnedRouteSegments(edge))));");
       replace("const route = selectLocalOrthogonalRoute({", "const __routeOptions = {");
-      replace("reservedSegments\n    });", "reservedSegments\n    }; const route = __details.routeEdge(__edgeId, () => selectLocalOrthogonalRoute(__routeOptions));");
+      replace("reservedSegments\n    });", "reservedSegments\n    }; const route = __details.routeEdge(edge.id, () => selectLocalOrthogonalRoute(__routeOptions));");
       replace("const edges = placeWireLabelsIncremental(", "const edges = __details.time('labelsMs', () => placeWireLabelsIncremental(");
       replace("...changedNodes]\n  });", "...changedNodes]\n  }));");
       replace("const wireRoutes = updateWireRoutes(", "const wireRoutes = __details.time('wiresMs', () => updateWireRoutes(");
@@ -877,6 +881,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
     },
     count(name, value = 1) { if (joinActive) sum(data.join, { [name]: value }); },
     routeCount() { return data.join?.routeCalls ?? 0; },
+    retainedCount() { return data.join?.retainedBatch ?? 0; },
     routeEdge(id, fn) {
       if (!joinActive) return fn();
       return local.route(data.join, id, () => this.time("routeMs", fn));

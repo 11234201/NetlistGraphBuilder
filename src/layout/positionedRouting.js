@@ -1,6 +1,8 @@
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "./providerDefaults.js";
 import { getNodeVerticalBounds } from "./localRouteCandidates.js";
 import { selectLocalOrthogonalRoute } from "./localOrthogonalRouter.js";
+import { collectTerminalTranslations } from "./terminal_translations.js";
+import { preservesRouteQuality } from "./routeScoring.js";
 import {
   buildNodePorts,
   computeWorldBoundsWithRoutes,
@@ -14,19 +16,18 @@ import {
 } from "./orthogonalRouting.js";
 import { createNodeSpatialIndex, RouteSegmentIndex } from "./spatialIndex.js";
 import { placeWireLabelsIncremental } from "./wireLabelPlacement.js";
-import { createFanoutPriorityComparator } from "./layoutTopology.js";
+import { createFanoutPriorityComparator, getNetGroupKey } from "./layoutTopology.js";
 import {
   collectRerouteEdgeIds,
   expandRerouteEdgeIdsByNetGroup
 } from "./rerouteInvalidation.js";
 import { updateWireRoutes } from "./wireRoutes.js";
-import { getNetGroupKey } from "./layoutTopology.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
 import { resizeMeasuredPorts } from "./measured_geometry.js";
 import { getGraphBounds } from "../foundation/world_bounds.js";
 
-// An optional candidate may bound its precise invalidated route set. A null
-// result means the budget declined the candidate before local routing began.
+// Optional placements may be declined (null) by the invalidation budget or
+// the route-quality guard. Neither preference applies to explicit edits.
 export function applyPositionedOverrides(positionedGraph, options = {}) {
   // The cached-validation fast path can omit the geometry audit, never the
   // explicit rectangle contract. Checking its four fields is constant work.
@@ -60,22 +61,22 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
   if (rerouteEdgeIds.size > (options.maximumRerouteEdges ?? Infinity)) return null;
   const nodeIndex = createNodeSpatialIndex(nodes);
   const verticalBounds = getNodeVerticalBounds(nodes);
-  const affectedNetGroupKeys = new Set(
-    positionedGraph.edges
-      .filter((edge) => rerouteEdgeIds.has(edge.id))
-      .map((edge) => getNetGroupKey(edge))
-  );
   const reservedSegments = new RouteSegmentIndex(positionedGraph.edges
     .filter((edge) => !rerouteEdgeIds.has(edge.id))
     .flatMap((edge) => getOwnedRouteSegments(edge)));
 
   const compareEdges = createFanoutPriorityComparator(positionedGraph.edges);
-  const routedById = new Map();
-  for (const edge of positionedGraph.edges.toSorted(compareEdges)) {
-    if (!rerouteEdgeIds.has(edge.id)) {
-      routedById.set(edge.id, edge);
-      continue;
-    }
+  const invalidated = positionedGraph.edges.filter(edge => rerouteEdgeIds.has(edge.id)).sort(compareEdges);
+  const affectedNetGroupKeys = new Set(invalidated.map(getNetGroupKey));
+  const guard = options.preserveRouteQuality && positionedGraph.wireRoutes?.length > 0;
+  const translated = guard && !nodeSizes.size && invalidated.length
+    ? collectTerminalTranslations(positionedGraph, { nodeById, changedNodeIds, nodeIndex,
+      reservedSegments, invalidated, affectedNetGroupKeys }) : null;
+  const routedById = new Map(translated?.edges);
+  for (const edge of routedById.values()) reservedSegments.pushUnique(...getOwnedRouteSegments(edge));
+  for (const edge of invalidated) {
+    if (routedById.has(edge.id)) continue;
+    options.signal?.throwIfAborted();
     const source = nodeById.get(edge.source);
     const target = nodeById.get(edge.target);
     if (!source || !target) {
@@ -114,6 +115,31 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
     reservedSegments.pushUnique(...getOwnedRouteSegments({ ...edge, points }));
     routedById.set(edge.id, routedEdge);
   }
+  const finish = (nodes, changedNodeIds, routedById, edgeIds, keys) => {
+    options.signal?.throwIfAborted();
+    const result = finalizeOverrides(positionedGraph, options, {
+      nodes, changedNodeIds, routedById, rerouteEdgeIds: edgeIds, affectedNetGroupKeys: keys, compareEdges, margin
+    });
+    if (guard && result.layoutStatus === "routed" && !preservesRouteQuality(positionedGraph, result, edgeIds, keys)) {
+      return null;
+    }
+    return result;
+  };
+  const candidate = finish(nodes, changedNodeIds, routedById, rerouteEdgeIds, affectedNetGroupKeys);
+  if (candidate?.layoutStatus === "routed" || !translated?.edges.size || translated.edges.size === invalidated.length) {
+    return candidate;
+  }
+  // Retain independent stretches if the mixed batch regressed. Rebuild and
+  // validate once against the original obstacles, without any further search.
+  const retainedNodes = positionedGraph.nodes.map(node => translated.nodeIds.has(node.id) ? nodeById.get(node.id) : node);
+  return finish(retainedNodes, translated.nodeIds, translated.edges, new Set(translated.edges.keys()),
+    new Set([...translated.edges.values()].map(getNetGroupKey)));
+}
+
+function finalizeOverrides(positionedGraph, options, {
+  nodes, changedNodeIds, routedById, rerouteEdgeIds, affectedNetGroupKeys, compareEdges, margin
+}) {
+  const changedNodes = nodes.filter(node => changedNodeIds.has(node.id));
   const routedEdges = positionedGraph.edges.map((edge) => routedById.get(edge.id) || edge);
   const edges = placeWireLabelsIncremental(routedEdges, nodes, {
     compareEdges,

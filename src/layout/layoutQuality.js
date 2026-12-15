@@ -8,6 +8,7 @@ import {
 } from "./orthogonalRouting.js";
 import { RouteSegmentIndex } from "./spatialIndex.js";
 import { buildWireRoutes } from "./wireRoutes.js";
+import { isOuterRoute } from "./routeScoring.js";
 
 export function analyzeLayoutQuality(graph) {
   const routeKinds = {};
@@ -181,12 +182,6 @@ function segmentOrientation(from, to) {
   if (near(from.y, to.y) && !near(from.x, to.x)) return "horizontal";
   if (near(from.x, to.x) && !near(from.y, to.y)) return "vertical";
   return "none";
-}
-
-function isOuterRoute(edge) {
-  return edge.routeStrategy === "outer-lane" ||
-    edge.routeKind === "obstacle-lane" ||
-    edge.routeKind === "top-lane";
 }
 
 function countLayoutConflicts(edges) {

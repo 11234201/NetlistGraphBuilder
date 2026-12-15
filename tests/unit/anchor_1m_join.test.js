@@ -15,6 +15,8 @@ async function exercise(enabled) {
     return { ...module, source: instrumentDetails(url, String(module.source).replaceAll("\r\n", "\n")) };
   } });
   const { routedLegacyJoinCollection, routedLegacyJoinFixture } = await import("./tests/helpers/legacy_join_fixture.js");
+  const { obstructedJoinFixture } = await import("./tests/helpers/join_translation_fixture.js");
+  const { checkJoin } = await import("./tools/anchor_1m_local_route.mjs");
   const { placeNetlistBusJoins } = await import("./src/domains/netlist/netlist_bus_adapter_placement.js");
   const { applyPositionedOverrides } = await import("./src/layout/positionedRouting.js");
   const { buildWireRoutes } = await import("./src/layout/wireRoutes.js");
@@ -24,7 +26,8 @@ async function exercise(enabled) {
   const digest = createHash("sha256");
   const legacy = { initial: true, legacyJoinPlacement: true };
   const zero = { candidates: 0, selected: 0, incidentRejected: 0, invalidated: 0, budgetRejected: 0,
-    declinedEdges: 0, routeCalls: 0, adopted: 0, fallback: 0, unchanged: 0 };
+    declinedEdges: 0, routeCalls: 0, adopted: 0, fallback: 0, unchanged: 0,
+    reusedEdges: 0, qualityRejected: 0, retainedBatch: 0 };
   function run(graph, options, expected) {
     details.reset();
     assert.deepEqual(details.snapshot(), {});
@@ -35,6 +38,7 @@ async function exercise(enabled) {
     assert.equal(result.layoutStatus, "routed");
     const row = details.snapshot().join;
     if (enabled) {
+      checkJoin(row);
       for (const [key, count] of Object.entries({ calls: 1, ...zero, ...expected })) {
         assert.equal(row[key], count, key);
       }
@@ -100,6 +104,10 @@ async function exercise(enabled) {
   assert.deepEqual(source, before);
   run(source, legacy, { candidates: 1, unchanged: 1 });
   run(source, { initial: true }, { candidates: 1, selected: 1, invalidated: 3, routeCalls: 3, adopted: 1 });
+  run(obstructedJoinFixture(30), { initial: true }, { candidates: 1, selected: 1, invalidated: 3,
+    routeCalls: 3, discardedCalls: 3, qualityRejected: 1, fallback: 1, unchanged: 1 });
+  run(obstructedJoinFixture(30, 2), { initial: true }, { candidates: 2, selected: 2, invalidated: 6,
+    routeCalls: 3, discardedCalls: 3, reusedEdges: 3, qualityRejected: 1, retainedBatch: 1, adopted: 1 });
   console.log(digest.digest("hex"));
 }
 
