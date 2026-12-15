@@ -1,6 +1,15 @@
 import { findGraphNetEdges, findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 
+// Inactive modules do not have a graph when the search index is queried.
+// Resolve escaped declarations again once the destination graph exists.
+export function resolveSearchDeclaration(target, graph) {
+  const ids = graph?.signalConnections?.signalIds;
+  const key = target?.declaredName;
+  return key && Object.hasOwn(ids || {}, key) && ids[key] !== target.name
+    ? { ...target, name: ids[key] } : target;
+}
+
 /**
  * Search activation is allowed to change the visible query only when the
  * target is not already present in the positioned canvas graph.  Keep this

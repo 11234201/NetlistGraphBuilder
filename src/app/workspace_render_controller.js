@@ -61,6 +61,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     const workspaceOptions = createSingleWorkspaceInput(state, layoutProvider,
       services.singleViewSession.readQuery(), services.readCellLibrary?.());
     workspaceOptions.legacyJoinPlacement = legacyJoinPlacementForSession(services.singleViewSession.readState());
+    if (options.savedProjectionVersion !== undefined) workspaceOptions.savedProjectionVersion = options.savedProjectionVersion;
     workspaceOptions.showPath = Object.hasOwn(options, "pathCandidate") ? options.pathCandidate : state.showPath;
     if (view) {
       Object.assign(workspaceOptions, view.single, { layoutProvider });

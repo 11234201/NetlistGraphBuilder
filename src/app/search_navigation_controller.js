@@ -1,5 +1,5 @@
 import { getViewportHost } from "../ui/viewport_host.js";
-import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
+import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath, resolveSearchDeclaration } from "./searchLocatePolicy.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
@@ -28,9 +28,16 @@ export function createSearchNavigationController({ state, elements, services, ac
     if (target.kind === "port" && source.ref?.parentName === target.name) {
       const objectRef = services.singleViewSession.objectRefForNode({ ...source,
         ref: { ...source.ref, name: target.name, parentName: undefined } });
-      services.setSelectedNode(source.id, shouldRecord, { objectRef });
+      // The first logical bit may be outside the displayed part of a port.
+      services.setSelectedNode(findGraphNodeById(state.graph, source.id) ? source.id : node.id, shouldRecord, { objectRef });
     } else if (shouldRecord === undefined) services.setSelectedNode(source.id);
     else services.setSelectedNode(source.id, shouldRecord);
+  }
+
+  function inCurrentModule(result) {
+    const target = resolveSearchDeclaration(result.target, state.fullGraph);
+    if (target === result.target) return result;
+    return { ...result, target, objectRef: result.objectRef && { ...result.objectRef, localId: target.name } };
   }
 
   function activateSearchResult(result) {
@@ -56,7 +63,8 @@ export function createSearchNavigationController({ state, elements, services, ac
       return;
     }
     if (state.currentModule?.name !== result.moduleName) {
-      services.selectModule(result.moduleName, { navigationFocus: { target: result.target }, onRendered: () => activateSearchResult(result) });
+      services.selectModule(result.moduleName, { navigationFocus: { target: result.target },
+        onRendered: () => activateSearchResult(inCurrentModule(result)) });
       return;
     }
 
@@ -160,7 +168,7 @@ export function createSearchNavigationController({ state, elements, services, ac
     if (!result || !["cell", "expression", "net"].includes(result.target?.kind)) return;
     if (state.currentModule?.name !== result.moduleName) {
       services.selectModule(result.moduleName, { navigationFocus: { target: result.target, add: true },
-        onRendered: () => addSearchResultToFocus(result) });
+        onRendered: () => addSearchResultToFocus(inCurrentModule(result)) });
       return;
     }
     const fullNode = ["cell", "expression"].includes(result.target.kind)

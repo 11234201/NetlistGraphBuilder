@@ -265,7 +265,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag, compute, activity } : {}),
-    ...(owner === "selection-navigation" ? { connectionScope: createInspectorConnectionScope({
+    ...(owner === "selection-navigation" ? { compareSearch, connectionScope: createInspectorConnectionScope({
       readSource, readParentTemplates, readGraph: side => side ? state.compare.graphs[side] : state.graph,
       openTarget: openHierarchyTarget, setStatus: (...args) => services.setStatus(...args),
       logProcess: (...args) => services.logProcess(...args)

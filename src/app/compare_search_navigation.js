@@ -27,11 +27,14 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
           session.selectedObjectRef, identity(session.overrides), identity(session.layoutPolicy), identity(session.presentationPolicy)];
       })]);
   }
-  function handle(result, add = false) {
+  function handle(result, add = false, connection = false) {
     let context;
-    try { context = scope.snapshot(); }
+    try {
+      context = scope.snapshot();
+      if (connection) result = scope.forSide({ ...result, moduleName: context.modules[result.side] }, result.side, context);
+    }
     catch (error) {
-      if (result?.searchScope === undefined) return false;
+      if (!connection && result?.searchScope === undefined) return false;
       if (!scopeFailures.has(error)) {
         if (error && typeof error === "object") scopeFailures.add(error);
         writeProcessLogSafely(logProcess, "error", "navigation", "Compare search scope failed", { operation: "search.compare.navigate",
@@ -139,5 +142,10 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
     } catch (error) { reportFailure(error); }
     return true;
   }
-  return Object.freeze({ handle });
+  // An Inspector link has already passed the applied occurrence check. Give
+  // it the same atomic Focused transition and stale-result checks as Search.
+  function revealConnection(target, side) {
+    return handle({ target, label: target.name, kind: target.kind, side }, false, true);
+  }
+  return Object.freeze({ handle, revealConnection });
 }

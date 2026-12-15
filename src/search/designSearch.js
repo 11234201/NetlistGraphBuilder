@@ -32,6 +32,7 @@ export function buildDesignSearchIndex(design) {
         moduleName,
         label: net.displayName || net.name,
         detail: net.declaredKind,
+        ...(net.declaredKind === "port" && net.range && { range: net.range }),
         target: { kind: "net", name: net.name }
       }));
     }
@@ -50,15 +51,20 @@ export function buildDesignSearchIndex(design) {
   return entries;
 }
 
-export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT) {
+export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, readGraph) {
   const normalizedQuery = normalizeSearchText(query);
   if (!normalizedQuery) {
     return [];
   }
   const expressionQuery = normalizedQuery.replace(/\s+/g, "");
+  const selection = /^(.+)\[(-?\d+)(?::(-?\d+))?\]$/.exec(normalizedQuery);
 
   return (index || [])
-    .map((entry) => ({ entry, rank: rankEntry(entry, normalizedQuery, expressionQuery) }))
+    .map((original) => {
+      const entry = selection && (original.kind === "net" || original.kind === "port")
+        ? selectedSignal(original, selection, readGraph) : original;
+      return { entry, rank: rankEntry(entry, normalizedQuery, expressionQuery) };
+    })
     .filter(({ rank }) => Number.isFinite(rank))
     .toSorted((left, right) =>
       left.rank - right.rank ||
@@ -67,6 +73,30 @@ export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT) {
     )
     .slice(0, Math.max(1, Number(limit) || SEARCH_RESULT_LIMIT))
     .map(({ entry }) => entry);
+}
+
+// Resolve an exact request on demand. A wide port must cost one index entry
+// even when most of its bits have no drawable connections in Whole.
+function selectedSignal(entry, [query, root, first, last], readGraph) {
+  if (entry.normalizedLabel !== query && (entry.kind !== "net" || entry.normalizedLabel !== root.trimEnd())) return entry;
+  const connections = readGraph?.(entry.moduleName, entry.side)?.signalConnections;
+  const key = entry.target.name;
+  const signalId = Object.hasOwn(connections?.signalIds || {}, key) ? connections.signalIds[key] : key;
+  const withName = (name, change) => ({ ...entry, ...change,
+    target: { ...entry.target, name, ...change?.target },
+    ...(entry.objectRef && { objectRef: { ...entry.objectRef, localId: name } }) });
+  // An escaped scalar called \\y[1] can coexist with bit 1 of vector y.
+  if (entry.normalizedLabel === query) {
+    return entry.label.startsWith("\\") ? withName(signalId, { target: { declaredName: key } }) : entry;
+  }
+  const range = Object.hasOwn(connections?.signalRanges || {}, signalId) ? connections.signalRanges[signalId] : entry.range;
+  const left = Number(first), right = Number(last ?? first);
+  if (!range || ![range.msb, range.lsb, left, right].every(Number.isSafeInteger) ||
+      Math.min(left, right) < Math.min(range.msb, range.lsb) || Math.max(left, right) > Math.max(range.msb, range.lsb)) return entry;
+  const suffix = left === right ? `[${left}]` : `[${left}:${right}]`;
+  return withName(signalId + suffix, { id: "slice:" + JSON.stringify([entry.id, signalId, left, right]),
+    label: entry.label + suffix, normalizedLabel: query,
+    target: { signalRange: { signalId, left, right } } });
 }
 
 const KIND_ORDER = Object.freeze({

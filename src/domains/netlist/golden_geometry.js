@@ -1,5 +1,19 @@
 import { createNetlistScene } from "./netlist_scene.js";
 
+// Before v14 an output bus box always included isolated undriven bits.
+// The ID can survive with different members. Keep its explicit location,
+// but use the new measured size before routing and in the committed state.
+export function compatibleGoldenSizes(autoGraph, sizes, savedProjectionVersion) {
+  if (!sizes?.size || !(savedProjectionVersion < 14) || !autoGraph.hiddenOutputBits) return sizes;
+  let result = sizes;
+  for (const node of autoGraph.nodes) {
+    if (!node.outputCoverage || !node.logicalNodeIds?.length || !sizes.has(node.id)) continue;
+    if (result === sizes) result = new Map(sizes);
+    result.delete(node.id);
+  }
+  return result;
+}
+
 // Old Golden files have no provider identity. Use the current provider's
 // validated result instead of guessing which retired engine made the file.
 export function prepareGoldenWorkspace(workspace, presentationPolicy) {

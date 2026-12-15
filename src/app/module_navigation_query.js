@@ -1,11 +1,12 @@
 import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
 import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
-import { findSearchTargetNode } from "./searchLocatePolicy.js";
+import { findSearchTargetNode, resolveSearchDeclaration } from "./searchLocatePolicy.js";
 
 // Resolve against the destination graph so escaped names and colliding display
 // IDs follow the same rules as a search in an already open module.
 export function resolveModuleNavigationQuery(graph, options) {
-  const { target, replace, add } = options.navigationFocus;
+  const { replace, add } = options.navigationFocus;
+  const target = resolveSearchDeclaration(options.navigationFocus.target, graph);
   const { viewMode, showPath, focusedRootNodeIds = [] } = options;
   if (!target || target.kind === "module" ||
       (!add && !replace && (showPath?.enabled || viewMode === "whole"))) return null;

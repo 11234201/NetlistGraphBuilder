@@ -11,7 +11,7 @@ import { resolveLayoutGoldenModule, applyLayoutGoldenState } from "./layoutGolde
 import { createLayoutGolden } from "../domains/netlist/layout_golden.js";
 import { serializeGolden } from "../domains/netlist/golden_export_runtime.js";
 import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
-import { prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
+import { compatibleGoldenSizes, prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
@@ -110,6 +110,7 @@ export function createGoldenController({ state, elements, services, activity, ex
     if (imported.display.showPath) validateSavedPath?.(imported.display.showPath, module, imported.display.occurrenceContext,
       imported.graphOverrides, imported.projection?.connectionMode);
     const savedProjection = imported.projection;
+    const savedProjectionVersion = Number.isInteger(savedProjection?.version) ? savedProjection.version : 0;
     const hasKnownProjection = Number.isInteger(savedProjection?.version) && savedProjection.version >= 1 &&
       savedProjection.version <= NETLIST_BUS_PROJECTION_VERSION &&
       NETLIST_CONNECTION_MODES.includes(savedProjection.connectionMode);
@@ -150,6 +151,7 @@ export function createGoldenController({ state, elements, services, activity, ex
       signal, viewCandidate, activityOptions: { operation: "import.golden", title: "Opening Golden" },
       readyMessage: `Loaded Golden ${label}: ${single.nodePositions.size} node position(s)`,
       prepareWorkspace: prepareGoldenWorkspace,
+      savedProjectionVersion,
       onWorkspaceCommit: (workspace, context) => {
         if (imported.skippedAmbiguousGeometry) writeProcessLogSafely(services.logProcess, "warning", "import", "Skipped ambiguous expression positions in Golden", {
           operation: "golden.restore", code: "golden.expression-geometry-ambiguous", fileName: label,
@@ -159,7 +161,9 @@ export function createGoldenController({ state, elements, services, activity, ex
           if (!hasKnownProjection || savedProjection.version !== NETLIST_BUS_PROJECTION_VERSION) {
             const ids = new Set(workspace.autoGraph.nodes.map((node) => node.id));
             const nodePositions = new Map([...state.nodePositions].filter(([id]) => ids.has(id)));
-            const nodeSizes = new Map([...state.nodeSizes].filter(([id]) => ids.has(id)));
+            const sizes = compatibleGoldenSizes(workspace.autoGraph, state.nodeSizes, savedProjectionVersion);
+            const nodeSizes = new Map([...sizes].filter(([id]) => ids.has(id)));
+            const remeasuredPorts = state.nodeSizes.size - sizes.size;
             const unmatched = state.nodePositions.size - nodePositions.size;
             const hasUnmatchedGeometry = unmatched > 0 || nodeSizes.size !== state.nodeSizes.size;
             if (hasUnmatchedGeometry) {
@@ -172,6 +176,7 @@ export function createGoldenController({ state, elements, services, activity, ex
                 documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
                 moduleName: module.name, projectionVersion: savedProjection?.version, skipped: unmatched + skippedBusAdapters,
                 ...(skippedBusAdapters ? { skippedBusAdapters } : {}),
+                ...(remeasuredPorts ? { remeasuredPorts } : {}),
                 outcome: "compatible-coordinates", ...context
               });
             }

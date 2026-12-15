@@ -125,6 +125,9 @@ export function cellRole(node) {
 export function createNetlistReconvergenceScope(fullGraph, graph) {
   const source = sourceIndex(fullGraph);
   const nodes = [], edges = [], reasons = new Set();
+  // Whole omits isolated, undriven terminal pairs only. They are still a
+  // boundary for analysis, but cannot supply a traversable logic path.
+  if (graph.hiddenOutputBits) reasons.add("missing-driver");
   const displayNodes = new Map(), displayEdges = new Map();
   const dependencies = new Map(), links = new Set();
   function link(source, target) {
@@ -151,7 +154,17 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
   for (const id of included) {
     const node = source.nodes.get(id), role = cellRole(node);
     for (const edge of source.outgoing.get(id) || []) {
-      if (!included.has(edge.target) || (graph.pathEdgeIds && !graph.pathEdgeIds.has(edge.id))) continue;
+      if (!included.has(edge.target)) {
+        // A visible implicit source may terminate on a bundled output in
+        // Focused or Show Path. Count only its actual member in this view.
+        if (node.kind === "implicit" && source.nodes.get(edge.target)?.kind === "output" &&
+            Object.hasOwn(graph.busProjection?.displayNodeIds || {}, edge.target) &&
+            (!graph.pathEdgeIds || (graph.path?.logicalEdgeIds || graph.pathEdgeIds).has(edge.id))) {
+          reasons.add("missing-driver");
+        }
+        continue;
+      }
+      if (graph.pathEdgeIds && !graph.pathEdgeIds.has(edge.id)) continue;
       visibleEdgeCount++;
       if (source.uncertain(edge)) { reasons.add("multiple-drivers"); continue; }
       const target = source.nodes.get(edge.target);

@@ -1,5 +1,5 @@
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
-import { sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
+import { displayedPartialPort, isHiddenOutputRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
 import { createLayoutCommands } from "./remote_layout_commands.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
@@ -40,6 +40,9 @@ export function createNavigationCommands(services) {
   function currentSelection(view) {
     if (!view.selected) return null;
     const ref = view.selectedRef;
+    if (displayedPartialPort(view.graph, ref)) {
+      return objectRecord(view, resolveNetlistObject(view, ref, { inspectPorts: true }));
+    }
     const item = resolveNetlistSelection(view, ref?.terminalId && view.graph?.view?.providerTrace
       ? { id: view.selected, objectRef: ref } : view.selected);
     const record = objectRecord(view, item);
@@ -89,7 +92,10 @@ export function createNavigationCommands(services) {
       if (view.compare && hit.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Search result belongs to another Compare module");
       if (view.compare) {
         if (hit.target.kind === "module") a.clearCompareSelection(view.side);
-        else {
+        else if (hit.target.kind === "net" && isHiddenOutputRange(view.graph, hit.target.name) ||
+            displayedPartialPort(view.graph, hit.objectRef)) {
+          await run(() => a.activateSearchResult({ ...hit, side: view.side }));
+        } else {
           const item = resolveNetlistObject(view,{kind:hit.target.kind,name:hit.target.name});
           select(view,item);
           // The search hit owns this zoom even if the Inspector still shows a result.
@@ -145,7 +151,8 @@ export function createNavigationCommands(services) {
         const { projected, binding } = resolveInspectionFollow(view, target, a.currentHierarchyInspectionContext);
         if (projected) select(view, projected);
         else {
-          if (view.side && !binding && !a.selectionTargetExists(view.graph, target)) {
+          if (view.side && !binding && !a.selectionTargetExists(view.graph, target) &&
+              !(target.kind === "net" && isHiddenOutputRange(view.graph, target.name))) {
             throw invalid("OBJECT_NOT_VISIBLE", "Connection is outside the current Compare view");
           }
           await run(() => view.side ? a.navigateCompareSelectionTarget(binding || target, view.side)

@@ -14,6 +14,14 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
   const documentFor = (context, side) => side ? context.documents?.[side] || context.document : context.document;
   const occurrenceFor = (context, side) => ({ rootModuleName: context.occurrences?.[side]?.rootModuleName || context.modules[side],
     occurrencePath: context.occurrences?.[side]?.occurrencePath || [] });
+  function forSide(entry, side, context) {
+    const document = documentFor(context, side), occurrence = occurrenceFor(context, side);
+    return { ...entry, side, searchScope: context.version, documentId: document.documentId, sourceRevision: document.sourceRevision,
+      rootModuleName: occurrence.rootModuleName, occurrencePath: occurrence.occurrencePath,
+      objectRef: createObjectRef({ documentId: document.documentId, unitId: entry.moduleName, kind: entry.target.kind,
+        localId: entry.target.name, occurrencePath: occurrence.occurrencePath,
+        ...(entry.objectRef?.terminalId && { terminalId: entry.objectRef.terminalId }) }) };
+  }
   function documentKey(document, explicit = false) {
     if (explicit && document && typeof document === "object" && !documentIds.has(document)) documentIds.set(document, ++nextDocumentId);
     return [document?.documentId, document?.sourceRevision, explicit && document && typeof document === "object" ? documentIds.get(document) : null];
@@ -53,13 +61,8 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       try {
         const entries = (readSideIndex ? readSideIndex(side) : index) || [];
         if (!Array.isArray(entries)) throw new TypeError("Compare search index must be a synchronous array");
-        const scopedEntries = entries.filter(entry => entry.moduleName === context.modules[side]).map(entry => ({
-          ...entry, side, searchScope: context.version, documentId: document.documentId, sourceRevision: document.sourceRevision,
-          rootModuleName: occurrence.rootModuleName, occurrencePath: occurrence.occurrencePath,
-          objectRef: createObjectRef({ documentId: document.documentId, unitId: entry.moduleName, kind: entry.target.kind,
-            localId: entry.target.name, occurrencePath: occurrence.occurrencePath,
-            ...(entry.objectRef?.terminalId && { terminalId: entry.objectRef.terminalId }) })
-        }));
+        const scopedEntries = entries.filter(entry => entry.moduleName === context.modules[side])
+          .map(entry => forSide(entry, side, context));
         failedIndexes.get(document)?.delete(key);
         return scopedEntries;
       }
@@ -114,7 +117,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       JSON.stringify(result.occurrencePath || []) === JSON.stringify(occurrence.occurrencePath) &&
       (result.target?.kind !== "expression" || result.objectRef.kind === "expression" && findExpressionNode(context.fullGraphs?.[result.side] || context.graphs?.[result.side], result.objectRef)));
   }
-  return Object.freeze({ snapshot, accepts, scopeSearchIndex,
+  return Object.freeze({ snapshot, accepts, scopeSearchIndex, forSide,
     acceptsSingleExpression(result) {
       const context = snapshot(), graph = context.singleFullGraph || context.singleGraph;
       return !context.active && result?.expressionScope === context.version && result.objectRef?.documentId === context.document?.documentId &&

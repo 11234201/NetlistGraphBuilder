@@ -17,8 +17,8 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
         const result = index.providerSearch(query.trim(), page);
         return page ? result : result.then(({ items }) => items);
       }
-      if (!workspace) return searchDesignIndex(index, query).map((hit) => {
-        const path = netlistSearchGraph?.(hit.moduleName)?.path;
+      if (!workspace) return searchDesignIndex(index, query, undefined, netlistSearchGraph).map((hit) => {
+        const path = netlistSearchGraph?.(hit.moduleName, hit.side)?.path;
         if (!path || isSearchTargetInPath(hit.target, { path })) return hit;
         return { ...hit, detail: [hit.detail, "Outside Show Path"].filter(Boolean).join(" · "), outsidePath: true };
       });

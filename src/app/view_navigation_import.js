@@ -1,6 +1,6 @@
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { findGraphNodeByName, findGraphSyntheticBusTrunk, graphNodeToObjectRef, objectRefToNodeId, occurrenceMatches,
-  resolveFoldedAliasRoots } from "../domains/netlist/graph_object_refs.js";
+  displayedPartialPort, isHiddenOutputRange, resolveFoldedAliasRoots } from "../domains/netlist/graph_object_refs.js";
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { normalizeViewMode } from "../foundation/view_policy.js";
@@ -64,16 +64,17 @@ export function resolveNavigationImport(value, context, graph, displayed = graph
     || (!graph ? refs[activeIndex] : null) || refs[0] || null;
   const selected = value.selectedObjectRef;
   const displayedSelection = displayed?.view?.providerTrace && displayed.nodes?.find(node => node.id === value.selectedNodeId);
-  return {
-    // Both an assign and its output net could be roots in the old view.
-    focusedRootRefs: migrated ? [...new Map(refs.map(ref => [objectRefKey(ref), ref])).values()] : refs,
-    activeFocusedRootRef: active,
-    selectedObjectRef: selected?.documentId === context.documentId &&
+  const resolved = selected?.documentId === context.documentId &&
       (selected.unitId === context.unitId || findProviderSelectionNode(displayed, selected))
       ? selected : value.selectedNet
         ? refForId(`net:${value.selectedNet}`)
         : displayedSelection?.providerObjectRef || displayedSelection?.ref?.providerObjectRef
-          ? graphNodeToObjectRef(displayedSelection, context) : refForId(value.selectedNodeId)
+          ? graphNodeToObjectRef(displayedSelection, context) : refForId(value.selectedNodeId);
+  return {
+    // Both an assign and its output net could be roots in the old view.
+    focusedRootRefs: migrated ? [...new Map(refs.map(ref => [objectRefKey(ref), ref])).values()] : refs,
+    activeFocusedRootRef: active,
+    selectedObjectRef: hiddenSelection(resolved, displayed) ? null : resolved
   };
 }
 
@@ -87,15 +88,22 @@ export function projectNavigation(session, graph, pending = null, displayed = gr
       : objectRefToNodeId(session.activeFocusedRootRef, graph),
     coneRootNodeId: rootIds[0] || null,
     selectedNodeId: pending ? pending.selectedNodeId
-      : session.selectedObjectRef?.kind === "net" ? null : findProviderSelectionNode(displayed, session.selectedObjectRef)?.id || objectRefToNodeId(session.selectedObjectRef, graph),
+      : session.selectedObjectRef?.kind === "net" ? null : findProviderSelectionNode(displayed, session.selectedObjectRef)?.id ||
+        displayedPartialPort(displayed, session.selectedObjectRef)?.id || objectRefToNodeId(session.selectedObjectRef, graph),
     selectedNet: pending ? pending.selectedNet
       : session.selectedObjectRef?.kind === "net" ? findProviderSelectionNode(displayed, session.selectedObjectRef)?.net || session.selectedObjectRef.localId : null
   };
 }
 
+function hiddenSelection(selection, displayed) {
+  return ["net", "output", "port", "implicit"].includes(selection?.kind) &&
+    isHiddenOutputRange(displayed, selection.localId);
+}
+
 export function lostProjectedSelection(selection, previous, displayed) {
   if (!selection || !displayed) return false;
   if (displayed.moduleName && selection.unitId !== displayed.moduleName && !findProviderSelectionNode(displayed, selection)) return true;
+  if (hiddenSelection(selection, displayed)) return true;
   if (!previous || previous === displayed) return false;
   if (findProviderSelectionNode(previous, selection)) return !findProviderSelectionNode(displayed, selection);
   const isProjected = (graph) => {

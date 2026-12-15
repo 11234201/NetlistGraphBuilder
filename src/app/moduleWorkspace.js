@@ -6,6 +6,7 @@ import { measureNetlistGraph } from "../domains/netlist/measure_graph.js";
 import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
 import { applyWorkspaceOverrides, layoutWorkspaceGraphAutomatically } from "./layoutWorkspace.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { compatibleGoldenSizes } from "../domains/netlist/golden_geometry.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { getNetlistSymbolGeometryKey } from "../domains/netlist/netlist_symbol_strategy.js";
 import {
@@ -206,7 +207,7 @@ export function buildModuleWorkspace(options) {
       legacyJoinPlacement,
       layoutPolicy,
       nodePositions,
-      nodeSizes,
+      nodeSizes: compatibleGoldenSizes(cachedPipeline.autoGraph, nodeSizes, options.savedProjectionVersion),
       // A cached auto graph already has provider diagnostics. Local routing
       // checks the changed candidates; a full graph validation would scan all
       // unchanged edges again and dominates large mapped cases.
@@ -264,7 +265,8 @@ export function buildModuleWorkspace(options) {
     }),
     applyOverrides: (autoGraph) => {
       if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });
-      return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes, legacyJoinPlacement });
+      return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, legacyJoinPlacement,
+        nodeSizes: compatibleGoldenSizes(autoGraph, nodeSizes, options.savedProjectionVersion) });
     },
     createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure, request.sceneFactory)
   }, options);

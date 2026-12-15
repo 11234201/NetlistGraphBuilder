@@ -3,12 +3,13 @@ import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netl
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { executeViewEffects } from "../application/view_effects.js";
-import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection, graphTerminalPorts,
+  isHiddenOutputRange } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSelectionNavigationController({ state, elements, services, activity, connectionScope }) {
+export function createSelectionNavigationController({ state, elements, services, activity, connectionScope, compareSearch }) {
   function handleSingleNodeSelection(nodeId, selection = {}) {
     const node = state.graph?.nodes.find((item) => item.id === nodeId)
       || state.fullGraph?.nodes.find((item) => item.id === nodeId)
@@ -87,23 +88,25 @@ export function createSelectionNavigationController({ state, elements, services,
       return;
     }
 
-    if (target.kind === "net") {
+    const hiddenNet = target.kind === "net" && isHiddenOutputRange(state.graph, target.name);
+    if (target.kind === "net" && !hiddenNet) {
       setSelectedNet(target.name);
       services.setStatus("Connected net is outside the current Focused view");
       return;
     }
 
-    const fullNode = findGraphNodeById(state.fullGraph, target.id);
+    const fullNode = hiddenNet ? null : findGraphNodeById(state.fullGraph, target.id);
     if (!acceptTerminal(fullNode, target)) return;
-    if (state.viewMode !== "focused" || fullNode?.kind !== "cell") {
+    if (!hiddenNet && (state.viewMode !== "focused" || fullNode?.kind !== "cell")) {
       services.setStatus("Connected node is outside the current view; use Whole to reveal it");
       return;
     }
 
+    const kind = hiddenNet ? "net" : "cell";
     return navigateFocusedView(activity, services, state.fullGraph, {
       command: {
         type: "selection.reveal",
-        objectRef: services.singleViewSession.objectRefForNode(fullNode),
+        objectRef: hiddenNet ? services.singleViewSession.objectRefForNet(target.name) : services.singleViewSession.objectRefForNode(fullNode),
         visibleObjectKeys: services.singleViewSession.visibleObjectKeys(),
         replaceActiveWhenFull: true
       },
@@ -112,15 +115,15 @@ export function createSelectionNavigationController({ state, elements, services,
       isReady: () => services.singleViewSession.isWorkspaceReady(),
       resetViewport: () => {},
       rebuild: (options) => services.renderCurrentModuleGraph(options),
-      onRejected: () => services.setStatus("Connected cell could not be added to the current Focused roots"),
+      onRejected: () => services.setStatus(`Connected ${kind} could not be added to the current Focused roots`),
       onAccepted: () => {
         services.updateViewControls();
-        services.setStatus("Opening connected cell in Focused view…");
+        services.setStatus(`Opening connected ${kind} in Focused view…`);
       },
       onRendered: (graph) => {
         if (focusSingleSelectionTarget(target, graph)) return;
         setSelectedNode(null);
-        services.setStatus("Connected cell is outside the current view");
+        services.setStatus(`Connected ${kind} is outside the current view`);
       }
     });
   }
@@ -249,6 +252,7 @@ export function createSelectionNavigationController({ state, elements, services,
     if (outsidePath(graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (target.kind === "net") {
       if (!selectionTargetExists(graph, target)) {
+        if (compareSearch && isHiddenOutputRange(graph, target.name)) return compareSearch.revealConnection(target, side);
         services.setStatus("Connected net is outside the current compare cone");
         return;
       }
