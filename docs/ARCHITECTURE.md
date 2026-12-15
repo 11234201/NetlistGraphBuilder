@@ -112,9 +112,9 @@ PinConnection
 - **结构化连接**：`connection` 保留有序的引用、选择、拼接、复制和常量结构。单线网连接继续提供 `net` / `netDisplayName` 兼容字段。引用保留 canonical 与显示名称，转义标量和真正的向量位拥有独立身份。复杂表达式保留原文、语法树和源位置。
 - **统一序列解析**：`createModuleConnectionResolver` 按声明方向、signed 属性和实例参数将连接解析为紧凑段。视图预算限制隐式展开，整总线、常量、重复和 alias 仍保留范围或位置映射。层次实例与图构建共享序列解析，源 Netlist IR 保持只读。
 - **连接区间查询**：派生图的 `signalConnections` 描述驱动、负载、alias、接线、区间冲突与诊断。Inspector、Show Path 和时序查询使用同一份连接事实。详细拼接端点的 `A{ordinal}` 对应连接位置，实际信号下标来自区间映射。
-- **Inspector 属性**　图保留按声明身份索引的线网和端口注释。分析层的 `inspection_attributes.js` 在逻辑区间和已折叠别名上求交，合成接点只使用已证明的来源。推断模型的 `definitionRows` 和 `definitionPresentation` 保持完整，界面复用概览，展开时只渲染 `definitionAdditional` 的补充行。应用层按本侧来源校验选区，拥有查询失败和恢复日志。UI 的页码与展开状态仅保留在当前 Inspector 或 Navigator 实例中，不进入 Session、Golden 或工作图。
+- **Inspector 属性**　图保留按声明身份索引的线网和端口注释。分析层的 `inspection_attributes.js` 在逻辑区间和已折叠别名上求交，合成接点只使用已证明的来源。推断模型的 `definitionRows` 和 `definitionPresentation` 保持完整，界面复用概览，展开时只渲染 `definitionAdditional` 的补充行。应用层按本侧来源校验选区，拥有查询失败和恢复日志。UI 的列表锚点与展开状态仅保留在当前 Inspector 或 Navigator 实例中，不进入 Session、Golden 或工作图。
 - **总线身份**由 [bus_terminal_ranges.js](../src/domains/netlist/bus_terminal_ranges.js) 在投影时依据实参、引脚位置和折叠结果恢复。[bus_signal_identity.js](../src/domains/netlist/bus_signal_identity.js) 分开保留选中线段、可查询范围、复制值和分段来源。当前侧显示图提供邻接关系，逻辑图提供驱动与声明。[folded_attribute_coverage.js](../src/analysis/folded_attribute_coverage.js) 仅沿已折叠的等宽对应段追踪注释，局部损坏保留可证明的结果。
-- **连接展示**由 [connection_inspection.js](../src/domains/netlist/connection_inspection.js) 生成。UI 与远程只读检查共用身份，精确连接与来源独立分页。[signal_edge_lookup.js](../src/domains/netlist/signal_edge_lookup.js) 按图建立定位索引，顺着已折叠的赋值查找下游成员。写操作只接受原有物理对象。索引和远程投影回执只在对应图有效，不写入存档。
+- **连接展示**由 [connection_inspection.js](../src/domains/netlist/connection_inspection.js) 生成。UI 与远程只读检查共用身份，精确连接与来源独立浏览，命令保留分组分页。[signal_edge_lookup.js](../src/domains/netlist/signal_edge_lookup.js) 按图建立定位索引，顺着已折叠的赋值查找下游成员。写操作只接受原有物理对象。索引和远程投影回执只在对应图有效，不写入存档。
 - **总线显示投影**：Split 按源位或不重叠区间分配显示 pin，共用该源片段的负载从同一 pin 分支。重叠切片在预算内恢复原逐位边，宽负载经 Join 接回目标。`netlist_split_slots.js` 在测量前根据完整图核对负载。全模块空闲位保留抽头，长连续段按范围显示。Focused 中只有视图外负载的位仅供 Inspector 查询，不占画布空间。位号取已证实的源端映射，无法证明时标为端口槽位。预算不足或证据不全时给出有界投影诊断，并在当前工作区提交后写入 Process Log。Join 的目标位置和完整逻辑连接仍由源图决定。
 - **受限 RTL 过程**：`always_graph.js` 在共享连接解析器之后、`expression_graph.js` 之前生成派生寄存器及数据表达式；普通图与层次模板消费相同降级结果。源 `alwaysBlocks`、声明和实例不改写。语法损坏、类型或控制证据不足、超预算时返回有界诊断；无法证明的异步复位不得改画为同步数据 MUX。派生时序单元复用 expression ObjectRef，并保存 RTL 来源、源码范围及有证据的时钟/控制属性，缓存纳入独立的过程语义版本。
 
@@ -267,7 +267,9 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/ui/workbench_context_controller.js`：通过窄 `readContext` 查询刷新模式/对象/作用域摘要、Compare 待应用状态、Focused 控件可见性和诊断入口，不持有业务状态副本。
 - `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。挂载 childList 通知只在 presentation 确认当前 DOM、Host 与 canonical frame 均匹配已提交参考时复用 CSS 尺寸，避免提交后重复强制布局；真实 ResizeObserver、显式 refresh、首次或不匹配挂载继续测量。
 - `src/ui/inspector_tabs_controller.js` 在 `#selectionDetails` 内管理 Connections、Attributes、Analysis、Timing 和 Debug Adjust 页签，负责名称复制和各页签的滚动位置。用 ResizeObserver 跟踪摘要高度。更换摘要或释放控制器时解除观察。
-- `inspector_pin_groups.js` 按原始引脚和已核实的槽位生成摘要，保留精确映射。`objectDetailsPanel.js` 负责转义和渲染。`inspection_lists.js` 按选区、页签和列表管理页码与展开项，只在活动页签挂载引脚表，按需创建和释放位详情。每页 100 行、每组 20 个目标的上限只约束 DOM。远程 `ui page` 与界面按钮共用可见列表的翻页逻辑。
+- `inspector_pin_groups.js` 按原始引脚和已核实的槽位生成摘要，保留精确映射。`objectDetailsPanel.js` 负责转义和渲染。`inspection_windows.js` 按选区、页签和分区管理锚点与展开项，只在活动页签挂载引脚表。`inspection_model.js` 保留每个槽位和父组的身份。命令按表 100 行、目标 20 项定位，使用原始父项下标。
+- **长列表**由 `ui/list_window.js` 计算可见区及稀疏行高差值，`ui/list_surface.js` 维护宿主和测量，`ui/continuous_list.js` 合并滚动、挂载、键盘与焦点。分区共用所属面板的滚动区。`ui/list_registry.js` 按真实宿主注册逻辑列表和展开项，`app/remote_panel_commands.js` 在每次执行时重新读取可见拥有者。过滤和窗口状态不进入源图。独立的 `inspect connections`、`analysis related` 等仍从领域集合读取。
+- 本地搜索按已提交作用域建立一次排序序列，窗口按需取行。`ui/query_list.js` 连接弹层、Path 编辑器与 `ui/query_stream.js`。Live 持有原 reader，单请求向前续取，至多保留 12 批。Path 允许回读，缓存最近的 12 批，`search/path_endpoint_search.js` 保留一个顺序读者。切词、切域、切图、关闭面板都使旧请求失效。Mapping Compare 各类按版本对及组 ID 维护自己的阅读位置。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。
 
@@ -450,7 +452,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `domains/aig/aig_level.js` 在归一化编号与源名称绑定之后解析层级记录的目标，在派生模型上从 PI 的 AT 传播拓扑层级。内部节点的显式 AT、RT 和 Slack 作为报告值保存。附件通过 AIG 候选工作区校验并随图提交，原文按图进入集合存档。[Level 文件规范](design/aig_level_format_spec.md)
 
-BLIF 的 `ci/newCiLv` 多列表格由独立 `aig_ci_level_text` 分支解析，按直接 `.inputs` 源名精确绑定 PI，只有 `newCiLv` 设初始层级。`ciInputData.fields` 保存有序原文本字段，Inspector 每页最多 100 条；元数据不进入拓扑和布局算法。新旧 Level 附件共用候选提交和集合恢复，互相替换时清理旧字段。`foundation/delimited_fields` 提供领域和通用导入共同使用的纯文本拆列工具。
+BLIF 的 `ci/newCiLv` 多列表格由独立 `aig_ci_level_text` 分支解析，按直接 `.inputs` 源名精确绑定 PI，只有 `newCiLv` 设初始层级。`ciInputData.fields` 保存有序原文本字段，Inspector 的长字段表按需展开，按原索引复制。元数据不进入拓扑和布局算法。新旧 Level 附件共用候选提交和集合恢复，互相替换时清理旧字段。`foundation/delimited_fields` 提供领域和通用导入共同使用的纯文本拆列工具。
 
 `blif_display_names` 在 canonical 身份确定后派生标签，排除别名和生成引用对真实定义名的覆盖：单字母前缀加尾部数字保留全名，其他前缀仅显示尾部数字，无尾部数字保留全名。PI/AND/PO 共用规则，XOR 辅助点保留生成标签，常量标签不变；ABC DOT 保持原策略。内部 ID、源 CI 匹配与展示标签分别拥有独立语义，两种投影及搜索共用派生模型。
 
@@ -464,7 +466,7 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - `platform/graphviz_runtime.js` 按需启动静态 module Worker，固定 Viz.js 3.31.0 / Graphviz 16.1.0。WASM 内含于 `vendor/graphviz/viz.js`，资源哈希和许可由离线清单校验。终止 Worker 可中断同步计算，20 秒硬超时，之后按需重建。
 - `app/domain_workbench.js` 是领域装配与 legacy 工作台适配器，不传递完整全局 state。命令路由在活跃领域能力边界拦截旧操作；Netlist 控制器保留现有职责。异步 Cell Config 的全局配置保存与界面更新分离，后者通过窄 `present` 回调重新经过领域路由。`ui/domain_canvas_controller.js` 复用 viewport、pan、pointerSession 和帧调度，手势中仅变换 DOM，结束才保存会话；跨文档手势由代际保护隔离。领域通过 `viewport.read/preview/commit` 与共享 resize 边界交接当前可见视口，预览通知不持久化；未采用该接口的工作区保持原有行为。
 - 通用文件、拖放、全局粘贴及 Paste AIG 对话框通过 `quickInput` 分类，`workbench_input_bindings` 将 AIG 文本和当前 import request 交给 `domain_workbench.imports.openAigText`。该入口沿用同一个请求，不自行取消发起者；失败回传给对话框保留输入，旧 Scene 只在新工作区提交成功后替换。专用 Open AIG 按源内容/文件名推断 DOT 或 BLIF，不把 `.txt` 强制当作 DOT。
-- AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，列表每页最多 100 项。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
+- AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，`ui/aig_list_views.js` 按图、对象、结果和栏目管理位置。Source 的两组独立定位，兼容页数按较长组计算。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
 - 领域存档 `ngb.domain-workspace.v1` 包含格式/源文本、规范化版本、选区、视口、面板与分析策略；Worker、WASM、Scene 闭包和几何仅存在运行时。旧网表存档独立解码。存储访问失败不阻止网表或 AIG 浏览。
 - Graphviz 结果缓存最多四项/20000 节点，键含文档修订、规范化/显示版本、字体、引擎版本和完整布局请求；选区、高亮、视口不进入布局键。
 - Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 9；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
@@ -501,7 +503,7 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 ### 当前展示逻辑的结构分析
 
 - 工作台同时保留对象引用和分析选区，Inspector 一次只解释一个目标。`app/netlist_structure_bridge` 按文档、会话、侧别、模块、实例路径及可见拓扑管理结果。Navigator 浏览侧和对象归属侧可不同。对象内容与结果详情使用独立挂载点，详情到达只更新并集。按边的分析 ID 计算可展示并集与见证的差集，保持原始集合、顺序及布线状态。
-- `ui/analysis_display` 共享状态文案、分页边界和键盘翻页规则。AIG 按当前面板输入决定是否构建该页，输入法组合时仅延后 Navigator 的提交。切换结果恢复对应列表的类别和位置，翻页、筛选和展开不调度布局。只在显式查看结果时打开 Inspector 抽屉，普通对象选择和后台完成均不改变抽屉状态。
+- `ui/analysis_display` 共享状态文案和命令分页边界。AIG 按当前面板输入决定是否更新列表，输入法组合时仅延后 Navigator 的提交。切换结果恢复对应列表的类别和位置，滚动、筛选和展开不调度布局。只在显式查看结果时打开 Inspector 抽屉，普通对象选择和后台完成均不改变抽屉状态。
 - SVG、独立 SVG 和 Canvas 分别保留分析路径色和选区轮廓。Canvas 按可见物理段匹配叠加，沿用同一组路径与命中索引。AIG 端点文字与逻辑块标签使用同一空间索引，每个端点检查四个候选位置。没找到空位时保留角色、描边和详情，临时位置不写回几何。
 
 Netlist 重收敛索引先按拓扑顺序处理可确定的节点。若仍有残余，则在残余图上用非递归强连通分量分析识别多节点环和自环。仅从证明用的索引中排除环内节点和与其相连的边，继续处理环外下游结构。保留 `partial` 和 `combinational-cycle`，不改动原图、画布或寄存器边界。

@@ -14,6 +14,8 @@
 - 在顶部全局 `Search` 下拉结果右侧点击 **`Add…` → `Add as start` / `Add as end`**。
 - 选中画布对象后，在右侧 `Inspector` 顶部快捷操作区点击 **`Add as start`** 或 **`Add as end`**。
 
+在候选列表内向下滚动，接近末尾时会自动加载下一批。`More available` 表示仍有后续候选，若显示 `Load more` 也可直接点击。加载失败时点 `Retry`，无需重填已选端点。点候选旁的 `Start +` 或 `End +` 加入草稿，确认后再点 `Apply` 更新路径。滚动候选、修改搜索词都不会提交草稿。
+
 **支持的对象与约束**：
 
 - **Netlist**：支持当前模块的端口（Port）、线网（Net）、单元（Cell）与明确的引脚（Pin）。Compare 模式下可通过面板顶部的 A/B 选择器指定操作侧（两侧可分别执行与取消路径任务）。
@@ -41,7 +43,7 @@
 
 点击 **`Apply`** 后，系统按端点组合执行路径提取，成功后自动打开 `Path information` 宽报告窗口：
 
-报告独立于左侧查询编辑区，以 36px 行高对齐展示 **Object、Min levels、Max levels、State**；正文只有一处纵向滚动，连续浏览无需点击 Previous / Next。顶部标明所属模块或 Compare 侧、**Applied query** 和结果状态；修改或删除端点后会显示 **Unapplied changes**，报告仍对应上次应用的查询，直到再次点击 Apply。空白的一侧会说明自动追踪方向。
+报告独立于左侧查询编辑区，以 36px 行高对齐展示 **Object、Min levels、Max levels、State**。可直接在正文内连续滚动。顶部标明所属模块或 Compare 侧、**Applied query** 和结果状态。修改或删除端点后会显示 **Unapplied changes**，报告仍对应上次应用的查询，直到再次点击 Apply。空白的一侧会说明自动追踪方向。
 
 - **默认排序**：Starts / Auto starts 按到终点的最长级数从大到小，Ends / Auto ends 按从起点的最长级数从大到小，Object levels 按从起点的最长级数从小到大。排序菜单可切换最短、最长或名称升降序；名称中的数字按自然顺序排列。
 - **搜索报告**：`Filter reported objects` 只过滤报告，不改变查询或画布；匹配数量相对于全部已报告对象。未知距离和不可达对象分别放在有效数值后。若端点列表被预算截断，会保留总数与截断提示，排序不代表未报告部分的全图排名。
@@ -82,7 +84,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 - **保存与导出**：
   - 使用 `File → Save Golden` 可将 Single 工作区和 Show Path 查询保存为 **Golden v5**。重新加载同一源码时，可恢复连接模式和仍可识别的查询端点。
   - 点击 `Path information` 中的 **`Export SVG`**（或 Single 下 `File → Export SVG`），导出的独立 SVG 会在图下方附上当前路径查询摘要；**Compare 模式下可通过此入口分别导出 A 侧或 B 侧的 SVG**。
-  - 远程命令 `path report --page-number` 与 `ui page path-report` 仍按每页 20 项返回当前排序/筛选后的报告，兼容有界响应；界面本身不需要翻页。
+  - 远程命令 `path find <文本> --page-number <N>`、`ui page path-search <N>` 可定位端点候选。`path report --page-number <N>`、`ui page path-report <N>` 用于当前排序和筛选后的报告。两者都从第 1 页起，每页最多 20 项。
 
 ---
 

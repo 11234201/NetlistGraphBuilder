@@ -13,6 +13,7 @@ set(NGB_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(NGB_ASSET_CPP "${NGB_GENERATED_DIR}/embedded_assets.cpp")
 
 file(GLOB_RECURSE NGB_SOURCE_ASSETS CONFIGURE_DEPENDS
+    "${NGB_SOURCE_ROOT}/src/*.css"
     "${NGB_SOURCE_ROOT}/src/*.js")
 
 set(NGB_ASSETS

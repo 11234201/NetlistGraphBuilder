@@ -23,7 +23,7 @@ export function mountContinuousList(host, options) {
   const listen = (element, type, fn) => element?.addEventListener(type, fn, { signal: events.signal });
   let count = options.count, matches, heights, total = 0, lastWindow, frame, failed = false, disposed = false;
   let current = page, lastScroll, pending, hidden = false, dirty = true, width = 0, composing = false;
-  let retryFilter;
+  let retryFilter, needsMeasurement = false;
   let base = categoryRows(options.categories, state.category, count);
   if (category) category.value = base ? state.category : "";
   const rowOptions = category ? { ...options, rowNumber: i => matchedPosition(base, i) + 1 } : options;
@@ -107,7 +107,7 @@ export function mountContinuousList(host, options) {
     }
     surface.noteText("Could not display this list.", true);
   }
-  function paint(request, remote = false) {
+  function paint(request, remote = false, measure = true) {
     if (disposed || failed && !request) return;
     if (!host.getClientRects().length) {
       if (request) pending = request;
@@ -136,10 +136,14 @@ export function mountContinuousList(host, options) {
       const { y, height, zoom } = surface.metrics();
       const target = total && request ? clamp(request.pos, total) : null;
       win = listWindow(heights, total, y, height, target, lastWindow);
-      if (dirty || win.first !== lastWindow?.first || win.last !== lastWindow?.last) commit(win);
+      const replace = dirty || win.first !== lastWindow?.first || win.last !== lastWindow?.last;
+      if (replace) commit(win);
       const anchor = target ?? clamp(win.start, total);
       const oldOffset = heights.offset(anchor);
-      const measured = Array.from(rows.children, row => [Number(row.dataset.listPosition), row.getBoundingClientRect().height / zoom]);
+      // Scrolling inside the buffer cannot change row heights. ResizeObserver
+      // requests a measurement if wrapping, disclosures or the dock change.
+      const measured = replace || measure ? Array.from(rows.children,
+        row => [Number(row.dataset.listPosition), row.getBoundingClientRect().height / zoom]) : [];
       let changed = false;
       for (const [pos, size] of measured) changed = heights.measure(pos, size) || changed;
       const correction = heights.offset(anchor) - oldOffset;
@@ -158,7 +162,8 @@ export function mountContinuousList(host, options) {
       } else if (y >= 0 && win.start < total && (correction || Math.abs(win.y - y) > 0.5)) {
         root.scrollTop += win.y - y;
       }
-      const top = surface.metrics().y;
+      const buffered = !replace && !measure && target == null && !win.shift && !lastWindow?.shift;
+      const top = buffered ? y : surface.metrics().y;
       const start = Math.min(total, heights.index(top + win.shift + 0.5));
       const end = Math.min(total, heights.index(top + win.shift + height - 0.5) + 1);
       const range = { start, end, total };
@@ -169,7 +174,7 @@ export function mountContinuousList(host, options) {
         save(start, top < 0 ? 0 : top + win.shift - heights.offset(start));
       }
       if (request?.focus) focusRow(getRow(target));
-      lastScroll = root.scrollTop;
+      lastScroll = buffered ? scroll : root.scrollTop;
       lastWindow = { ...win, y: top, start, end };
       if (changed) schedule();
       if (failed) surface.noteText("");
@@ -181,27 +186,45 @@ export function mountContinuousList(host, options) {
       report(error, win);
     }
   }
-  function schedule() {
-    if (frame || disposed || failed) return;
-    frame = requestAnimationFrame(() => { frame = null; paint(); });
+  function schedule(measure = true) {
+    if (disposed || failed) return;
+    needsMeasurement ||= measure !== false;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      const measureRows = needsMeasurement;
+      needsMeasurement = false;
+      paint(undefined, false, measureRows);
+    });
   }
-  function filter(query, index) {
-    if (!failed && state.query === query && index == null) return;
-    const previous = { matches, total, heights, lastWindow, query: state.query, dirty };
-    if (!state.query) state.beforeFilter = { index: state.index, inset: state.inset };
-    const restore = query ? null : state.beforeFilter;
+  function filter(query, index, nextCategory = state.category, focus = false) {
+    const changeCategory = nextCategory !== state.category;
+    if (!failed && state.query === query && index == null && !changeCategory) return;
+    const previous = { matches, total, heights, lastWindow, query: state.query, dirty,
+      base, category: state.category, beforeFilter: state.beforeFilter };
     let indexed = false;
     try {
+      if (changeCategory) {
+        base = categoryRows(options.categories, nextCategory, count);
+        category.value = state.category = nextCategory;
+        delete state.beforeFilter;
+      } else if (!state.query) state.beforeFilter = { index: state.index, inset: state.inset };
+      const restore = query ? null : state.beforeFilter;
       indexRows(query);
       indexed = true;
-      paint({ pos: Math.max(0, position(index ?? restore?.index ?? original(0) ?? 0)), inset: index == null ? restore?.inset : 0 });
+      paint({ pos: Math.max(0, position(index ?? restore?.index ?? original(0) ?? 0)),
+        inset: index == null ? restore?.inset : 0, focus });
     } catch (error) { report(error); }
     // Keep navigation and remote pages on the same version as the rows.
     if (failed && (!indexed || dirty)) {
-      ({ matches, total, heights, lastWindow, dirty } = previous);
+      ({ matches, total, heights, lastWindow, dirty, base } = previous);
+      state.category = previous.category;
+      state.beforeFilter = previous.beforeFilter;
+      if (category) category.value = state.category || "";
+      if (input && index != null) input.value = previous.query;
       state.query = previous.query;
     }
-    retryFilter = failed ? () => filter(query, index) : null;
+    retryFilter = failed ? () => filter(query, index, nextCategory, focus) : null;
     if (failed) return;
     surface.noteText("");
     if (!query) delete state.beforeFilter;
@@ -210,12 +233,10 @@ export function mountContinuousList(host, options) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= count) return false;
     surface.noteText("");
     if (position(index) < 0) {
-      if (base && matchedPosition(base, index) < 0) {
-        base = null;
-        category.value = state.category = "";
-      }
-      filter("", index);
+      filter("", index, base && matchedPosition(base, index) < 0 ? "" : state.category, focus);
+      if (failed || position(index) < 0) return false;
       surface.noteText("Filter cleared to show this row.");
+      return true;
     }
     paint({ pos: position(index), focus });
     return !failed;
@@ -295,19 +316,14 @@ export function mountContinuousList(host, options) {
   };
   const untrack = trackList(host, controller);
   listen(host, "keydown", keydown);
-  listen(category, "change", () => {
-    state.category = category.value;
-    base = categoryRows(options.categories, state.category, count);
-    delete state.beforeFilter;
-    filter(state.query, base?.[0] ?? 0);
-  });
+  listen(category, "change", () => filter(state.query, undefined, category.value));
   listen(input, "compositionstart", () => { composing = true; });
   listen(input, "compositionend", () => { composing = false; filter(input.value); });
   listen(input, "input", event => { if (!composing && !event.isComposing) filter(input.value); });
   listen(clear, "click", () => { filter(""); input.focus({ preventScroll: true }); });
   listen(reveal, "click", () => goTo(selectedIndex));
   listen(retry, "click", () => retryFilter ? retryFilter() : paint(pending || { pos: restored() }));
-  listen(root, "scroll", schedule);
+  listen(root, "scroll", () => schedule(false));
   observer.observe(root);
   observer.observe(host);
   if (surface.toolsBar) observer.observe(surface.toolsBar);

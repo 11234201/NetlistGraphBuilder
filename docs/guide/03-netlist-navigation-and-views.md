@@ -50,7 +50,9 @@
 
 顶部搜索框支持跨模块检索 `Module`、`Port`、`Net`、`Cell instance` 和 `Cell type`。已载入工作区也可按目标名称、运算符或表达式文本检索算子。每条结果标注类别、名称与所属模块。
 
-**键盘操作**：非编辑状态下按 `/` 聚焦搜索，`ArrowUp` / `ArrowDown` 移动候选，`Enter` 激活，`Esc` 收起，点击右侧 `×` 清空。
+**键盘操作**　非编辑状态下按 `/` 聚焦搜索。用 `↑` / `↓` 逐项移动，用 `PageUp` / `PageDown` 按可见范围移动。按 `Enter` 激活当前候选，按 `Esc` 收起，点右侧 `×` 清空。
+
+在结果框里向下滚动可继续看后面的命中项。Compare 只查已应用的 A、B 模块，遇到同名结果先核对侧别。Live 单图搜索会按需加载后续结果，状态提示见[第 8 章](08-remote-workbench-and-eda.md#live-provider-接入)。
 
 **激活与聚焦行为**：
 
@@ -70,7 +72,7 @@
 
 选中带多位连接的单元，在 `Connections → Pin signals` 找到引脚。点击 `Signal` 列的链接可选中对应线网或范围，点击 `Connected` 列可定位对端。遇到拼接、重复接线或多个槽位时，展开 `Bit mapping` 查看每一项。长表上方的 `Parent occurrence ↓` 可直接跳到父层接线。
 
-每页最多显示 100 行，每组链接最多显示 20 项。点击 `Next` 后还有下一页时，按 Enter 可继续翻页。`Attributes` 也能查看原始引脚和位宽，两个页签分别保留阅读位置。换到另一对象后从首页开始。
+引脚较多时可以直接从第 100 行滚到第 101 行。也可以在列表底部的 `Go to` 中输入 `101` 并按 `Enter`。行号从 1 开始，例如按 `P0`、`P1` 依次列出引脚时，第 101 行对应 `P100`。`Attributes` 也能查看原始引脚和位宽，两个页签分别保留阅读位置。
 
 在 `Inspector → Connections` 选中整段总线后，每行信号链接只选中该行覆盖的范围。例如选中 `a[7:0]` 后，接收端使用 `{a[7:6],a[2:1]}`，可分别追踪这两段。点击具体引脚位时，状态栏会注明逻辑位号和对应的共用引脚。开启 `Show aliases` 可查看中间的赋值节点。
 
@@ -152,9 +154,9 @@ endmodule
    - **Port**：列出端口方向、内部连接线网及相邻单元。
    - **Net**：列出驱动源（driver）、负载（loads）与路径端点；真实可布线 net 提供 `Net routing` 开关，派生范围和合成接线主干不提供该开关（详见 [4.4 指定 Net 不布线](04-layout-routing-and-adjust.md#44-指定-net-不布线net-routing)）。
    - **Split / Join**：列出接线对象的 `Bit mapping`，按源端或目标端位序逐项对照信号及相邻端点。
-   - **FANOUT**：多个负载经过 Join 时，链接在抽头名前列出接收实例和引脚。点击链接定位到对应的 Join，再从 `Bit mapping` 查看位段或跳到接收端。超过 20 个目标时可用 **Next** 翻页。
+   - **FANOUT**　多个负载经过 Join 时，按接收实例和引脚区分同名抽头。若只显示对端数量，先点数量查看所有负载。点链接定位对应的 Join，再从 `Bit mapping` 核对位段或跳到接收端。
 2. **`Attributes`** 按来源列出实例、引用模块、端口或线网的注释。选中线段时只显示整根声明及与该线段相交的记录。折叠 `assign` 后可按目标和行号区分别名来源。`Multiple values` 表示同一目标和类别下有同键异值记录，界面保留所有值。单元类型、分类、推断来源及显示覆盖见顶部摘要，转换与诊断见 `Definition & inference`，展开 `Inference details` 查看补充证据及 Liberty 函数原文。
-   每个注释区和长引脚表每页最多 100 条。用 `Previous` 或 `Next` 翻页后可从新页首行继续阅读。重选同一对象保留页码，`Connections` 和 `Attributes` 的引脚页码各自独立。`Navigator → Design` 中的模块注释也可单独翻页。
+   长注释区可按键名、值或来源筛选。`Navigator → Design` 中的模块注释也能滚动和筛选。在 Compare 中先核对 A、B 标记，再查看各自的注释。
 3. **`Analysis`** 的 `Traversal` 列出直接扇入、扇出和可达节点。普通对象按完整模块统计，`Outside view` 表示邻居在当前视图外。显示用的扇出 Hub 按展示图统计。节点数排除起点，深度取沿该方向到各节点的最短跳数的最大值。`Related reconvergence` 仅列当前可见范围内的见证路径关联。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。
 5. **`Adjust`**：仅在显式以 `?debug=1` 打开页面并开启 `Debug: Adjust` 后显示，用于编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。
@@ -179,10 +181,14 @@ endmodule
 
 算子识别依据受支持的语法、精确类型或接口 profile；任意含 `ADD`、`MUX` 等字样的自定义类型不一定通过验证。已加载的模块定义、用户单元定义、Liberty 和内置库事实仍按其优先级生效。遇到 `unverified`、`mismatch`、`Width status = unknown/conflict` 时，先查看 `Diagnostic` / `Reason`、引脚角色与原连接，再按 [2.6 Cell Config](02-import-and-libraries.md#26-cell-config自定义单元类型配置) 补充有来源的定义。可证明的结构连接继续保留；`verified` 表示接口证据通过，不表示完成了功能仿真或等价验证。本工具也不执行完整行为级 RTL，语法边界见 [2.4](02-import-and-libraries.md#24-支持的-verilog-语法与注释属性)。
 
-**长表分页与连续追踪**：
+### 沿连接追踪多个目标
 
-- 滚动详情时对象摘要与页签固定可见；连接/层次表超过 `100` 行、关联目标超过 `20` 项时分页显示，不减少模型数据。
-- 所有可点击的 `Net`、`Driver/Load`、`Connected`、`Fanin`、`Fanout` 条目均支持**点击连续追踪**：目标已绘制则直接选中居中；目标在局部图外时自动扩展或建立 `Focused` 视图，不退回耗时的 `Whole` 整图。
+滚动时对象摘要和页签保持可见。以输出引脚连接 21 个负载为例。
+
+1. 在 `Connections` 的长表中，若有方向选择器，选 `Outputs` 限定输出引脚，选 `All` 恢复全部。筛选框可输入引脚名、网名或接收端名称。
+2. 点 `21 loads ›` 在右栏查看负载。若当前文字只匹配一个负载，父行会显示 `1 / 21 loads ›`。进入后可直接查看该负载，清空筛选可看全部。`Traversal → Immediate` 里成组的目标也可按数量打开。
+3. 在明细中点 `← Back to …`，或让焦点停在列表行上按 `Esc`，返回刚才的引脚。短的 `Bit mapping` 可在行内展开，长映射会在同一栏打开。
+4. 点具体对象链接可沿连接继续追踪。已绘制的目标会居中选中，局部图外的目标会扩展或建立 `Focused`。用 `Alt+Left` 回到刚才的对象和来源列表。直接在画布上另选对象时，新列表从头显示。
 
 ### 本层连接与跨父层连接（Current module vs. Parent occurrence）
 
@@ -256,11 +262,11 @@ Focused 是局部视图；若回路中部分节点位于当前范围之外，可
 
 打开 **`Navigator → Analysis`**，即可分析当前可见逻辑（Whole 或 Focused 范围）中的组合重收敛结构：
 
-- **结果列表**：顶部显示模块、范围、可见节点数与结果数。每一行对应一个分叉点（多输出单元带输出引脚名）和一个汇合门——表示同一信号分叉后经两条内部单元互不重合的路径到达该汇合门。
+- **结果列表**　顶部显示模块、范围、可见节点数与结果数。每行对应一个分叉点和一个汇合门，同一信号从分叉点出发，沿两条内部单元互不重合的路径到达汇合门。多输出单元还会显示输出引脚名。可按分叉点或汇合点的名称、ID 筛选，也可用 `Go to` 跳到指定行。
 - **详情与着色**：点击一行打开 `Inspector → Analysis`，列出两条见证路径、各自的门级数与连接数：
   - 路径 1 为**蓝色**，路径 2 为**橙色**，共用端点或线段为**紫色**。
-  - `Connections between endpoints` 显示并集状态、可展示的连接数和两条见证之外的额外连接数。部分结果只报告已发现的连接。点 `Show all connections` 可按原顺序分页查看，每页最多 12 条。`not routed` 的隐藏线网仍参与逻辑分析。
-  - `Locate`、`Zoom to selection` 和 `F` 定位两条见证路径。点 `Back to …` 返回对象并保留高亮，点 `Clear` 清除该侧分析高亮。选中画布路径成员后，可从 `Related reconvergence` 跳到对应结果。翻页后用 `Show current result` 找回当前行。
+  - `Connections between endpoints` 显示并集状态、可展示的连接数和两条见证之外的额外连接数。部分结果只报告已发现的连接。点 `Show all connections` 按原顺序连续查看连接。两条路径和并集较长时，可分别在对应分区筛选连线。`not routed` 的隐藏线网仍参与逻辑分析。
+  - `Locate`、`Zoom to selection` 和 `F` 定位两条见证路径。点 `Back to …` 返回对象并保留高亮，点 `Clear` 清除该侧分析高亮。选中画布路径成员后，可从 `Related reconvergence` 跳到对应结果。当前项被筛选隐藏或滚出视野后，点 `Show current result` 找回。
 - **范围与边界语义**：
   - `Focused` 裁掉一条支路后，对应结果自动移除；平移、缩放和移动单元保留已完成分析。
   - Compare 中用 `Side A` / `Side B` 浏览两侧结果。选择结果后检查右栏的侧别、模块和范围。返回时仍可查看原侧的对象。

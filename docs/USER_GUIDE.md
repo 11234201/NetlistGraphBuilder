@@ -1,6 +1,6 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.10.2` 源码与 Windows / Linux 离线包。完整教程拆分为 **11 份分册**，便于按主题查阅与维护。
+本教程按主题分成 **11 份分册**，介绍如何使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图。长列表的操作以当前源码为准。已发布的 `v1.10.2` 离线包中，部分列表仍显示翻页按钮。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
 - **v1.10 入门**　按[第 1 章](guide/01-getting-started.md)启动工作台、查看任务进度并练习取消。用[第 3 章](guide/03-netlist-navigation-and-views.md)的示例浏览层次，再按[第 6 章](guide/06-show-path.md)追踪跨层路径。渲染后端、旧档恢复与 Debug 编辑见[第 4 章](guide/04-layout-routing-and-adjust.md)。
@@ -42,6 +42,7 @@
 | 打开/取消 AIG 及导入 `.level` | `File → AIG + Level → Open AIG…` / `Cancel AIG import` / `Open levels…` / `Paste levels…` | [7.1](guide/07-aig-workspace.md#71-导入同页多份-aig-与-search-first-筛选) · [7.2](guide/07-aig-workspace.md#72-aig-level-层级与裕量报告) |
 | 导出 SVG、保存/加载 Golden | `File → Export & snapshots`（Compare 单侧导出见 `Show Path → Path information`） | [4.6](guide/04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复) · [6.3](guide/06-show-path.md#63-与-focused-联动状态栏控制保存与导出) |
 | 隐藏/恢复左右面板 | 面板标题 `‹ Hide` / `Hide ›`、上下文栏 `Navigator` / `Inspector` | [1.4](guide/01-getting-started.md#14-隐藏恢复与调整左右面板) |
+| 在长列表中找一行 | 在列表内滚动或筛选，用 `Go to` 跳到行号。用 `Show selection` 或 `Show current result` 找回选中项 | [通用操作](guide/01-getting-started.md#在长列表中查找和定位) · [连接与对端](guide/03-netlist-navigation-and-views.md#沿连接追踪多个目标) · [终端定位](guide/08-remote-workbench-and-eda.md#在终端定位列表行) |
 | 模块层次、统计、重收敛与路径 | 左侧 `Navigator` → `Hierarchy` / `Design` / `Analysis` / `Path`（AIG 含 `Objects` / `Names`） | [3.1](guide/03-netlist-navigation-and-views.md#31-模块选择与层次树导航) · [3.6](guide/03-netlist-navigation-and-views.md#36-分析当前子图的重收敛路径) · [6.1](guide/06-show-path.md#61-打开入口与指定端点) |
 | 对象连接、属性、分析、时序与调整 | 右侧 `Inspector` → `Connections` / `Attributes` / `Analysis` / `Timing`（Debug Adjust 开启后追加 `Adjust`；AIG 为 `Connections` / `Analysis` / `Source`） | [3.4](guide/03-netlist-navigation-and-views.md#34-inspector-页签与跨层连接追踪) · [7.3](guide/07-aig-workspace.md#73-图元约定对象浏览与-blif-名称映射) |
 | 总线/逐位视图与算子符号 | `Settings → Display → Connections` 的 `Buses` / `Bits`；`Gate symbols` 的 `Rectangles` / `Conventional` | [第 3 章跟做练习](guide/03-netlist-navigation-and-views.md) · [4.3](guide/04-layout-routing-and-adjust.md#43-显示选项与大图渲染策略) |

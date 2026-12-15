@@ -58,7 +58,26 @@ async function checkPageFailure({ page, inspector }) {
     if (attempts === 2) await jump(1);
   }
   assert.equal(await page.evaluate(() => globalThis.pageFailures), 3);
-  const { visible, entries } = await readFailureLog(page, "warning", code, 2);
+  // A failed reveal must not silently jump to the first filtered record
+  // or replace the failure notice with a successful filter-clear message.
+  const filter = signals.locator("[data-list-filter]");
+  const direction = signals.locator("[data-list-category]");
+  for (const mode of ["text", "direction"]) {
+    if (mode === "text") await filter.fill("P0");
+    else await direction.selectOption("output");
+    await page.evaluate(() => { globalThis.failInspectorPage = true; });
+    const result = await signals.evaluate(async host =>
+      (await import("/src/ui/continuous_list.js")).continuousListAt(host).goTo(100));
+    assert.equal(result, false);
+    assert.equal(await status.textContent(), "Could not display this list.");
+    assert.equal(await filter.inputValue(), mode === "text" ? "P0" : "");
+    assert.equal(await direction.inputValue(), mode === "text" ? "" : "output");
+    assert.equal(await rows.locator("th code").innerText(), mode === "text" ? "P0" : "Y");
+    await page.evaluate(() => { globalThis.failInspectorPage = false; });
+    await retry.click();
+    assert.equal(await page.evaluate(() => document.activeElement.closest("[data-list-index]")?.dataset.listIndex), "100");
+  }
+  const { visible, entries } = await readFailureLog(page, "warning", code, 4);
   for (const details of visible) {
     assert.equal(details.code, code);
     assert.equal(details.operation, "netlist.inspector.list");
@@ -77,9 +96,9 @@ async function checkPageFailure({ page, inspector }) {
     assert.match(details.error.stack, /objectDetailsPanel/);
     assert.ok(details.start <= 100 && details.end > 100);
   }
-  assert.deepEqual(visible.map(item => item.error.cause.message).sort(), ["Missing pin group #1", "Missing pin group #3"]);
+  assert.deepEqual(visible.map(item => item.error.cause.message).sort(), [1, 3, 4, 5].map(i => "Missing pin group #" + i));
   const exported = entries.filter(entry => entry.details?.code === code);
-  assert.equal(exported.length, 2);
+  assert.equal(exported.length, 4);
   assert.ok(exported.every(entry => entry.level === "warning" && entry.phase === "navigation"));
   for (const details of visible) assert.deepEqual(exported.find(entry =>
     entry.details.error.cause.message === details.error.cause.message)?.details, details);

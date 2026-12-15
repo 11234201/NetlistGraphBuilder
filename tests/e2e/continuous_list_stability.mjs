@@ -101,8 +101,13 @@ async function run({ page, mount, inspector }) {
     if (run >= 5) samples.push(metrics);
     if ([4, 24, 49].includes(run)) marks.push(await resources());
   }
+  let commits = 0;
   for (let i = 0; i < 5; i++) {
-    frameTimes.push(...await inspector.evaluate(async panel => {
+    const sample = await inspector.evaluate(async panel => {
+      const rows = panel.querySelector(".pin-signal-table > tbody");
+      let commits = 0;
+      const observer = new MutationObserver(() => commits++);
+      observer.observe(rows, { childList: true });
       const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
       const values = [];
       let previous = await frame();
@@ -112,9 +117,14 @@ async function run({ page, mount, inspector }) {
         values.push(now - previous);
         previous = now;
       }
-      return values;
-    }));
+      observer.disconnect();
+      return { values, commits };
+    });
+    frameTimes.push(...sample.values);
+    commits += sample.commits;
   }
+  console.log("Row window changes in 150 frames", commits);
+  assert.ok(commits > 0 && commits < 90);
   function distribution(values) {
     values.sort((a, b) => a - b);
     return { median: values[Math.floor(values.length / 2)], p95: values[Math.ceil(values.length * 0.95) - 1], max: values.at(-1) };

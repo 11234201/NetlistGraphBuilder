@@ -36,7 +36,7 @@
 
 BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续唯一的 `newCiLv` 列设初始层级。源名 `node_30` 在画布上缩短为 `30` 时，表中仍填 `node_30`。[配套示例](../../examples/aig_ci_inputs.csv)可与[示例 BLIF](../../examples/aig_ci_inputs.blif)一同导入。
 
-在 `Inspector → Analysis → CI input data` 中可查看来源、解析后的初始层级和原始列。原文 `005` 对应层级 `5`。超过 100 列时用 `Show original fields` 展开，每页最多 100 列。字段旁的 `Copy` 会原样复制该值，保留空格。
+在 `Inspector → Analysis → CI input data` 核对来源和解析后的初始层级。例如 `newCiLv` 原文为 `005` 时，初始层级为 `5`。超过 100 列时点 `Show original fields` 展开。可按字段名或原始值筛选，用 `Go to` 跳到原始列号。字段旁的 `Copy` 保留原文和空格。
 
 ### 两种输入形式
 
@@ -59,12 +59,13 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
 - **图元与极性**：信号自下向上流动——**正三角形**为主输入（PI），**倒三角形**为主输出（PO），**椭圆**为二输入 AND 节点；**虚线边**表示逻辑反相（含输出端反相），实线边表示正相传输。BLIF 的 PI/AND/PO 使用源名称生成标签：单字母前缀加尾部数字保留全名（`n42`、`x42`），其他前缀只显示尾部数字（`node_42` → `42`）；前导零保留，没有尾部数字则保留全名。完整源名称在 Source 查看，内部稳定 ID 独立于标签；ABC DOT 保持既有标签。
 - **`Navigator` 面板**：
   - `Design`：规模统计、最大逻辑深度/最大输出拓扑层级、Level 信息与分析摘要。
-  - `Objects`：默认列出输入/输出，可按类型（PI / PO / AND / Constants）、名称或来源 ID、关键路径与扇出筛选，按名称/深度/拓扑层级/扇出排序（每页最多 100 项；点击 `Show selection` 跳转至当前选中项所在页）。**列表筛选仅过滤左侧列表，不裁剪画布。**
-  - `Names`（存在 BLIF 名称映射时显示）：使用独立注释行 `# <BLIF信号ID> <设计名称>` 定义映射（保留层次分隔符与方括号）。画布与导出 SVG 显示原始信号名，顶部 `Search` 与 `Names` 页可按设计名、原始 ID、画布节点 ID 检索并跳转；同名或一对多映射会在 `Names` 列出全部候选，冲突与未声明信号汇总在 `Log` 中。
+  - `Objects` 默认列出输入和输出。可按类型、名称或来源 ID、关键路径和扇出筛选，也可按名称、深度、拓扑层级或扇出排序。筛选只改变列表内容，画布保留原范围。
+  - 有 BLIF 名称映射时可打开 `Names`。使用独立注释行 `# <BLIF信号ID> <设计名称>` 定义映射，保留层次分隔符和方括号。画布与导出 SVG 显示原始信号名。顶部 `Search` 与 `Names` 可按设计名、原始 ID 或画布节点 ID 检索。同名或一对多映射在 `Names` 中逐条列出，冲突和未声明信号汇总在 `Log` 中。
+  - 两个列表都可连续滚动。点 `Show selection` 找回选中对象或当前映射，核对行号后可用 `Go to` 再次定位。
 - **`Inspector` 三页签**：
-  - `Connections`：独立输入槽位（Input slots）、边极性与上下游邻接节点，点击输入槽位可直接选中对应连线。
+  - 选中节点后，在 `Connections` 中选 `All` 会先列输入边，再列输出边。用 `Fanin` 或 `Fanout` 限定方向，再按端点名、ID 或输入槽筛选。点节点名选中相邻节点，点 `Slot` 选中对应的边。即使两条边的端点相同，也可按输入槽和极性区分。
   - `Analysis`：逻辑深度/拓扑层级、Reported AT/RT/Slack、扇出引用统计，以及当前对象的相关逻辑块/重收敛列表。
-  - `Source`：原始来源 ID、归一化折叠的 BUF/NOT 别名链、极性、映射设计名与源文件行列位置（支持一键复制）。
+  - `Source` 列出原始来源 ID、归一化折叠的 BUF/NOT 别名链、极性、映射设计名与源文件行列位置。来源与设计名同时存在时，点 `Sources` 或 `Mapped names` 直达对应分区。两区可分别筛选、复制和回看。
 
 ---
 
@@ -107,17 +108,19 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 ### Reconvergence（重收敛）
 
 - 列出 `Stem`（分叉点）到 `Merge`（汇合点）的结构重收敛；点击一行以蓝色 / 橙色高亮两条仅共享起点和终点的见证路径 A / B，详情显示端点、AND 深度与沿途节点（`edges` 为边数而非时间延迟）。
-- 按需计算完成后，`Path union` 给出通往同一汇合点的路径并集，额外路径以青色显示。
+- 可按分叉点或汇合点的名称、ID 筛选结果。点某行后，在右侧选择 `Both paths`、`Path A` 或 `Path B`，再按节点 ID 或名称筛选。每步都标出所属路径和步号。
+- `Path union` 计算完成后，可切到 `Union` 浏览并集节点。额外路径在画布上以青色显示。
 
 ### Blocks（逻辑块识别）
 
-- 自动识别 **XOR2**、**XNOR2** 与二选一 **MUX2**（覆盖典型 AND/反相边及有界 cut 内等价变体），可按 `Root type` 筛选。
-- `Function at the positive root` 展示根节点出边取反前的函数；`Root output uses` 逐条列出下游输出槽、边极性与接收端实际函数（如同一 XNOR 根驱动实线得 XNOR、驱动反相虚线得 XOR）；中间节点外引支路列在 `External uses of internal signals`。
+- 自动识别 **XOR2**、**XNOR2** 与二选一 **MUX2**，覆盖典型 AND/反相边及有界 cut 内等价变体。先按 `Root type` 限定类型，再按根节点 ID 或名称筛选。
+- `Function at the positive root` 展示根节点出边取反前的函数。`Root output uses` 逐条列出接收端、输入槽、边极性与实际函数。例如 XNOR 根驱动正相边得到 XNOR，驱动反相边得到 XOR。`External uses of internal signals` 列出内部节点引出的支路。
+- 两类用途同时存在时，可选 `All uses`、`Root` 或 `Internal`，再按接收端或输入槽筛选。
 - `candidates` 为合法边界候选数，`distinct roots overall` 为不同根总数；同一根的正反相用途不重复计作两个物理块。
 
 ### 从节点查找相关结构（点相关查询）
 
-选中节点或边后打开 **`Inspector → Analysis`**，通过 `Related blocks` 与 `Related reconvergence` 分别查看关联，每类每页 20 项。点击结果会切换左侧类别和页码并高亮对应项。后续筛选或翻页隐藏了该项时，点 `Show current result` 即可找回。查看结果时用 `Locate`、`Zoom to selection` 或 `F` 定位。
+选中节点或边后打开 **`Inspector → Analysis`**，在 `Related blocks` 和 `Related reconvergence` 中分别滚动或筛选。点击结果会切换左侧类别并高亮该项。若筛选或滚动后看不到当前结果，点 `Show current result` 找回。用 `Locate`、`Zoom to selection` 或 `F` 定位画布。查看完毕后，点 `Back to …` 返回原对象。
 
 | 查询对象 | 当前关联范围 |
 | --- | --- |

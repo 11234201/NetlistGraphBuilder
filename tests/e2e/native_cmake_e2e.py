@@ -51,6 +51,13 @@ with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())
     probe.unlink()
     run(*asset_build)
     assert '"src/maintenance_probe.js"' not in generated.read_text(), "removed asset still embedded"
+    style = checkout / "src/ui/maintenance_probe.css"
+    style.write_text(".maintenance-probe { display: grid; }\n")
+    run(*asset_build)
+    assert '"src/ui/maintenance_probe.css"' in generated.read_text()
+    style.unlink()
+    run(*asset_build)
+    assert '"src/ui/maintenance_probe.css"' not in generated.read_text(), "removed stylesheet still embedded"
     with (checkout / "styles.css").open("a") as stream:
         stream.write("\n/* incremental maintenance probe */\n")
     stamp = generated.stat().st_mtime_ns

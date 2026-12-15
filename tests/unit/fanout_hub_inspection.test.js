@@ -61,7 +61,7 @@ test("fanout hubs retain the driver and every Join target with bounded target pa
   assert.equal(new Set(output.peerTargets.map(target => target.terminalLabel)).size, 25);
   const html = renderObjectDetails(inspection).split('<section data-inspector-section="analysis"')[0];
   assert.equal((html.match(/data-selection-target-id="bus-join:/g) || []).length, INSPECTION_TARGET_PAGE_SIZE);
-  assert.match(html, /data-inspection-page-group="peers:1" data-inspection-page="1"/);
+  assert.match(html, /data-inspection-snapshot="peers:1" data-current-page="1"/);
   const last = renderObjectDetails(inspection, { pages: { "peers:1": 1 } }).split('<section data-inspector-section="analysis"')[0];
   assert.equal((last.match(/data-selection-target-id="bus-join:/g) || []).length, 5);
   for (const [index, target] of output.peerTargets.entries()) {

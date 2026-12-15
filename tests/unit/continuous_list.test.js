@@ -36,6 +36,26 @@ test("old page boundaries have no effect on a bounded viewport", () => {
   }
 });
 
+test("small scrolls consume existing buffers without exceeding the mounted row budget", () => {
+  for (const size of [42, 56, 70]) {
+    const heights = rowHeights(206, size);
+    let changes = 0, last;
+    for (let frame = 0; frame < 150; frame++) {
+      const y = heights.offset(206) - 475 - 48 * frame;
+      const w = listWindow(heights, 206, y, 475, null, last);
+      if (last?.first !== w.first || last.last !== w.last) changes++;
+      assert.ok(w.first <= w.start && w.last >= w.end);
+      assert.equal(w.start, Math.floor(y / size));
+      assert.ok(w.last - w.first <= w.end - w.start + 11);
+      assert.equal(w.before + size * (w.last - w.first) + w.after, 206 * size);
+      last = w;
+    }
+    assert.ok(changes < 50);
+    const small = listWindow(heights, 206, last.y, 100, null, last);
+    assert.ok(small.last - small.first <= small.end - small.start + 11);
+  }
+});
+
 test("filter matches the full series and preserves original positions", () => {
   const data = ["a", "U0/\\IN[1] ", "U1/\\in[11]", "U0/\\in[1] next"];
   const matches = listMatches(data.length, i => data[i], "  [1]  u0/\\in");

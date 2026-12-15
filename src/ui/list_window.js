@@ -41,8 +41,13 @@ export function listWindow(heights, count, y, height, target, previous, buffer =
   const end = top + height <= 0 ? 0 : Math.min(count, heights.index(top + height - 0.01) + 1);
   const outside = top >= full || top + height <= 0;
   const short = count <= 8;
-  const first = short ? 0 : outside ? start : Math.max(0, start - buffer);
-  const last = short ? count : outside ? end : Math.min(count, end + buffer);
+  // Consume the existing buffer on small scrolls. A seek or a compressed
+  // scroll range always recomputes both spacers around the requested row.
+  const reuse = !outside && !jump && target == null && full <= extentLimit &&
+    previous.first <= Math.max(0, start - 1) && previous.last >= Math.min(count, end + 1) &&
+    previous.last <= count && previous.last - previous.first <= end - start + 2 * buffer + 1;
+  const first = short ? 0 : outside ? start : reuse ? previous.first : Math.max(0, start - buffer);
+  const last = short ? count : outside ? end : reuse ? previous.last : Math.min(count, end + buffer);
   const gap = Math.min(full - extent, Math.max(0, top * (full - extent) / Math.max(1, full - height)));
   const before = Math.max(0, heights.offset(first) - gap);
   const after = Math.max(0, extent - before - (heights.offset(last) - heights.offset(first)));

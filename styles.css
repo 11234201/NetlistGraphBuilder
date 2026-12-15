@@ -2211,8 +2211,6 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 @container (max-width: 240px) {
   .timing-table th:first-child, .timing-table td:first-child { position: static; }
 }
-.inspection-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; color: var(--ui-muted); font-size: 11px; }
-.inspection-pagination button { min-height: 26px; border: 1px solid var(--ui-border); background: #fff; }
 #selectionDetails { scroll-padding-top: calc(var(--inspector-summary-height, 0px) + 52px); }
 #selectionDetails .inspector-object-header { padding-bottom: 6px; margin-bottom: 2px; }
 #selectionDetails .inspector-object-name { margin-bottom: 4px; }
@@ -2220,9 +2218,6 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #selectionDetails .inspector-tabs { margin-bottom: 4px; }
 #selectionDetails [data-inspector-section] > .connection-section:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
 #selectionDetails [data-inspection-list] { scroll-margin-top: 6px; }
-#selectionDetails [data-inspection-list] > .inspection-pagination { margin: 0 0 4px; }
-#selectionDetails .inspection-pagination span { margin-right: auto; font-variant-numeric: tabular-nums; }
-#selectionDetails .inspection-pagination button { padding: 2px 6px; }
 #selectionDetails [data-pin-table-host] { container-type: inline-size; }
 .pin-signal-table { table-layout: fixed; }
 .pin-signal-table > thead th:first-child { width: 18%; }
@@ -2461,8 +2456,6 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .aig-structure-details h4 { font-size: 12px; margin: 18px 0 8px; }
 .aig-structure-details .selection-link { max-width: 100%; overflow-wrap: anywhere; }
 .aig-structure-details .aig-source-list { padding-inline-start: 18px; }
-.inspection-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 8px; font-size: 12px; }
-.inspection-pager button { min-height: 28px; padding: 3px 8px; border: 1px solid var(--ui-border); background: var(--ui-surface); color: var(--text); font: inherit; cursor: pointer; }
 .aig-pin-list li, .aig-witness-list li { padding: 5px 0; overflow-wrap: anywhere; font-size: 12px; }
 .aig-pin-list code, .aig-witness-list span { display: inline-block; min-width: 38px; }
 .aig-pin-list small { opacity: .7; }

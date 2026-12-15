@@ -51,3 +51,45 @@
 
 - 接续 5782cab3。Added、Removed、Replaced、Rewired、Restructured 各自持有分区和筛选，关闭抽屉释放行，重开按版本对及组 ID 恢复。检视发现第 51 组曾被底栏遮挡，按实际行高调整估计和上下滚动留白。以 elementFromPoint 验证第 50、51 组真实命中。
 - integrated/l6.unit 58/58。l6.orig 为原 test:mapping-compare，l6.mock 为增加 --continuous-lists 的双版本 Provider 用例，均退出 0。五类各 51 组，切栏不重建其他列，保留双侧相机。验证第 50 组超预算的失败归属与 JSONL，第 51 组在两侧分别定位 2 和 3 个根。截图 integrated/dc_runs/phase5_mapping_compare/mapping-node-ttwutT/mapping-list-tail.png。
+
+## L7 · 集成检视与交付
+
+L0 至 L6 的提交依次为 `9c4e0df7`、`5b39727d`、`eb100e65`、`9986b8b0`、`200b683c`（L3 补充）、`40bf7419`、`5782cab3`、`da1d59df`。L7 的代码、测试及本节随同一提交交付。以下日志相对 L0 目录的 `integrated/`，除单列的失败项外均退出 0。该副本以服务器已有的 `e62b276c` 为底本，保留同期 LIM 变更。逐文件核对本任务的集成输入。
+
+### 检视及修复
+
+- 清掉静态详情中的旧翻页按钮及样式，保留快照范围和远程页码语义。慢滚动复用缓冲行，窗口内只滚动时省去逐行测量。容器大小、换行或展开变化仍触发测量。补测见 [窗口单测](../../tests/unit/continuous_list.test.js)和[工作台轨迹](../../tests/e2e/continuous_list_stability.mjs)。
+- 文本或方向筛选外的目标构造失败时，保留原行、筛选和错误提示。重试成功后聚焦 P100。之前会把失败提示覆盖为清空筛选成功，并可能跳到首项。用[故障注入](../../tests/e2e/inspector_list_failure_e2e.mjs)核对 5 次故障、4 条独立告警、原异常及 cause、对象与区间、Log 详情和 JSONL 导出。导出在用例内逐条比对，保留运行结果 l7.finalretry。
+- Linux 原生启动器遗漏了 src 内分模块的 CSS。补齐内嵌资源、变更触发重构建和 HTTP MIME、内容比对测试。同步更新用户指南、设计、架构、远程命令与排障文档。
+
+### 集成验证
+
+| 范围 | 结果与证据 |
+|---|---|
+| 单测与依赖 | `npm run test:brief` 与 npm test 共用套件。l7.finalunits 共 4624 项，4623 通过，1 跳过，0 失败。l7.finalarch 有 662 个模块、1958 条依赖，解析缺失、越界和环均为 0。l7.finaldocs 记录本次文档链接检查 |
+| 工作台与 Netlist | l7.ui、l7.display、l7.log 通过。l7.finalpins、l7.finalattrs、l7.finalretry、l7.bus、l7.mb、l7.focus、l7.disp2 覆盖连接、注释、错误恢复、总线身份、多位、局部逻辑与分析。l7.trace 在 1366×768 首次挂载 10 行，基线 100 行。初选 225.6 ms，预热后命令耗时中位 45.2 ms，最大 57.0 ms。206 行的文本和动作目标有序记录与 L0 哈希相同 |
+| AIG | l7.agen 432/432，l7.aig、l7.agview、l7.aigs、l7.t52 通过。覆盖 DOT 和 BLIF、映射与冲突、连接双槽、来源、CI 和结构分析。截图在 dc_runs/continuous_lists/ 与 dc_runs/list_trace/ |
+| 搜索、比较和远程控制 | l7.finalquery 通过 Netlist 25、AIG 101、Path 21 和回读重试。l7.live、l7.mapping、l7.finalcompare 通过，五类各 51 组。l7.full 的 host、design、navigation、analysis、limits 无缺失，最后复跑 l7.finalnav。l7.finalprotocol 的 npm、ELF、Python 共 63/63 |
+| 大图与构建 | l7.real 用服务器的 port_directions/manifest.json 跑过 bp_quad 及 netcard。l7.configure、l7.build、l7.ctest 为 Linux Release 构建及 CTest 10/10。最后重构建 l7.rebuild 与 l7.finalnative 集成复测 1/1。合成万门画布未达标，详见下节 |
+
+### 连续列表和画布性能
+
+[实测脚本](../../tests/e2e/continuous_list_stability.mjs)在六种视口、125% CSS 缩放和不同栏宽检查实际命中。缩放未覆盖操作系统级设置。1920×1080，Inspector 560 px，206 引脚及 21 个接收端。50 轮跳首尾、打开第 21 个接收端、返回 Y 并切换页签。去掉前五轮，耗时单位为 ms，每格依次为中位数、P95、最大值。
+
+| 轨迹 | l7.stability3 集成期间 | l7.quiet 其他本任务测试结束后 |
+|---|---|---|
+| 首行 | 15.5 / 23.2 / 28.8 | 15.4 / 17.8 / 22.4 |
+| 尾行 | 26.5 / 42.1 / 50.0 | 26.8 / 34.6 / 40.8 |
+| 尾行同步脚本 | 9.8 / 15.7 / 18.4 | 10.3 / 11.9 / 13.4 |
+| 打开明细 | 30.4 / 50.9 / 58.6 | 29.7 / 37.8 / 39.6 |
+| 返回原行 | 36.3 / 63.8 / 66.2 | 35.1 / 43.4 / 48.6 |
+| 滚动帧间隔 | 16.7 / 33.3 / 50.0 | 16.7 / 16.7 / 16.8 |
+
+- 两轮均在 150 帧内更新行窗口 23 次。第 5、25、50 轮主动 GC 后均为 1 个文档、14518 个节点、292 个监听器，JS 堆约 12.36、12.57、12.15 MB。跳转及返回 P95 均小于 100 ms。滚动 P95 在集成期间超过 33 ms 建议值 0.3 ms，单独复测达标。共享服务器负载不同，保留两次结果。
+- `benchmark:frontend` 五种场景各五轮，`benchmark:aig-browser` 八组样本通过，证据分别在 dc_runs/interaction-1797348452880 和 dc_runs/aig-performance-1797349035253。AIG 1024 Standard 的画布选中仍慢，五轮选中 P95 的中位数新版为 1315.8 ms，回退副本 1261.1 ms。两次同机使用不同的六核子集。这项包含画布选择，不能当作列表滚动延迟。
+- **未通过**。`npm run test:large-shell` 在 l7.shell 退出 1。万门 Whole 手势帧间隔 P95 为 36.1 ms，要求 <20 ms。单独复测 l7.quietCanvas 仍为 36.4 ms，退出 1。原版 baseline/l0.interact 为 36.8 ms。复测时最长阻塞 17 ms、选中 P95 97.8 ms、提交最大 7.5 ms、局部图绘制 P95 318.5 ms，均符合各自上限。原始报告在 dc_runs/large_shell/ 下的 interaction-mock-K7eNkp 和 interaction-mock-6Cp3nh。保留原画布门槛，此项仍待优化。
+
+### 打包与回退
+
+- Windows 本机执行 `npm run release:windows -- -PackageSuffix continuous-lists-20261215 -SkipTests`，使用实际启动器执行 [离线冒烟](../../tests/e2e/offline_worker_smoke.mjs)。10 个 Worker、652 个本地请求、0 个外部请求，ELK、Golden 和 AIG 通过。核验 5 份模块样式与 ELKJS-LICENSE.md 的字节。预览包 `NetlistGraphBuilder-v1.10.2-win-x64-continuous-lists-20261215.zip` 的 SHA256 为 `9d535d4bf2d4bc7f3d8955c90db25180e352b9768ed7edba4d587ef12cf565d1`。未运行完整 test:release，未发布。此次长列表工作未改动影响综合设计的解析、推断、布局、路由或图形渲染算法，未单独启动 mapped 矩阵。
+- 在独立的 rollback 副本恢复分页实现并保留同期其他工作。rollback/l7.revert、l7.ci、l7.remote 均通过。原来的 100 行首屏、分页按钮、CI 页和对象命令可用。baseline、integrated、rollback 三份 dc_runs/list_trace/pins.json 的 SHA256 完全相同。未改动用户 Session 或工作区历史。

@@ -160,6 +160,17 @@ python3 -u tools/serve.py
 - 主动隐藏 Inspector 后，再次点击画布中的对象仅更新选区与顶部对象摘要，**不会强制弹出详情面板**。页面宽度小于 `1024px` 时，顶部对象摘要会自动收起，请点击 `Inspector` 开关查看详情。
 - 开合或调宽面板适用于 Single、Focused 与 Compare，**始终保持当前图中心和缩放倍率**，不触发重新布局，也不修改网表或 Focused roots。如需将全图重新适配新画布尺寸，请显式点击 `Fit view`（Compare 中同时适配两侧）。
 
+### 在长列表中查找和定位
+
+在 `Navigator → Analysis` 或 `Inspector → Connections` 中，向下滚动即可继续读。长列表底部的 `93–101 / 206` 表示当前能看到第 93 到 101 项，共 206 项。
+
+- **记得名称**　使用列表上方的筛选框。多个词用空格分开，结果需要同时包含这些词。点 `×` 或 `Clear filter` 清除文字筛选。筛选只改变列表内容，画布保留原选区。
+- **知道行号**　在 `Go to` 输入行首的数字，按 `Enter`。行号从 1 开始。切换方向、类型或排序后，以新列表的行号为准。文字筛选会保留这些行号，底部范围只统计匹配项。跳到被文字筛选隐藏的行时，列表会清除文字筛选。
+- **想回到当前项**　选中对象或结果滚出视野后，点 `Show selection` 或 `Show current result`。若它被筛选条件隐藏，列表会放宽相应条件。
+- **列表加载失败**　点 `Retry` 从当前列表重试。看到 `Partial results` 时先查看提示，当前数量只包括已经找到的记录。
+
+层次树仍按需展开。历史快照目录和服务器文件选择器沿用各自的加载方式。
+
 ---
 
 ## 1.5 窗口宽度与界面偏好
@@ -186,7 +197,8 @@ python3 -u tools/serve.py
 | `Ctrl+Z` / `Alt+Left` | 视图历史后退（View History Back） | 焦点不在文本输入框内 |
 | `Ctrl+Shift+Z` / `Ctrl+Y` / `Alt+Right` | 视图历史前进（View History Forward） | 焦点不在文本输入框内 |
 | `F` | `Zoom to selection`，居中放大选中的单元、线网或 Compare 端口 | 焦点不在文本输入框内且存在可定位对象 |
-| `ArrowUp` / `ArrowDown` | 在搜索下拉候选列表中上下切换 | 顶部搜索框获得焦点时 |
+| `ArrowUp` / `ArrowDown`、`PageUp` / `PageDown` | 逐项或按可见范围移动候选 | 顶部搜索框获得焦点时 |
+| `ArrowUp` / `ArrowDown`、`PageUp` / `PageDown`、`Home` / `End` | 逐行、按可见范围移动焦点或跳到首尾 | 焦点在长列表行或行内按钮上 |
 | `Enter` | 激活并定位当前选中的搜索结果 | 顶部搜索框获得焦点时 |
 | `Esc` | 逐层关闭对话框、菜单、搜索结果或抽屉，再取消前景操作或导出 | 每次处理一层，输入法组合和长按重复时不触发全局取消 |
 | `Ctrl+V` / `Cmd+V` | 全局粘贴并自动识别网表、AIG、Level、时序、Golden 或 Liberty | 焦点不在任何可编辑输入控件内 |

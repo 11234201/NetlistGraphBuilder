@@ -74,6 +74,14 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 - **多页与侧别**：单页连接时可省略 `--page`，多页时建议显式传 `--page <ID>`；Compare 模式下用 `--side A` 或 `--side B` 指定目标侧。
 - **185 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job` / `activity`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `hierarchy` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focus` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整参数与当前可用操作以运行中的 `commands` / `help` 为准。
 
+### 在终端定位列表行
+
+浏览器里的长列表可以连续滚动。脚本仍可用 `ui controls` 查看当前面板支持的列表引用 `ref`、当前页 `page` 和总页数 `pages`，再用 `ui page <列表引用> <页码>` 定位。页码从 1 开始，按当前界面筛选后的顺序计算。
+
+例如，在右侧打开有 206 个引脚的 `Pin signals` 并清空筛选。执行 `ui page pin-signals 2` 会跳到第 101 行。若列表隐藏、已折叠或只有一页，先用 `ui controls` 确认可用引用。不可用的列表会返回 `UNAVAILABLE`，页号超出范围会返回 `PAGE_OUT_OF_RANGE`。
+
+`--page p1` 用于指定浏览器页面。`inspect connections`、`path find`、`path report` 等查询仍可用 `--page-number` 指定结果页。`search open` 使用 `search find` 返回的结果引用。
+
 ### 选择和检查总线区间
 
 自 v1.8.0 起， `selection set`、`inspect show` 和 `inspect connections` 接受源信号的位或区间，例如 `net:a[7:4]`。下面在服务器的独立 shell 中创建小型测试网表并导入已配对的测试页 `p1`；将状态文件路径和页号换为启动输出中的实际值。若服务设置了 `--browse-root`，先进入该范围内的目录。对象名加引号，避免 shell 把方括号当作文件匹配符：
@@ -426,7 +434,9 @@ Provider 需实现[公共数据契约](../design/live_data_provider_contract_v1.
 代理不解析网表，不跟随重定向；每次 RPC 限 32 MiB/15s，最多 8 个并发查询。
 前端独立校验 DTO、响应 ID、设计/版本/模块/实例路径，并在取消时发送 `design.cancelRequest`。
 
-来源声明 `lazyModuleGraph`，或支持 `hierarchy` 且模块数超过 64 时，工作台先取顶层目录首页，再按需读取模块或局部图。来源支持 `searchObjects` 时，Single 的顶部搜索可在当前版本和顶层范围内分页查询。大设计建议先搜索，再用 `Focused` 或 `Show Path` 查看局部逻辑。
+来源声明 `lazyModuleGraph`，或支持 `hierarchy` 且模块数超过 64 时，工作台先取顶层目录首页，再按需读取模块或局部图。来源支持 `searchObjects` 时，Single 的顶部搜索覆盖当前版本和顶层范围。建议先搜索，再用 `Focused` 或 `Show Path` 查看局部逻辑。
+
+向下滚动搜索结果会加载下一批。`More available` 表示还有后续结果，若显示 `Load more` 也可直接点击。加载失败时点 `Retry`。遇到 `Partial results` 或 `Search limit reached` 时，已加载数量只代表当前可查的部分，请补充实例路径或更具体的名称后重试。
 
 其余来源在启动时加载有界的模块定义快照（最多 256 个模块）。两种方式都直接转换为不可变 Netlist IR，不生成 Verilog。Provider 原始引脚方向经共享图和层次模板边界消费，
 显式用户方向覆盖仍优先。查询失败、busy、取消或过期结果保留已显示文档；

@@ -34,10 +34,7 @@ function fixture() {
       };
       elements["[data-object-" + tab + "]"] = panel;
       const view = views[tab] = { list, panel, page: 1,
-        click(page) {
-          const button = { closest: () => list, dataset: { inspectionPageGroup: group, inspectionPage: String(page - 1) } };
-          events.click({ target: { closest: s => s.includes("-page-group") ? button : null } });
-        },
+        snapshot(page) { openInspectionPage(list, page, { remote: false }); },
         toggle(open) {
           events.toggle({ target: { open, matches: () => true, dataset: { connectionBitDetails: "0" },
             querySelector: () => null } });
@@ -70,8 +67,8 @@ test("paging preserves the previous list, deduplicates until recovery and leaves
   const f = fixture();
   const view = f.select().connections;
   f.error = new Error("failed page", { cause: new Error("bad target") });
-  view.click(2);
-  view.click(2);
+  view.snapshot(2);
+  view.snapshot(2);
   assert.equal(view.page, 1);
   assert.match(f.status.textContent, /Could not/);
   assert.deepEqual(f.failures, [{ operation: "netlist.inspector.list", code: "netlist.inspector-list-unavailable",
@@ -79,15 +76,15 @@ test("paging preserves the previous list, deduplicates until recovery and leaves
   assert.throws(() => openInspectionPage(view.list, 2), e => e === f.error);
   assert.equal(f.failures.length, 1);
   f.error = null;
-  view.click(2);
+  view.snapshot(2);
   assert.equal(view.page, 2);
   assert.equal(f.status.textContent, "");
   f.error = Object.assign(new Error(), { name: "AbortError" });
-  view.click(3);
+  view.snapshot(3);
   assert.equal(f.failures.length, 1);
   assert.equal(f.status.textContent, "");
   f.error = new Error("new failure");
-  view.click(3);
+  view.snapshot(3);
   assert.equal(f.failures.length, 2);
   view.panel.hidden = true;
   assert.throws(() => openInspectionPage(view.list, 2), { code: "UNAVAILABLE" });
@@ -98,12 +95,12 @@ test("only the active tab mounts pins, restores its own clamped page and resets 
   const { connections, attributes } = f.select();
   assert.ok(connections.list.firstChild);
   assert.ok(!attributes.list.firstChild);
-  connections.click(3);
+  connections.snapshot(3);
   f.activate("attributes");
   assert.ok(!connections.list.firstChild);
   assert.ok(attributes.list.firstChild);
   assert.equal(attributes.page, 1);
-  attributes.click(2);
+  attributes.snapshot(2);
   f.activate("connections");
   assert.equal(connections.page, 3);
   f.max = 2;
@@ -117,7 +114,7 @@ test("an index reused for another pin loses its peer page and open disclosure", 
   const f = fixture();
   const select = () => f.select("compare:right", "peers:0").connections;
   const first = select();
-  first.click(2);
+  first.snapshot(2);
   first.toggle(true);
   const same = select();
   assert.equal(same.page, 2);

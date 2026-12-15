@@ -17,7 +17,8 @@ test("inspector paginates long connections without truncating the source inspect
   assert.equal((first.match(/<tr>/g) || []).length, INSPECTION_ROW_PAGE_SIZE + 1);
   assert.match(first, /data-selection-target-id="cell:u99"/);
   assert.doesNotMatch(first, /data-selection-target-id="cell:u100"/);
-  assert.match(first, /data-inspection-page-group="connections" data-inspection-page="1"/);
+  assert.match(first, /data-inspection-snapshot="connections" data-current-page="1"/);
+  assert.doesNotMatch(first, /data-inspection-page-group|>Previous<|>Next</);
   const last = renderObjectDetails(inspection, { pages: { connections: 2 } });
   assert.match(last, /data-selection-target-id="cell:u204"/);
   assert.doesNotMatch(last, /data-selection-target-id="cell:u199"/);
@@ -45,7 +46,7 @@ test("folded outputs keep every alias and escaped endpoint accessible in indepen
     peerTargets: [{ kind: "node", id: "cell:u", terminalId: 'Y"><script>', signalRange: { signalId: "<&>", left: 0, right: 0 } }] };
   const inspection = { kind: "cell", summary: [], connections: [row] };
   const html = renderObjectDetails(inspection);
-  assert.match(html, /data-inspection-page-group="nets:0"/);
+  assert.match(html, /data-inspection-snapshot="nets:0"/);
   assert.doesNotMatch(html, /alias20|<script>|<&>/);
   assert.match(html, /data-selection-target-terminal="Y&quot;&gt;&lt;script&gt;"/);
   const list = { dataset: { inspectionList: "nets:0" }, closest: () => panel, querySelectorAll: () => [] };
@@ -65,7 +66,7 @@ test("Split pin net links use bounded pages and keep every alias branch reachabl
   const initial = renderObjectDetails(inspection);
   assert.equal((initial.match(/data-selection-target-name=/g) || []).length, INSPECTION_TARGET_PAGE_SIZE);
   assert.doesNotMatch(initial, /data-selection-target-name="n\[20\]"/);
-  assert.match(initial, /data-inspection-page-group="bus-nets:4" data-inspection-page="1"/);
+  assert.match(initial, /data-inspection-snapshot="bus-nets:4" data-current-page="1"/);
 
   const panel = { querySelector() {}, addEventListener() {}, contains() { return true; },
     querySelectorAll() { return [list]; } };
@@ -91,7 +92,7 @@ test("Split mapping pages include non-interactive outside ranges and unused pins
   ];
   const inspection = { kind: "wiring", summary: [["Label", "Split"]], busMapping: { kind: "split", rows } };
   const first = renderObjectDetails(inspection);
-  assert.match(first, /data-inspection-page-group="bus-mapping" data-inspection-page="1"/);
+  assert.match(first, /data-inspection-snapshot="bus-mapping" data-current-page="1"/);
   assert.doesNotMatch(first, /data-selection-target-|Unused/);
   const next = renderObjectDetails(inspection, { pages: { "bus-mapping": 1 } });
   assert.match(next, /101–103 of 103/);

@@ -82,11 +82,10 @@ export function bindInspectionLists(container, { render, totals, connectionAt, o
       const group = list.dataset.inspectionList;
       attempt(group, () => {
         for (const disclosure of list.querySelectorAll?.("[data-connection-bit-details]") || []) remember(disclosure);
-        const direction = Math.sign(page - (pages[group] || 0));
         render(list, group, tab, { ...pages, [group]: page }, expanded);
         savePage(group, page);
         const updated = list.isConnected === false ? listIn(panel, group) : list;
-        focusInspectionPage(panel, updated, group.startsWith("attributes:") ? 0 : direction);
+        focusInspectionPage(panel, updated);
       }, remote);
     }
 

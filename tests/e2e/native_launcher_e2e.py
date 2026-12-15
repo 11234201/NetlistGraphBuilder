@@ -74,12 +74,15 @@ class NativeLauncherTest(unittest.TestCase):
                   "src/infer/builtin_cell_catalog_notice.txt"]
         assets += [path.relative_to(SOURCE).as_posix() for path in sorted((SOURCE / "vendor/graphviz").iterdir()) if path.is_file()]
         assets += [path.relative_to(SOURCE).as_posix() for path in sorted((SOURCE / "src").rglob("*.js"))]
+        assets += [path.relative_to(SOURCE).as_posix() for path in sorted((SOURCE / "src").rglob("*.css"))]
         for source in assets:
             route = "/" if source == "index.html" else "/" + source
             with urlopen(base + route, timeout=3) as response:
                 self.assertEqual(response.read(), (SOURCE / source).read_bytes())
                 if route.endswith(".js"):
                     self.assertIn("javascript", response.headers["Content-Type"])
+                if route.endswith(".css"):
+                    self.assertIn("text/css", response.headers["Content-Type"])
         request = Request(base + "/", headers={"Accept-Encoding": "gzip, identity;q=0"})
         with urlopen(request, timeout=3) as response:
             self.assertEqual(response.headers["Content-Encoding"], "gzip")
