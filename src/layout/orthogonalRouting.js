@@ -33,16 +33,19 @@ export function getTargetApproachPoint(
   return targetPoint;
 }
 
+// Both ends reserve a quarter of the forward gap in world units, clamped
+// for narrow or very wide gaps. Aligned endpoints use the reverse inset.
+export function getEndpointLaneInset(forward, gap, policy = ROUTE_GEOMETRY_POLICY) {
+  return forward
+    ? Math.min(policy.maximumEndpointInset, Math.max(policy.minimumEndpointInset, gap / 4))
+    : policy.reverseEndpointInset;
+}
+
 export function getTargetLaneInset(target, targetPoint, horizontalGap, geometry = ROUTE_GEOMETRY_POLICY) {
   const policy = { ...ROUTE_GEOMETRY_POLICY, ...geometry };
   const gap = Math.abs(Number(horizontalGap) || 0);
   const forward = Number(horizontalGap) > 0;
-  const baseInset = forward
-    ? Math.min(
-      policy.maximumEndpointInset,
-      Math.max(policy.minimumEndpointInset, gap / 4)
-    )
-    : policy.reverseEndpointInset;
+  const baseInset = getEndpointLaneInset(forward, gap, policy);
   return isVerticalTargetPin(target, targetPoint)
     ? Math.max(baseInset, ROUTE_GEOMETRY_POLICY.minimumVisibleTargetCornerGap)
     : baseInset;

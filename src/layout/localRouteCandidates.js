@@ -1,6 +1,7 @@
 import {
   compactOrthogonalPoints,
   ensureVisibleTargetCornerLaneY,
+  getEndpointLaneInset,
   getTargetApproachPoint,
   getTargetLaneInset
 } from "./orthogonalRouting.js";
@@ -85,7 +86,7 @@ function* iterateLocalDetours(
   const padding = 8;
   const forward = start.x < end.x;
   const horizontalGap = Math.abs(end.x - start.x);
-  const sourceInset = forward ? Math.min(24, Math.max(2, horizontalGap / 4)) : 12;
+  const sourceInset = getEndpointLaneInset(forward, horizontalGap);
   const targetInset = getTargetLaneInset(target, finalEnd, end.x - start.x);
   const sourceLaneX = start.x + sourceInset;
   const targetLaneX = end.x - targetInset;

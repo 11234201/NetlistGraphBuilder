@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   compactOrthogonalPoints,
   countRouteConflicts,
+  getEndpointLaneInset,
   getTargetApproachPoint,
   getTargetLaneInset,
   parallelSegmentsOverlap,
@@ -67,6 +68,19 @@ test("vertical target pins reserve a visible final corner", () => {
     x: 260,
     y: 91
   });
+});
+
+test("shared inset keeps target overrides local and preserves the vertical corner floor", () => {
+  const left = { x: 200, y: 136 };
+  const bottom = { x: 260, y: 172 };
+  assert.equal(getTargetLaneInset(target, left, 5, { minimumEndpointInset: 3 }), 3);
+  assert.equal(getTargetLaneInset(target, left, 100, { maximumEndpointInset: 20 }), 20);
+  assert.equal(getTargetLaneInset(target, left, 0, { reverseEndpointInset: 7 }), 7);
+  assert.equal(getTargetLaneInset(target, bottom, -20, { reverseEndpointInset: 7 }), 16);
+  assert.equal(getTargetLaneInset(target, bottom, -20, { reverseEndpointInset: 21 }), 21);
+  assert.equal(getEndpointLaneInset(false, 20), 12);
+  assert.equal(getEndpointLaneInset(true, 5), 2);
+  assert.equal(getEndpointLaneInset(true, 100), 24);
 });
 
 test("endpoint access rejects routes that re-enter either endpoint body", () => {
