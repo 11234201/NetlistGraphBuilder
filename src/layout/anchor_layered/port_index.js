@@ -1,24 +1,27 @@
 import { IdMap, isLongId } from './id_map.js';
 
-// Use a power-of-two page below the measured single-Map limit. Sweep offsets
-// include the terminal port count, so even the largest Uint32 topology needs
-// at most 512 pages. Only tables beyond the first page probe multiple maps.
+// Proper nodes and segments are array entries, with an ordered key array
+// of the same length. Sweep offsets also store the final port and segment
+// counts in Uint32 slots. All three counts fit at most 2^32 - 1 entries.
+// The measured page size bounds a lookup to 512 probes, normally one.
 const PAGE_SIZE = 2 ** 23;
-const MAX_PORTS = 0xffffffff;
-const MAX_PAGES = Math.ceil(MAX_PORTS / PAGE_SIZE);
+const MAX_SLOTS = 0xffffffff;
+const MAX_PAGES = Math.ceil(MAX_SLOTS / PAGE_SIZE);
 
 // Private append/update index. A changed ProperIndex prefix is rebuilt into
 // a new table, never deleted from a published one. Contiguous pages preserve
-// global insertion order without another array of every port ID.
-class PortPages {
+// global insertion order without another array of IDs.
+class SlotPages {
   #pages;
   #width;
   #size;
+  #kind;
 
-  constructor(first, width, id, value) {
+  constructor(first, width, id, value, kind) {
     this.#pages = [first, new IdMap().set(id, value)];
     this.#width = width;
     this.#size = first.size + 1;
+    this.#kind = kind;
   }
 
   get size() { return this.#size; }
@@ -46,15 +49,16 @@ class PortPages {
       }
     }
     const tail = this.#pages[last], before = tail.size;
-    if (before === this.#width || this.#size === MAX_PORTS) {
+    if (before === this.#width || this.#size === MAX_SLOTS) {
       if (tail.has(id)) {
         tail.set(id, value);
         return this;
       }
-      if (this.#pages.length === MAX_PAGES || this.#size === MAX_PORTS) {
-        const error = new RangeError('Port index capacity exceeded');
-        error.code = 'layout.port-index-capacity';
-        error.diagnostic = Object.freeze({ portCount: this.#size, pages: this.#pages.length });
+      if (this.#pages.length === MAX_PAGES || this.#size === MAX_SLOTS) {
+        const kind = this.#kind;
+        const error = new RangeError(kind[0].toUpperCase() + kind.slice(1) + ' index capacity exceeded');
+        error.code = 'layout.' + kind + '-index-capacity';
+        error.diagnostic = Object.freeze({ [kind + 'Count']: this.#size, pages: this.#pages.length });
         throw error;
       }
       // Keep suffix hints and their exact collision maps local to this page.
@@ -73,19 +77,25 @@ class PortPages {
   [Symbol.iterator]() { return this.entries(); }
 }
 
-// Start with a private new Map(), keep both options fixed, and retain the
-// returned table. Observers keep their native Map. Tests may reduce the page
-// width while retaining the same hard bound on the number of page probes.
-export function addPortSlot(table, id, value, compact = true, pageSize = PAGE_SIZE) {
-  if (!compact) return table.set(id, value);
-  if (pageSize !== PAGE_SIZE && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE)) {
-    throw new RangeError('Invalid port index page size');
-  }
-  if (table.size >= pageSize) {
-    if (table instanceof PortPages) return table.set(id, value);
-    if (table.size > pageSize) throw new RangeError('Oversized first port index page');
-    if (!table.has(id)) return new PortPages(table, pageSize, id, value);
-  }
-  if (isLongId(id) && table instanceof Map) table = IdMap.takeShortMap(table);
-  return table.set(id, value);
+// Start with a private new Map(), keep the width fixed and retain the returned
+// table. Tests may reduce the width without raising the page probe bound.
+export function createSlotWriter(kind) {
+  return function addSlot(table, id, value, pageSize = PAGE_SIZE) {
+    if (pageSize !== PAGE_SIZE && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE)) {
+      throw new RangeError('Invalid ' + kind + ' index page size');
+    }
+    if (table.size >= pageSize) {
+      if (table instanceof SlotPages) return table.set(id, value);
+      if (table.size > pageSize) throw new RangeError('Oversized first ' + kind + ' index page');
+      if (!table.has(id)) return new SlotPages(table, pageSize, id, value, kind);
+    }
+    if (isLongId(id) && table instanceof Map) table = IdMap.takeShortMap(table);
+    return table.set(id, value);
+  };
+}
+
+const insertPort = createSlotWriter('port');
+
+export function addPortSlot(table, id, value, compact = true, pageSize) {
+  return compact ? insertPort(table, id, value, pageSize) : table.set(id, value);
 }

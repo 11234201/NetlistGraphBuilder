@@ -1,5 +1,7 @@
 // Linux, one independent process per table. Example:
 // node tools/anchor_1m_capacity.mjs --kind map --entries 27631548
+// For the expanded node index, compare proper-node and paged-node at
+// 16777217 entries. Repeat with proper-segment and paged-segment.
 // A successful run only proves a lower bound for this version and key type.
 import { writeSync } from "node:fs";
 import { resolve } from "node:path";
@@ -7,10 +9,13 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { sanitizeLogDetails } from "../src/foundation/log_details.js";
 import { IdMap } from "../src/layout/anchor_layered/id_map.js";
+import { ProperIndex, addNodeSlot, addSegmentSlot } from "../src/layout/anchor_layered/proper_index.js";
 import { supervise } from "./anchor_1m_supervisor.mjs";
 
 const operation = "benchmark.anchor-1m.capacity";
-const kinds = ["map", "set", "id-map", "weak-map", "u32"];
+const properKinds = ["proper-node", "proper-segment", "paged-node", "paged-segment"];
+const pagedWriters = { "paged-node": addNodeSlot, "paged-segment": addSegmentSlot };
+const kinds = ["map", "set", "id-map", "weak-map", "u32", ...properKinds];
 
 function checkDemand(kind, entries) {
   if (!kinds.includes(kind)) throw new TypeError("Expected --kind " + kinds.join("|"));
@@ -21,6 +26,7 @@ function checkDemand(kind, entries) {
 }
 
 function createTable(kind, entries) {
+  if (properKinds.includes(kind)) return new ProperIndex(undefined, pagedWriters[kind]);
   // Numeric keys isolate native collection growth. IdMap also exercises real
   // short string keys. Keep WeakMap keys alive through the verification pass.
   switch (kind) {
@@ -32,19 +38,67 @@ function createTable(kind, entries) {
   }
 }
 
+// Sample both sides of the production page width and the previously
+// observed native table limit. Neither value is a predicted outcome.
+export function capacityCheckpoints(kind, entries) {
+  checkDemand(kind, entries);
+  const counts = new Set([entries]);
+  for (let n = 1; n < entries; n *= 2) counts.add(n);
+  if (properKinds.includes(kind)) {
+    for (const n of [2 ** 23, 2 ** 24]) {
+      if (n - 1 < entries) counts.add(n - 1);
+      if (n + 1 < entries) counts.add(n + 1);
+    }
+  }
+  return [...counts].sort((a, b) => a - b);
+}
+
+// Use the ID shapes from proper_graph.js with synthetic edge names in
+// canonical order. Generate them lazily so the fixture owns no second table.
+export function properKey(kind, ordinal) {
+  const edge = "e" + String(ordinal).padStart(10, "0");
+  return kind.endsWith("-node") ? 'dummy:["' + edge + '",1,"span"]' : 'segment:["' + edge + '",0]';
+}
+
+function verifyProper(index, kind, completed, final) {
+  const last = properKey(kind, completed - 1);
+  if (index.slots.size !== completed || !index.has(last) || index.slots.get(last) !== completed - 1 ||
+      !index.has(properKey(kind, 0))) throw new Error("Incorrect proper index prefix");
+  // Publishing a prefix would force detachment on the next append and
+  // measure a different workload. Publish only after the final insertion.
+  if (!final) return;
+  const slots = index.finish();
+  const replay = new ProperIndex(slots, pagedWriters[kind]);
+  let position = 0;
+  for (const [id, ordinal] of slots) {
+    const expected = properKey(kind, position);
+    if (id !== expected || ordinal !== position || slots.get(expected) !== position || replay.has(expected)) {
+      throw new Error("Incorrect proper index entry at slot " + position);
+    }
+    replay.append(expected);
+    position++;
+  }
+  if (position !== completed || replay.finish() !== slots) throw new Error("Incomplete proper index replay");
+}
+
 // The injected factory lets the unit suite exercise the exact failure boundary
 // on a handful of keys, without exhausting a real collection.
 export function fillCapacity(kind, entries, checkpoint, create = createTable) {
-  checkDemand(kind, entries);
+  const checkpoints = capacityCheckpoints(kind, entries);
+  const proper = properKinds.includes(kind);
   let completed = 0, stage = "allocate";
   try {
     const table = create(kind, entries);
     const keys = kind === "weak-map" ? new Array(entries) : null;
-    for (let end = 1; completed < entries; end = Math.min(entries, end * 2)) {
+    for (const end of checkpoints) {
       stage = "insert";
       for (; completed < end; completed++) {
         const i = completed;
-        if (kind === "set") table.add(i);
+        if (proper) {
+          const id = properKey(kind, i);
+          if (table.has(id)) throw new Error("Unexpected duplicate proper ID at slot " + i);
+          table.append(id);
+        } else if (kind === "set") table.add(i);
         else if (kind === "u32") table[i + 1] = i + 1;
         else if (keys) {
           keys[i] = {};
@@ -52,13 +106,14 @@ export function fillCapacity(kind, entries, checkpoint, create = createTable) {
         } else table.set(kind === "id-map" ? "p" + i : i, i);
       }
       stage = "verify";
-      if (kind === "u32") {
+      if (proper) verifyProper(table, kind, completed, end === entries);
+      else if (kind === "u32") {
         if (table.length !== entries + 1 || table[0] !== 0 || table[end] !== end) {
           throw new Error("Incorrect Uint32 offset or sentinel");
         }
       } else if (!keys && table.size !== end) throw new Error("Incorrect collection size");
       // Check every inserted key once, including all retained WeakMap keys.
-      if (end === entries) {
+      if (!proper && end === entries) {
         for (let i = 0; i < entries; i++) {
           if (kind === "u32") {
             if (table[i + 1] !== i + 1) throw new Error("Incorrect Uint32 offset at slot " + (i + 1));
@@ -73,7 +128,7 @@ export function fillCapacity(kind, entries, checkpoint, create = createTable) {
       stage = "checkpoint";
       checkpoint(completed, "checkpoint");
     }
-    return { ok: true, completed };
+    return { ok: true, completed, ...(proper && { verifiedOrdinals: completed, reusedPrefix: true }) };
   } catch (error) {
     const limit = kind === "set" ? "Set" : kind === "weak-map" ? "WeakMap" : "Map";
     const capacity = stage === "insert" && kind !== "u32" && error instanceof RangeError &&
@@ -116,8 +171,8 @@ export function capacityFailureCode({ failure, stderr }) {
   return failure;
 }
 
-export async function probeCapacity({ kind, entries, heapMiB = 4096, rssMiB = 6144, timeoutMs = 180000 }) {
-  checkDemand(kind, entries);
+export async function probeCapacity({ kind, entries, heapMiB = 4096, rssMiB = 6144, timeoutMs = 180000, signal }) {
+  const checkpoints = capacityCheckpoints(kind, entries);
   for (const [name, value] of Object.entries({ heapMiB, rssMiB, timeoutMs })) {
     if (!Number.isSafeInteger(value) || value < 1 || value > 0x7fffffff) throw new RangeError("Invalid --" + name);
   }
@@ -126,10 +181,10 @@ export async function probeCapacity({ kind, entries, heapMiB = 4096, rssMiB = 61
   const script = "const { capacityWorker } = await import(process.argv[1]); capacityWorker(process.argv[2], Number(process.argv[3]))";
   const outcome = await supervise({ command: process.execPath,
     args: ["--max-old-space-size=" + heapMiB, "--input-type=module", "--eval", script, import.meta.url, kind, String(entries)],
-    timeoutMs, rssMiB, onEvent(row, elapsedMs) {
+    timeoutMs, rssMiB, signal, onEvent(row, elapsedMs) {
       if (row.event === "ready") pid = row.pid;
       if (row.event === "phase") {
-        const next = lastCheckpoint ? Math.min(entries, lastCheckpoint * 2) : 1;
+        const next = checkpoints[samples.length];
         if (row.phase !== "capacity" || !pid || lastCheckpoint === entries ||
             (row.state === "checkpoint" ? row.completed !== next :
               row.state !== "failed" || !Number.isInteger(row.completed) ||
@@ -151,8 +206,11 @@ export async function probeCapacity({ kind, entries, heapMiB = 4096, rssMiB = 61
   if (!pid || !result || result.name !== kind || (result.ok
     ? result.completed !== entries || lastCheckpoint !== entries || samples.at(-1)?.state !== "checkpoint"
     : !result.details || result.details.jobId !== pid)) throw new Error("Incomplete capacity evidence");
+  if (result.ok && properKinds.includes(kind) &&
+      (result.verifiedOrdinals !== entries || result.reusedPrefix !== true)) throw new Error("Incomplete proper index evidence");
   return { ...context, ok: result.ok, code: result.code ?? null, completed: result.completed,
-    firstFailed: result.firstFailed ?? null, details: result.details };
+    firstFailed: result.firstFailed ?? null, details: result.details,
+    ...(result.ok && properKinds.includes(kind) && { verifiedOrdinals: result.verifiedOrdinals, reusedPrefix: true }) };
 }
 
 async function main() {

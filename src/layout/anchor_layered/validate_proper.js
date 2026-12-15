@@ -1,5 +1,5 @@
 import { PhaseError } from './protocol.js';
-import { ProperIndex, hasDummyLineage } from './proper_index.js';
+import { ProperIndex, addNodeSlot, addSegmentSlot, hasDummyLineage } from './proper_index.js';
 import { recordRoutingSlots } from './routing_nodes.js';
 import { addPortSlot } from './port_index.js';
 
@@ -43,7 +43,7 @@ function checkedIndexes(graph, previousSegments) {
   // Avoid invoking an edge getter ahead of node and layer diagnostics.
   const key = Object.getOwnPropertyDescriptor(graph, 'edges')?.value;
   const previous = indexesBySegments.get(key) ?? indexesBySegments.get(previousSegments);
-  const nodeIds = new ProperIndex(previous?.nodes), portIds = new ProperIndex(previous?.ports, addPortSlot);
+  const nodeIds = new ProperIndex(previous?.nodes, addNodeSlot), portIds = new ProperIndex(previous?.ports, addPortSlot);
   // Keep the marks local to this validation. A caller may resubmit a modified
   // graph or a shallowly frozen snapshot with mutable descendants.
   // 0 = unseen, 1 = assigned to a layer, 2 = covered by a dummy chain.
@@ -69,7 +69,7 @@ function checkedIndexes(graph, previousSegments) {
     members++;
   }
   if (members !== nodes.size) fail('missing-layer-member');
-  const segmentIds = new ProperIndex(previous?.edges);
+  const segmentIds = new ProperIndex(previous?.edges, addSegmentSlot);
   for (let i = 0; i < graph.edges.length; i++) {
     const edge = graph.edges[i];
     if (segmentIds.has(edge.id)) fail('duplicate-segment', [edge.id]);

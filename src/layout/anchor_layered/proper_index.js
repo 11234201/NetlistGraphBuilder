@@ -1,5 +1,11 @@
 import { compareIds } from './protocol.js';
 import { IdMap, isLongId } from './id_map.js';
+import { createSlotWriter } from './port_index.js';
+
+// Expanded nodes and segments can outgrow the input edge count. Logical
+// edge IDs retain the original single-table insertion policy.
+export const addNodeSlot = createSlotWriter('node');
+export const addSegmentSlot = createSlotWriter('segment');
 
 function addSlot(slots, id, ordinal) {
   if (isLongId(id) && slots instanceof Map) slots = IdMap.takeShortMap(slots);
