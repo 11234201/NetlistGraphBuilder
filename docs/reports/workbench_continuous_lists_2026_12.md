@@ -28,3 +28,7 @@
 - 接续 eb100e65。Connections、Pin signals、父层、Traversal、同栏多目标和长位详情，以及 Attributes、Design 的模块注释改用同一滚动区。方向与文本取交集，命令和动作保留原始下标。补充了历史返回、失败恢复、离屏逻辑页子项的反例。
 - 检视发现未挂载的第 61 行经命令打开对端再 Esc 时，恢复可能落在页脚下方。修正重建期间的恢复顺序、滚动区内边距及吸顶缝隙。筛选后 P100 应额外显示命中数 2 / 2，单独断言此提示。未筛选的完整正反向记录与 L0 的 SHA256 一致。1366×768 首次挂载 7 行、170 个元素，原来 100 行、1580 个元素。l3.trace3 首选 151.6 ms，预热后五轮命令往返中位数 52.6 ms，最大 56.1 ms。截图 main/dc_runs/list_trace/netlist.png 可同时看到 P99、P100。
 - main 的 l3.f2 300/300，l3.trace3、l3.pins3、l3.pins4、l3.attrs3、l3.failure2、l3.nav2、l3.parent 退出 0。涵盖 100/101/103/206 个引脚、205 条注释、重复位、320/432 px 宽度及抽屉、Single Buses/Bits、Compare 父层、撤销、失败日志。分项复测在 inspector/l3-t3-*.log 与 l3-t4-*.log。
+
+### L3 补充复核
+
+- 9986b8b0 后复核重选时的展开状态，补齐 Pin mapping 的打开标志和短位表下远程对端的父键。inspector/l3-unit.log 151/151。同目录的 l3-*-final.log 覆盖连接、属性、列表失败、总线身份，全部退出 0。

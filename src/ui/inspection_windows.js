@@ -115,6 +115,7 @@ export function bindInspectionWindows(container, tables, report, render) {
 function bindPanel(container, panel, tab, roots, report, render) {
   const scrollRoot = container.closest("#selectionDetails");
   const pins = panel.querySelector("[data-inspector-pin-details]");
+  const mapping = panel.querySelector(".connection-adapter-details");
   const mounted = new Map();
   const content = [...panel.children];
   let active, state, detail;
@@ -253,7 +254,9 @@ function bindPanel(container, panel, tab, roots, report, render) {
       groups.push(...children);
       for (const child of children) {
         if (child.type === "bits" && state.expanded.has(Number(child.ref.split(":")[1]))) {
-          for (const target of pageChildren(child, 1)) groups.push({ ...target, parent: table.ref, index: child.index });
+          for (const target of pageChildren(child, 1)) groups.push({
+            ...target, parent: table.ref, index: child.index, key: child.key + target.key
+          });
         }
       }
     }
@@ -277,6 +280,7 @@ function bindPanel(container, panel, tab, roots, report, render) {
     state.expanded ??= new Map();
     state.stack ??= [];
     if (pins) pins.open = state.pinsOpen ?? true;
+    if (mapping) mapping.open = state.mappingOpen ?? false;
     // Rebind to this refresh's source. Never replay a child by index alone.
     let parent;
     state.stack = state.stack.flatMap(layer => {
@@ -317,6 +321,7 @@ function bindPanel(container, panel, tab, roots, report, render) {
   panel.addEventListener("toggle", event => {
     const disclosure = event.target;
     if (!active || !panel.contains(disclosure)) return;
+    if (disclosure === mapping) state.mappingOpen = mapping.open;
     if (disclosure === pins) {
       if (!pins.open && pinPosition) state.lists["pin-signals"] = pinPosition;
       pinPosition = null;
