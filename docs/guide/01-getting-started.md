@@ -33,7 +33,7 @@
 
 ## 1.2 运行方式
 
-本教程对应 `v1.10.2` 源码与 Windows / Linux 离线包。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
+本教程对应 `v1.10.3` 源码与 Windows / Linux 离线包。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
 
 仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 185 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
@@ -56,11 +56,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.10.2 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.2) 下载 `NetlistGraphBuilder-v1.10.2-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.10.3 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.3) 下载 `NetlistGraphBuilder-v1.10.3-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.10.2-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.10.2-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.10.3-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.10.3-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -70,16 +70,16 @@ Get-FileHash .\NetlistGraphBuilder-v1.10.2-win-x64.zip -Algorithm SHA256
 
 > **注意**：请勿单独复制 `NetlistGraphBuilder.exe` 到其他目录运行，它依赖同级目录中的 `app/` 前端资源文件夹与 `runtime/` 内置 CPython 运行时。发布包内同时附带 `examples/`、`ngb.tcl`、`README.md`、`CHANGELOG.md`、`USER_GUIDE.md`、`docs/` 以及 `PYTHON-LICENSE.txt`、`ELKJS-LICENSE.md`、`VIZ-LICENSE.txt`、`GRAPHVIZ-LICENSE.txt`、`EXPAT-LICENSE.txt`。
 
-**从 Windows v1.10.1 升级**　也可下载同一发布页的 `NetlistGraphBuilder-v1.10.1-to-v1.10.2-win-x64-patch.zip` 和同名 `.sha256`。确认校验值后退出程序，将补丁解压到独立目录。按 `README.txt` 指引运行 `apply_patch.ps1`，选择含有 `NetlistGraphBuilder.exe` 的安装目录。脚本先核对已有文件并备份。请保留补丁和备份，以便用 `rollback_patch.ps1` 回滚。若校验失败，请将完整包解压到新目录。重新启动后按 Ctrl+F5 刷新。
+**从 Windows v1.10.2 升级**　也可下载同一发布页的 `NetlistGraphBuilder-v1.10.2-to-v1.10.3-win-x64-patch.zip` 和同名 `.sha256`。确认校验值后退出程序，将补丁解压到独立目录。按 `README.txt` 指引运行 `apply_patch.ps1`，选择含有 `NetlistGraphBuilder.exe` 的安装目录。脚本先核对已有文件并备份。请保留补丁和备份，以便用 `rollback_patch.ps1` 回滚。若校验失败，请将完整包解压到新目录。重新启动后按 Ctrl+F5 刷新。
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.2) 提供 `NetlistGraphBuilder-v1.10.2-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.3) 提供 `NetlistGraphBuilder-v1.10.3-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.10.2-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.10.2-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.10.2-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.10.3-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.10.3-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.10.3-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
