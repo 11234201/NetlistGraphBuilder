@@ -226,6 +226,9 @@ try {
   await evaluate('document.getElementById("wholeViewButton").click()');
   await waitFor('document.querySelector("#schematicMount [data-aig-node]")');
   assert.deepEqual(await evaluate('[...document.querySelectorAll(\'#schematicMount [aria-label^="po:"] .aig-node-label\')].map(n => n.textContent).sort()'), ["n3", "n4"]);
+  // Continuous lists mount rows only when the Navigator has a visible viewport.
+  await evaluate('if (document.getElementById("navigatorPanel").hidden) document.getElementById("toggleNavigatorButton").click()');
+  await waitFor('document.querySelector("[data-aig-nav-tab=analysis]")?.getBoundingClientRect().width > 0');
   await evaluate('document.querySelector("[data-aig-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("[data-aig-analysis-status=complete]") && document.querySelector("[data-aig-analysis-select]")');
   await evaluate('{ const search = document.getElementById("searchInput"); search.value = "input_a"; search.dispatchEvent(new Event("input",{bubbles:true})); }');
