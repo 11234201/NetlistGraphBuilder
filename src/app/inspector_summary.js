@@ -56,8 +56,9 @@ function inspectorRows({ compare, currentModule: module, graph, timing }) {
     return [
       ["Cells A/B", pair(left.cells, right.cells)],
       ["Cell delta", signed(delta.cells)],
-      ["Depth A/B", pair(left.logicDepth, right.logicDepth)],
-      ["Depth delta", signed(delta.logicDepth)],
+      ["Depth A/B", pair(left.logicDepth ?? "Cycle", right.logicDepth ?? "Cycle")],
+      ["Depth delta", delta.logicDepth === null ? "—" : signed(delta.logicDepth)],
+      ...(delta.logicDepth === null ? [["Cycle", "Structural feedback"]] : []),
       ["Max fanout A/B", pair(left.maxFanout, right.maxFanout)],
       ["Fanout delta", signed(delta.maxFanout)],
       ["Gate kinds A", formatGateKinds(left.gateKinds)],

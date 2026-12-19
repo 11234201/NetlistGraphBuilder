@@ -179,6 +179,7 @@ A/B 身份始终稳定：A 位于左侧（或上方），B 位于右侧（或下
   - `Output cone` 与 `Focused roots` 互斥切换，避免局部裁剪冲突。
 - **对比统计与单侧导出**：
   - `Navigator → Design` 并列展示两侧单元总数、门类型分布、估算逻辑深度、最大扇出、数量差值、未匹配统计及两侧模块注释属性。
+  - `Depth A/B` 按各侧完整模块图的最长结构路径统计单元数。寄存器、黑盒和子模块实例各计一级，端口和赋值不增加级数。图中有结构闭环时，该侧显示 `Cycle`，`Depth delta` 显示 `—`。寄存器反馈也属于结构闭环，单凭此标记无法判定存在组合逻辑环。
   - Compare 模式下可在 `Show Path → Path information → Export SVG` 导出所选 A 侧或 B 侧的独立 SVG（`Save Golden` 仅用于 Single 工作区）。
 
 ---

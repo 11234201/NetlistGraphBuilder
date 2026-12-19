@@ -62,6 +62,54 @@ test("compare analysis reports gate counts, depth, fanout and unmatched objects"
   assert.equal(analyzeGraphStats(leftGraph).maxFanout, 1);
 });
 
+test("max fanout counts outgoing edges per node, including repeated destinations and nets", () => {
+  const nodes = [{ id: "a", kind: "input" }, { id: "b", kind: "cell" }, { id: "y", kind: "output" }];
+  const edges = [
+    { source: "a", target: "b", net: "x", targetPin: "A" },
+    { source: "b", target: "y", net: "y" },
+    { source: "a", target: "b", net: "x", targetPin: "B" },
+    { source: "a", target: "y", net: "x" }
+  ];
+  assert.equal(analyzeGraphStats({ nodes: [], edges: [] }).maxFanout, 0);
+  assert.equal(analyzeGraphStats({ nodes, edges: [] }).maxFanout, 0);
+  assert.equal(analyzeGraphStats({ nodes, edges }).maxFanout, 3);
+  assert.equal(analyzeGraphStats({ nodes: nodes.toReversed(), edges: edges.toReversed() }).maxFanout, 3);
+});
+
+test("Compare structural depth is unavailable for feedback independently of instance and graph order", () => {
+  const cycle = ["INV n1(.A(q),.Y(p));", "INV n2(.A(p),.Y(q));"];
+  const module = (name, gates) => `module ${name}(input x, output y); wire p, q, s;
+    BUF keep(.A(x),.Y(y)); ${gates.join(" ")} BUF n3(.A(p),.Y(s)); endmodule`;
+  const [left, right, straight] = parseVerilog([
+    module("left", cycle), module("right", cycle.toReversed()),
+    "module straight(input x,output y); BUF keep(.A(x),.Y(y)); endmodule"
+  ].join("\n")).modules;
+  const a = buildSchematicGraph(left), b = buildSchematicGraph(right), c = buildSchematicGraph(straight);
+  for (const nodes of [a.nodes, a.nodes.toReversed()]) {
+    for (const edges of [a.edges, a.edges.toReversed()]) {
+      const pair = compareModules(left, right, { ...a, nodes, edges }, b);
+      assert.equal(pair.left.logicDepth, null);
+      assert.equal(pair.right.logicDepth, null);
+      assert.equal(pair.delta.logicDepth, null);
+      assert.equal(pair.left.maxFanout, 2);
+      assert.equal(pair.delta.maxFanout, 0);
+    }
+  }
+  assert.equal(compareModules(left, straight, a, c).delta.logicDepth, null);
+  assert.equal(compareModules(straight, right, c, b).delta.logicDepth, null);
+  assert.equal(analyzeGraphStats(c).logicDepth, 1);
+});
+
+test("Compare counts registers on acyclic paths and treats Q-to-D and combinational self loops as structural feedback", () => {
+  const stats = body => {
+    const [module] = parseVerilog(`module top(input clk,x,output y); wire q; ${body} BUF b(.A(q),.Y(y)); endmodule`).modules;
+    return analyzeGraphStats(buildSchematicGraph(module));
+  };
+  assert.equal(stats("DFF r(.D(x),.CLK(clk),.Q(q));").logicDepth, 2);
+  assert.equal(stats("DFF r(.D(q),.CLK(clk),.Q(q));").logicDepth, null);
+  assert.equal(stats("INV i(.A(q),.Y(q));").logicDepth, null);
+});
+
 test("escaped hierarchical output cone resolves through the graph node reference", () => {
   const design = parseVerilog(`module \\root (\\bus_view/input , \\bus_view/output );
     input \\bus_view/input ; output \\bus_view/output ;

@@ -68,7 +68,8 @@ export function compareModules(leftModule, rightModule, leftGraph, rightGraph) {
     right: rightStats,
     delta: {
       cells: rightStats.cells - leftStats.cells,
-      logicDepth: rightStats.logicDepth - leftStats.logicDepth,
+      logicDepth: leftStats.logicDepth === null || rightStats.logicDepth === null
+        ? null : rightStats.logicDepth - leftStats.logicDepth,
       maxFanout: rightStats.maxFanout - leftStats.maxFanout
     }
   };
@@ -78,18 +79,22 @@ export function analyzeGraphStats(graph) {
   const cells = graph.nodes.filter(isCell);
   const gateKinds = {};
   const fanoutByNode = new Map();
+  let maxFanout = 0;
   for (const node of cells) {
     const kind = gateKind(node);
     gateKinds[kind] = (gateKinds[kind] || 0) + 1;
   }
   for (const edge of graph.edges) {
-    fanoutByNode.set(edge.source, (fanoutByNode.get(edge.source) || 0) + 1);
+    const source = edge.source;
+    const fanout = (fanoutByNode.get(source) || 0) + 1;
+    fanoutByNode.set(source, fanout);
+    maxFanout = Math.max(maxFanout, fanout);
   }
   return {
     cells: cells.length,
     gateKinds,
     logicDepth: estimateLogicDepth(graph),
-    maxFanout: Math.max(0, ...fanoutByNode.values()),
+    maxFanout,
     ports: graph.nodes.filter((node) => node.kind === "input" || node.kind === "output").length,
     nets: new Set(graph.edges.map((edge) => edge.net)).size
   };
@@ -117,7 +122,12 @@ function estimateLogicDepth(graph) {
         const parentId = parents[frame.index++];
         if (memo.has(parentId)) {
           frame.maximumParentDepth = Math.max(frame.maximumParentDepth, memo.get(parentId));
-        } else if (!visiting.has(parentId)) {
+        } else if (visiting.has(parentId)) {
+          // Depth counts cells along structural paths, including registers.
+          // A back edge makes the module cyclic. Skipping it would memoize
+          // a depth that depends on which end of the loop we visited first.
+          return null;
+        } else {
           stack.push({ id: parentId, index: 0, maximumParentDepth: 0, entered: false });
         }
         continue;
