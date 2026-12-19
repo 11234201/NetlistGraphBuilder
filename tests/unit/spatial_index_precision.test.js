@@ -35,6 +35,26 @@ test("very large safe-key queries keep their occupied-bucket fallback", () => {
   assert.equal(index.countForeignBox(huge, "foreign", () => true, 1), 1);
 });
 
+test("multi-bucket queries preserve first-hit order across dense and sparse signed rows", () => {
+  const index = new SpatialHashIndex(64);
+  const top = { id: "top" }, bottom = { id: "bottom" }, shared = { id: "shared" }, right = { id: "right" };
+  index.insert(right, box(80, 10));
+  index.insert(bottom, box(-60, 80));
+  index.insert(top, box(-60, -60));
+  index.insert(shared, { left: -60, right: 80, top: -60, bottom: 90 });
+  index.insert(shared, box(-60, 0));
+  const local = { left: 80, right: -60, top: 90, bottom: -60 };
+  assert.deepEqual(index.query(local), [top, shared, bottom, right]);
+  // The occupied-row fallback follows insertion order, while small spans
+  // enumerate in numeric order. A returned array never owns bucket storage.
+  const tall = { ...local, top: -1e16, bottom: 1e16 };
+  const result = index.query(tall);
+  assert.deepEqual(result, [bottom, shared, top, right]);
+  result.length = 0;
+  assert.deepEqual(index.query(tall), [bottom, shared, top, right]);
+  assert.deepEqual(index.query({ ...tall, left: -1e16, right: 1e16 }), [right, shared, bottom, top]);
+});
+
 test("malformed index coordinates fail canonically before JavaScript numeric coercion", () => {
   const isFailure = error => error instanceof RangeError && error.code === "geometry.spatial-index-invalid" &&
     error.diagnostic.field === "bucket-range" && error.diagnostic.reason === "invalid-index-box-or-cell-size" &&

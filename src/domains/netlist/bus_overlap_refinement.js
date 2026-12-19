@@ -1,4 +1,5 @@
 import { MAXIMUM_PROJECTION_BITS, terminalKey, terminalWidths, compare } from "./bus_projection_policy.js";
+import { connectionKey } from "../../netlist/connection_key.js";
 
 export function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, fullGraph) {
   const widths = terminalWidths(nodesByDisplayId);
@@ -8,15 +9,15 @@ export function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDispl
   const terminalEdges = new Map(), next = new Uint32Array(edges.length);
   for (let index = 0; index < edges.length; index++) {
     const edge = edges[index];
-    const key = terminalKey(edge.source, edge.sourcePin);
+    const key = connectionKey(edge.source, edge.sourcePin);
     const tail = terminalEdges.get(key);
     next[index] = tail === undefined ? index : next[tail];
     if (tail !== undefined) next[tail] = index;
     terminalEdges.set(key, index);
   }
   const directCarrierEdges = new Set();
-  for (const [key, tail] of terminalEdges) {
-    const [nodeId] = JSON.parse(key), node = nodesByDisplayId.get(nodeId);
+  for (const tail of terminalEdges.values()) {
+    const node = nodesByDisplayId.get(edges[tail].source);
     const { range, parentName, name } = node?.ref || {};
     if (node?.kind !== "input" || range?.width !== terminalWidth(edges[next[tail]]) ||
         !Number.isSafeInteger(range.msb) || !Number.isSafeInteger(range.lsb) ||
@@ -43,7 +44,7 @@ export function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDispl
         start + width > terminalWidth(edge) || directCarrierEdges.has(edge)) continue;
     const sourceKey = terminalKey(edge.source, edge.sourcePin);
     if (!bySource.has(sourceKey)) bySource.set(sourceKey, new Map());
-    const intervals = bySource.get(sourceKey), key = JSON.stringify([start, width]);
+    const intervals = bySource.get(sourceKey), key = connectionKey(start, width);
     if (!intervals.has(key)) intervals.set(key, { start, end: start + width, edges: [] });
     intervals.get(key).edges.push(edge);
   }

@@ -27,6 +27,7 @@ export class SpatialHashIndex {
 
   query(box) {
     const range = getCellRange(box, this.cellSize);
+    if (!this.buckets.size) return [];
     if (range.minColumn === range.maxColumn && range.minRow === range.maxRow) {
       const bucket = this.buckets.get(range.minColumn)?.get(range.minRow);
       if (!bucket || bucket.length === 0) return [];
@@ -34,32 +35,34 @@ export class SpatialHashIndex {
     }
 
     const found = new Set();
-    const visitRows = (rows) => {
-      if (!rows) return;
-      const rowSpan = range.maxRow - range.minRow + 1;
-      if (rowSpan <= rows.size * 2) {
-        for (let row = range.minRow; row <= range.maxRow; row += 1) {
-          for (const item of rows.get(row) || []) found.add(item);
-        }
-        return;
-      }
-      for (const [row, items] of rows) {
-        if (row < range.minRow || row > range.maxRow) continue;
-        for (const item of items) found.add(item);
-      }
-    };
+    const rowSpan = range.maxRow - range.minRow + 1;
     const columnSpan = range.maxColumn - range.minColumn + 1;
     if (columnSpan <= this.buckets.size * 2) {
       for (let column = range.minColumn; column <= range.maxColumn; column += 1) {
-        visitRows(this.buckets.get(column));
+        collectHashRows(this.buckets.get(column), range, rowSpan, found);
       }
     } else {
       for (const [column, rows] of this.buckets) {
         if (column < range.minColumn || column > range.maxColumn) continue;
-        visitRows(rows);
+        collectHashRows(rows, range, rowSpan, found);
       }
     }
     return [...found];
+  }
+}
+
+function collectHashRows(rows, range, rowSpan, found) {
+  if (!rows) return;
+  if (rowSpan <= rows.size * 2) {
+    for (let row = range.minRow; row <= range.maxRow; row++) {
+      const items = rows.get(row);
+      if (items) for (const item of items) found.add(item);
+    }
+    return;
+  }
+  for (const [row, items] of rows) {
+    if (row < range.minRow || row > range.maxRow) continue;
+    for (const item of items) found.add(item);
   }
 }
 

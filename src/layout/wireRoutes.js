@@ -57,16 +57,14 @@ export function updateWireRoutes(
     if (!groups.has(netKey)) groups.set(netKey, []);
     groups.get(netKey).push(edge);
   }
-  const previousByKey = new Map(previousWireRoutes.map((route) => [route.netGroupKey, route]));
+  const previousByKey = new Map();
+  for (const route of previousWireRoutes) previousByKey.set(route.netGroupKey, route);
   return [...groups.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([netKey, groupEdges]) => {
       const previous = previousByKey.get(netKey);
-      const edgeIds = groupEdges
-        .map((edge) => String(edge.id))
-        .sort((left, right) => left.localeCompare(right));
       if (previous && !affectedNetGroupKeys.has(netKey) &&
-          sameSortedIds(previous.logicalEdgeIds, edgeIds)) {
+          sameMembers(previous.logicalEdgeIds, groupEdges)) {
         return refreshWireRouteLabels(previous, groupEdges, options);
       }
       return buildPhysicalWireRoute(netKey, groupEdges, options);
@@ -167,10 +165,38 @@ function sameSortedIds(left = [], right = []) {
   return left.every((value, index) => String(value) === right[index]);
 }
 
+function sameMembers(ids, edges) {
+  if (!Array.isArray(ids) || ids.length !== edges.length) return false;
+  for (let index = 0; index < ids.length; index++) {
+    const id = edges[index].id;
+    if (id == null) return false;
+    if (String(id) === String(ids[index])) continue;
+    // The graph can reorder a fanout group without changing membership.
+    // Compare every occurrence, including duplicates, in the original collation.
+    const sorted = edges.map(edge => edge.id == null ? null : String(edge.id));
+    if (sorted.includes(null)) return false;
+    sorted.sort((left, right) => left.localeCompare(right));
+    return sameSortedIds(ids, sorted);
+  }
+  return true;
+}
+
+// Within a group the physical key is constant. Pick the same first eligible
+// edge as a stable compareEdges sort without sorting the whole group again.
+function selectLabelEdge(edges) {
+  let best, priority = -1;
+  for (const edge of edges) {
+    const rank = !edge.label ? 0 : edge.showLabel === false ? 1 : 2;
+    if (rank > priority || (rank === priority && compareEdgeIds(edge, best) < 0)) {
+      best = edge;
+      priority = rank;
+    }
+  }
+  return best;
+}
+
 function refreshWireRouteLabels(route, edges, options) {
-  const sortedEdges = [...edges].sort(compareEdges);
-  const labelEdge = sortedEdges.find((edge) => edge.showLabel !== false && edge.label) ||
-    sortedEdges.find((edge) => edge.label) || sortedEdges[0];
+  const labelEdge = selectLabelEdge(edges);
   const labelPoint = isPointOnSegments(labelEdge?.labelPoint, route.segments, options.measuredRoutes)
     ? labelEdge.labelPoint
     : isPointOnSegments(route.labelPoint, route.segments, options.measuredRoutes)
@@ -433,8 +459,11 @@ function shiftPoint(point, dx, dy) {
 }
 
 function compareEdges(left, right) {
-  return getPhysicalNetKey(left).localeCompare(getPhysicalNetKey(right)) ||
-    String(left?.id || "").localeCompare(String(right?.id || ""));
+  return getPhysicalNetKey(left).localeCompare(getPhysicalNetKey(right)) || compareEdgeIds(left, right);
+}
+
+function compareEdgeIds(left, right) {
+  return String(left?.id || "").localeCompare(String(right?.id || ""));
 }
 
 function uniqueSorted(values) {

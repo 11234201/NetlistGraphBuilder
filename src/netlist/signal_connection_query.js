@@ -1,9 +1,10 @@
 import { createSignalIntervalIndex, normalizeSignalIntervalPolicy, summarizeSignalIntervalMatches } from "./signal_interval_index.js";
 import { querySignalSequence } from "./signal_sequence.js";
 import { collectionRecordBudget, exceededRecordBudget } from "./connection_record_budget.js";
+import { connectionKey } from "./connection_key.js";
 
 const cached = new WeakMap();
-const slotKey = endpoint => JSON.stringify([endpoint.nodeId, endpoint.rawPin || endpoint.pin]);
+const slotKey = endpoint => connectionKey(endpoint.nodeId, endpoint.rawPin || endpoint.pin);
 
 export function getSignalConnectionQuery(graph) {
   if (!graph?.signalConnections) return null;
@@ -62,8 +63,9 @@ export function createSignalConnectionQuery(graph, options = {}) {
     }
     wiringById.set(wiring.id, wiring);
     const endpoint = { kind: "wiring", wiringId: wiring.id };
+    const positionId = JSON.stringify(["wiring-position", wiring.id]);
     append(pseudoDrivers, { id: JSON.stringify(["wiring", wiring.id]), ...wiring.lhs,
-      source: { signalId: JSON.stringify(["wiring-position", wiring.id]), left: 0, right: width - 1 }, endpoint });
+      source: { signalId: positionId, left: 0, right: width - 1 }, endpoint });
     if (limited) break;
     const queried = querySignalSequence(wiring.rhs, { maximumSegments: Math.min(policy.maximumMatches, policy.maximumQuerySteps) });
     if (queried.issue) setupWarning("signal.wiring-budget", queried.issue, wiring.lhs);
@@ -89,7 +91,7 @@ export function createSignalConnectionQuery(graph, options = {}) {
       if (!range) { setupWarning("signal.wiring-unavailable", "Wiring reference identity is unavailable", wiring.lhs); continue; }
       const position = run.sequencePosition;
       append(pseudoLoads, { id: JSON.stringify(["wiring-load", wiring.id, position]), ...range,
-        source: { signalId: JSON.stringify(["wiring-position", wiring.id]), left: position, right: position + run.segment.width - 1 },
+        source: { signalId: positionId, left: position, right: position + run.segment.width - 1 },
         endpoint: { ...endpoint, ...(run.repeats.length ? { repeat: { ...run.repeats[0], nested: run.repeats.slice(1) } } : {}) } });
     }
   }
@@ -130,7 +132,7 @@ export function createSignalConnectionQuery(graph, options = {}) {
   const lanes = new Map();
   const unresolvedSlots = new Set();
   for (const node of graph.nodes || []) for (const endpoint of node.pinEndpoints || []) {
-    const key = slotKey({ nodeId: node.id, rawPin: endpoint.rawPin });
+    const key = connectionKey(node.id, endpoint.rawPin || undefined);
     if (endpoint.unresolved) { unresolvedSlots.add(key); continue; }
     if (!Number.isSafeInteger(endpoint.sequenceIndex)) continue;
     if (!lanes.has(key)) lanes.set(key, []);
@@ -144,7 +146,11 @@ export function createSignalConnectionQuery(graph, options = {}) {
       return recordBudget ? { ...invalid, recordBudget } : invalid;
     }
     const diagnostics = [...setupDiagnostics], matches = [], visited = new Set();
-    const pending = [{ current: range, requested: { left: range.left, right: range.right }, history: [], aliasIds: [] }];
+    const requestedRange = { left: range.left, right: range.right };
+    // Only composed wiring can enqueue another range. Preserve the full JSON
+    // identity of caller-supplied ranges, including optional metadata.
+    const firstKey = wiringById.size ? JSON.stringify([range, requestedRange]) : null;
+    const pending = [{ current: range, requested: requestedRange, key: firstKey, history: [], aliasIds: [] }];
     let diagnosticsTruncated = setupTruncated;
     let partial = setupDiagnostics.length > 0 || diagnosticsTruncated, steps = 0, treeVisits = 0, aliasTransitions = 0, stopped = false;
     const report = (code, reason, reference = range) => {
@@ -152,7 +158,7 @@ export function createSignalConnectionQuery(graph, options = {}) {
       if (addDiagnostic(diagnostics, policy, code, reason, reference)) diagnosticsTruncated = true;
     };
     for (let cursor = 0; cursor < pending.length && !stopped; cursor++) {
-      const state = pending[cursor], key = JSON.stringify([state.current, state.requested]);
+      const state = pending[cursor], key = state.key;
       if (visited.has(key)) continue;
       visited.add(key);
       if (steps >= policy.maximumQuerySteps) { report("interval.query-budget", "Composed wiring query budget exceeded"); break; }
@@ -214,13 +220,14 @@ export function createSignalConnectionQuery(graph, options = {}) {
     for (const item of summarized.diagnostics) report(item.code, item.reason, item);
     let physicalCount = 0;
     for (const match of summarized.matches) {
-      const endpoint = match.endpoint, slot = endpoint?.nodeId ? slots.get(slotKey(endpoint)) : null;
+      const endpoint = match.endpoint, key = endpoint?.nodeId ? slotKey(endpoint) : null;
+      const slot = slots.get(key);
       const sourceLow = Math.min(match.source.left, match.source.right), sourceHigh = Math.max(match.source.left, match.source.right);
       match.projections = [];
       if (endpoint?.kind === "wiring" || !nodes.has(endpoint?.nodeId) || endpoint?.boundary || endpoint?.repeat || endpoint?.fill) {
         match.proof = { kind: "boundary", ...(endpoint?.intervalProof || {}), ...(endpoint?.repeat ? { repeat: endpoint.repeat } : {}) };
       } else if (endpoint.detailed) {
-        const values = lanes.get(slotKey(endpoint)) || [];
+        const values = lanes.get(key) || [];
         let projectedWidth = 0;
         for (let i = lowerBound(values, sourceLow); i < values.length && values[i].sequenceIndex <= sourceHigh; i++) {
           const lane = values[i], position = lane.sequenceIndex;
@@ -236,7 +243,7 @@ export function createSignalConnectionQuery(graph, options = {}) {
         }
         match.proof = { kind: projectedWidth === intervalWidth(match.source) ? "exact-slot" : "boundary" };
       } else if (slot && sourceLow === slot.left && sourceHigh === slot.right &&
-          !unresolvedSlots.has(slotKey(endpoint))) {
+          !unresolvedSlots.has(key)) {
         if (++physicalCount <= policy.maximumMatches) {
           match.projections.push({ nodeId: endpoint.nodeId, pin: endpoint.pin, rawPin: endpoint.rawPin,
             requested: match.requested, source: match.source });
@@ -254,10 +261,10 @@ export function createSignalConnectionQuery(graph, options = {}) {
         requested = { left: requested.right, right: requested.left };
       }
       const nextKey = JSON.stringify([current, requested]);
-      const currentKey = JSON.stringify([state.current, state.requested]);
+      const currentKey = state.key;
       if (nextKey === currentKey || state.history.includes(nextKey)) { report("interval.alias-cycle", "Wiring branch revisits the same position mapping", current); return; }
       if (state.history.length >= policy.maximumAliasDepth) { report("interval.alias-depth-limit", "Wiring traversal depth exceeded", current); return; }
-      pending.push({ current, requested, history: [...state.history, currentKey], aliasIds });
+      pending.push({ current, requested, key: nextKey, history: [...state.history, currentKey], aliasIds });
     }
   }
   return Object.freeze({ policy, ...budgetFields,

@@ -1,4 +1,5 @@
 import { getPinConnectionStructure } from "../../netlist/connection_resolver.js";
+import { connectionKey } from "../../netlist/connection_key.js";
 
 const own = (table, key) => table && Object.hasOwn(table, key) ? table[key] : undefined;
 
@@ -112,11 +113,11 @@ export function createInputSpanReader(graph) {
       loads = new Map();
       for (const record of facts.loads || []) {
         if (record.endpoint?.kind !== "cell") continue;
-        const key = JSON.stringify([record.endpoint.nodeId, record.endpoint.rawPin]);
+        const key = connectionKey(record.endpoint.nodeId, record.endpoint.rawPin);
         loads.set(key, loads.has(key) ? null : record);
       }
     }
-    const record = loads.get(JSON.stringify([node.id, raw]));
+    const record = loads.get(connectionKey(node.id, raw));
     if (!record || record.signalId !== signalId || record.endpoint.repeat || record.endpoint.unverified) return null;
     const rootDisplayName = connection.rootDisplayName || name;
     const span = { signalId, rootName: name, rootDisplayName, left: record.left, right: record.right,

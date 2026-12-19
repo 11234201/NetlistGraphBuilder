@@ -1,7 +1,8 @@
 import { isPreferredTimingRecord } from "../../timing/timing_records.js";
 import { formatPortSelection } from "../../analysis/output_coverage.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
-import { terminalKey, formatBusRange, terminalDescriptorWidth, compare } from "./bus_projection_policy.js";
+import { connectionKey } from "../../netlist/connection_key.js";
+import { formatBusRange, terminalDescriptorWidth, compare } from "./bus_projection_policy.js";
 
 export function bundleBusTerminals(graph) {
   // A concatenation can supply a multi-bit pin exclusively from scalar nets.
@@ -15,10 +16,10 @@ export function bundleBusTerminals(graph) {
   const terminalAliases = new Map(), lanePositions = new Map();
   for (const node of graph.nodes) {
     for (const endpoint of node.pinEndpoints || []) {
-      lanePositions.set(terminalKey(node.id, endpoint.pin), endpoint.sequenceIndex);
+      lanePositions.set(connectionKey(node.id, endpoint.pin), endpoint.sequenceIndex);
     }
     if (Number.isSafeInteger(node.ref?.sequenceIndex)) {
-      lanePositions.set(terminalKey(node.id, node.label), node.ref.sequenceIndex);
+      lanePositions.set(connectionKey(node.id, node.label), node.ref.sequenceIndex);
     }
   }
   for (const source of graph.nodes) {
@@ -32,18 +33,19 @@ export function bundleBusTerminals(graph) {
   const buckets = new Map(), scalars = [];
   for (const edge of graph.edges) {
     const source = bundled.get(edge.source), target = bundled.get(edge.target);
+    const sourceKey = connectionKey(edge.source, edge.sourcePin), targetKey = connectionKey(edge.target, edge.targetPin);
     const projected = { ...edge,
       source: source?.id || edge.source, target: target?.id || edge.target,
-      sourcePin: source?.label || terminalAliases.get(terminalKey(edge.source, edge.sourcePin)) || edge.sourcePin,
-      targetPin: target?.label || terminalAliases.get(terminalKey(edge.target, edge.targetPin)) || edge.targetPin,
-      sourceSequencePosition: lanePositions.get(terminalKey(edge.source, edge.sourcePin)),
-      targetSequencePosition: lanePositions.get(terminalKey(edge.target, edge.targetPin))
+      sourcePin: source?.label || terminalAliases.get(sourceKey) || edge.sourcePin,
+      targetPin: target?.label || terminalAliases.get(targetKey) || edge.targetPin,
+      sourceSequencePosition: lanePositions.get(sourceKey),
+      targetSequencePosition: lanePositions.get(targetKey)
     };
     if (!edge.signalSpan?.width) {
       scalars.push(projected);
       continue;
     }
-    const key = JSON.stringify([projected.source, projected.sourcePin, projected.target, projected.targetPin, edge.signalSpan.signalId]);
+    const key = connectionKey(projected.source, projected.sourcePin, projected.target, projected.targetPin, edge.signalSpan.signalId);
     const bucket = buckets.get(key);
     if (bucket) bucket.push(projected);
     else buckets.set(key, [projected]);
@@ -80,7 +82,7 @@ export function projectPrimaryBusPorts(nodes) {
     if (range) bundled.set(node.id, { ...node, label: `${node.label} [${range.msb}:${range.lsb}]`, busWidth: range.width });
     const root = portRoot(node);
     if (!root) continue;
-    const key = JSON.stringify([node.kind, root]);
+    const key = connectionKey(node.kind, root);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(node);
   }
@@ -156,7 +158,7 @@ function mergeCellTerminals(node, aliases) {
       continue;
     }
     const pin = formalNames.get(raw) || raw;
-    for (const descriptor of descriptors) aliases.set(terminalKey(node.id, descriptor.pin), pin);
+    for (const descriptor of descriptors) aliases.set(connectionKey(node.id, descriptor.pin), pin);
     const busWidth = descriptors.reduce((total, descriptor) => total + logicalPinWidth(descriptor), 0);
     portDescriptors.push({ ...descriptors[0], pin, busWidth,
       logicalPins: descriptors.map((descriptor) => descriptor.pin) });

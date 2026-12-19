@@ -1,4 +1,5 @@
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
+import { connectionKey } from "../../netlist/connection_key.js";
 import { getConnectionSourceReferences, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
 import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
@@ -12,12 +13,18 @@ import { NETLIST_BUS_PROJECTION_VERSION, MAXIMUM_PROJECTION_BITS, MAXIMUM_LABEL_
 export function projectForeignTerminalJoins(graph, fullGraph = graph) {
   const byTerminal = new Map();
   for (const edge of graph.edges) {
-    const key = terminalKey(edge.target, edge.targetPin);
+    const key = connectionKey(edge.target, edge.targetPin);
     if (!byTerminal.has(key)) byTerminal.set(key, []);
     byTerminal.get(key).push(edge);
   }
-  const conflicts = [...byTerminal].filter(([, edges]) => edges.length > 1 &&
-    new Set(edges.map(getNetGroupKey)).size > 1).sort(([a], [b]) => compare(a, b));
+  // Only conflicts need a public JSON identifier and deterministic ordering.
+  const conflicts = [];
+  for (const incoming of byTerminal.values()) {
+    if (incoming.length < 2 || new Set(incoming.map(getNetGroupKey)).size < 2) continue;
+    const { target, targetPin } = incoming[0];
+    conflicts.push([terminalKey(target, targetPin), incoming]);
+  }
+  conflicts.sort(([a], [b]) => compare(a, b));
   if (!conflicts.length) return graph;
 
   const byNode = new Map(graph.nodes.map(node => [node.id, node]));
@@ -189,7 +196,7 @@ export function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, {
     const groupByPosition = split && sorted.every(hasSourcePosition);
     const groups = new Map();
     for (const edge of sorted) {
-      const key = hasSourcePosition(edge) ? `position:${JSON.stringify([edge.sourceSequencePosition, edge.busWidth || 1])}` : `edge:${edge.id}`;
+      const key = hasSourcePosition(edge) ? connectionKey(edge.sourceSequencePosition, edge.busWidth || 1) : `edge:${edge.id}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(edge);
     }
@@ -414,7 +421,7 @@ function createOutputSpanReader(graph) {
   };
 
   function readOutputDisplayName(node, pin, rootName) {
-    const key = terminalKey(node.id, pin);
+    const key = connectionKey(node.id, pin);
     if (!displayNamesByTerminal.has(key)) {
       const source = node.ref?.pins?.find(entry => entry.pin === pin);
       const references = source ? getConnectionSourceReferences(getPinConnectionStructure(source)) : [];
@@ -425,7 +432,7 @@ function createOutputSpanReader(graph) {
 
   function readOutputRange(nodeId, pin, position, width) {
     byTerminal ??= collectOutputRangeFacts(facts?.drivers || []);
-    const key = terminalKey(nodeId, pin), records = byTerminal.get(key);
+    const key = connectionKey(nodeId, pin), records = byTerminal.get(key);
     if (!records?.length) return null;
     if (!indexes.has(key)) {
       // The facts index signals by declaration. Invert that mapping to verify
@@ -459,7 +466,7 @@ function collectOutputRangeFacts(drivers) {
   const byTerminal = new Map();
   for (const record of drivers) {
     if (record.endpoint?.kind !== "cell") continue;
-    const key = terminalKey(record.endpoint.nodeId, record.endpoint.rawPin || record.endpoint.pin);
+    const key = connectionKey(record.endpoint.nodeId, record.endpoint.rawPin || record.endpoint.pin);
     if (!byTerminal.has(key)) byTerminal.set(key, []);
     byTerminal.get(key).push(record);
   }

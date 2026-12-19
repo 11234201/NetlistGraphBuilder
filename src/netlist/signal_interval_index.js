@@ -1,4 +1,5 @@
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
+import { connectionKey } from "./connection_key.js";
 
 export const SIGNAL_INTERVAL_POLICY = Object.freeze({
   maximumRecords: 100000,
@@ -95,7 +96,7 @@ export function createSignalIntervalIndex(input = {}, options = {}) {
       history: { key: initialKey, previous: null }, aliasIds: [] }];
     const visited = new Set(), matches = [];
     for (let cursor = 0; cursor < pending.length && !exhausted; cursor++) {
-      const state = pending[cursor], key = stateKey(state.current, state.requested, state.slope);
+      const state = pending[cursor], key = state.history.key;
       if (visited.has(key)) continue;
       visited.add(key);
       if (!step()) break;
@@ -211,11 +212,11 @@ function buildTrees(records, rangeFor) {
     if (start >= end) return null;
     const middle = Math.floor((start + end) / 2), entry = values[middle];
     const left = tree(values, start, middle), right = tree(values, middle + 1, end);
-    return { ...entry, left, right, low: Math.min(entry.range.low, left?.low ?? Infinity, right?.low ?? Infinity),
+    return { range: entry.range, record: entry.record, left, right, low: Math.min(entry.range.low, left?.low ?? Infinity, right?.low ?? Infinity),
       high: Math.max(entry.range.high, left?.high ?? -Infinity, right?.high ?? -Infinity) };
   }
   for (const [signal, group] of groups) {
-    group.sort((a, b) => a.range.low - b.range.low || a.range.high - b.range.high || compareRecords(a.record, b.record));
+    group.sort((a, b) => a.range.low - b.range.low || a.range.high - b.range.high || compareRecords(a, b));
     groups.set(signal, tree(group, 0, group.length));
   }
   return groups;
@@ -250,7 +251,7 @@ function mapRange(from, to, overlap, sourceStep = from.step) {
 }
 
 function stateKey(current, requested, slope) {
-  return JSON.stringify([current.signalId, current.left, current.right, requested.left, requested.right, slope]);
+  return connectionKey(current.signalId, current.left, current.right, requested.left, requested.right, slope);
 }
 
 function physicalKey(match) {
@@ -266,7 +267,7 @@ function coalesceMatches(matches, requestedStep, policy, errors) {
     groups.get(key).push(match);
   }
   const result = [];
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     group.sort((a, b) => a.requested.low - b.requested.low || a.requested.high - b.requested.high ||
       compareText(JSON.stringify(a.aliasIds), JSON.stringify(b.aliasIds)));
     let current;
@@ -288,13 +289,15 @@ function coalesceMatches(matches, requestedStep, policy, errors) {
       } else {
         const proofIds = [...new Set(next.aliasIds)];
         if (proofIds.length > policy.maximumAliasProofs) errors.report("interval.alias-proof-limit", "Alias evidence budget exceeded", next.requested);
-        current = { ...next, proofIds: new Set(proofIds.slice(0, policy.maximumAliasProofs)) };
+        // Coalescing extends the interval without changing its affine offset.
+        // Reuse the original JSON key for both deterministic order and sweep.
+        current = { ...next, key, proofIds: new Set(proofIds.slice(0, policy.maximumAliasProofs)) };
         result.push(current);
       }
     }
   }
   for (const match of result) match.aliasIds = [...match.proofIds].sort(compareText);
-  result.sort((a, b) => requestedStep * (a.requested.low - b.requested.low) || compareText(physicalKey(a), physicalKey(b)));
+  result.sort((a, b) => requestedStep * (a.requested.low - b.requested.low) || compareText(a.key, b.key));
   return result;
 }
 
@@ -306,7 +309,7 @@ function sweepMatches(matches, requested, kind, policy, errors) {
   };
   event(BigInt(requested.low)); event(BigInt(requested.high) + 1n);
   for (const match of matches) {
-    const key = physicalKey(match);
+    const key = match.key;
     event(BigInt(match.requested.low)).push({ key, match, delta: 1 });
     event(BigInt(match.requested.high) + 1n).push({ key, match, delta: -1 });
   }
@@ -360,6 +363,12 @@ function diagnosticCollector(policy, operation, initial = [], initiallyTruncated
 
 function compareText(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function compareRecords(a, b) {
-  return compareText(JSON.stringify([a.id, a.range || a.lhs, a.source || a.rhs]),
-    JSON.stringify([b.id, b.range || b.lhs, b.source || b.rhs]));
+  // The JSON-quoted ID is the first ordering field. Serialize geometry only
+  // on ties, and keep sort keys on the temporary entries, outside the tree.
+  return compareText(a.idKey ??= JSON.stringify(a.record.id), b.idKey ??= JSON.stringify(b.record.id)) ||
+    compareText(a.rangeKey ??= recordRangeKey(a.record), b.rangeKey ??= recordRangeKey(b.record));
+}
+
+function recordRangeKey(record) {
+  return JSON.stringify([record.range || record.lhs, record.source || record.rhs]);
 }

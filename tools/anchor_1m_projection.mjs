@@ -63,11 +63,10 @@ export function instrumentProjection(url, source) {
     replace('globalThis.__anchor1mProjection("widthCount",', 'globalThis.__anchor1mProjection(__step,');
   }
   if (file === "bus_overlap_refinement.js") {
-    track("for (let index = 0; index < edges.length; index++) {", "sourceGroups", "groups: terminalEdges.size",
-      '\n    const edge = edges[index];\n    const key = terminalKey(edge.source, edge.sourcePin);');
+    track("for (let index = 0; index < edges.length; index++) {", "sourceGroups", "groups: terminalEdges.size");
     before("const directCarrierEdges = new Set();", "sourceGroups",
       "completed: __sourceGroups, groups: terminalEdges.size");
-    track("for (const [key, tail] of terminalEdges) {", "carriers", "edges: directCarrierEdges.size");
+    track("for (const tail of terminalEdges.values()) {", "carriers", "edges: directCarrierEdges.size");
     before("const bySource = new Map();", "carriers", "completed: __carriers, edges: directCarrierEdges.size");
     track("for (const edge of edges) {", "intervals", "groups: bySource.size",
       "\n    const width = edge.busWidth || 1, start = edge.sourceSequencePosition;");

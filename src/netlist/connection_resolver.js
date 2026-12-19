@@ -4,6 +4,7 @@ import { createParameterEnvironment } from "./parameter_environment.js";
 import { makeSignalLiteral, readSignalLiteralBit } from "./signal_literal.js";
 import { concatSignalSequences, querySignalSequence } from "./signal_sequence.js";
 import { compactSignalDisplayKey } from "./compact_signal_display.js";
+import { connectionKey } from "./connection_key.js";
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
 export const DEFAULT_MAXIMUM_MATERIALIZED_BITS = 4096;
@@ -114,7 +115,7 @@ export function createModuleConnectionResolver(module, options = {}) {
   let compactAssignments = 0, compactAssignLanes = 0;
   const report = (code, sequence, reason, extra = {}) => {
     const net = sequence?.rootName || (sequence?.kind === "literal" ? "literal" : "");
-    const key = JSON.stringify([code, net, reason, sequence?.left, sequence?.right]);
+    const key = connectionKey(code, net, reason, sequence?.left, sequence?.right);
     if (diagnosticKeys.has(key) || diagnostics.length >= LIBERTY_LIMITS.maxDiagnostics) return;
     diagnosticKeys.add(key);
     const span = sequence?.span;
@@ -191,7 +192,12 @@ export function createModuleConnectionResolver(module, options = {}) {
         continue;
       }
     }
-    pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)], ignoreSourceSpan), connection));
+    // The first two JSON fields decide the budget order for distinct pins.
+    // Only duplicate instance/pin pairs need the structural tie-breaker.
+    const prefix = JSON.stringify([cell.instance, pin.pin]).slice(0, -1) + ",";
+    const request = register("pin:" + prefix, connection);
+    request.pinConnection = connection;
+    pinRequests.set(pin, request);
   }
   const truncatedAssignSources = new Set();
   for (const assign of module.assigns || []) {
@@ -287,13 +293,14 @@ export function createModuleConnectionResolver(module, options = {}) {
   // Every use of a detailed signal must agree on its representation. Reserve
   // connected request groups together, so a detailed load cannot outlive an
   // over-budget whole-bus driver and manufacture an implicit bit source.
-  const orderedRequests = requests.toSorted((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+  const orderedRequests = requests.toSorted(compareRequests);
   const parents = orderedRequests.map((_, index) => index), ownerByRoot = new Map();
   const find = (index) => {
     while (parents[index] !== index) { parents[index] = parents[parents[index]]; index = parents[index]; }
     return index;
   };
   orderedRequests.forEach((request, index) => {
+    if (request.pinConnection) request.pinConnection = null;
     if (request.sequence.reason) return;
     const roots = detailedRoots(request.sequence);
     if (request.assignmentTarget) detailedRoots(request.assignmentTarget, roots);
@@ -457,11 +464,12 @@ export function createModuleConnectionResolver(module, options = {}) {
     return pinRequests.get(pin);
   };
   return {
-    get diagnostics() { return [...diagnostics, ...parameterEnvironment.diagnostics].toSorted((left, right) => {
-      const a = JSON.stringify([left.code, left.net, left.reason, left.left, left.right]);
-      const b = JSON.stringify([right.code, right.net, right.reason, right.left, right.right]);
-      return a < b ? -1 : a > b ? 1 : 0;
-    }); },
+    get diagnostics() {
+      const items = [...diagnostics, ...parameterEnvironment.diagnostics];
+      if (items.length < 2) return items;
+      return items.map(item => ({ item, key: JSON.stringify([item.code, item.net, item.reason, item.left, item.right]) }))
+        .sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0).map(({ item }) => item);
+    },
     maximumMaterializedBits,
     getSignalId: netKey,
     hasTruncatedAssignRead: name => truncatedAssignSources.has(name),
@@ -572,7 +580,9 @@ export function createModuleConnectionResolver(module, options = {}) {
     },
     getReferenceEndpoints(reference) {
       if (!referenceRequests.has(reference)) {
-      const request = register("external-reference:" + JSON.stringify(connectionSignature(reference), ignoreSourceSpan), reference);
+        // The initial budget order is sealed. External lookups reserve once
+        // by reference identity and never re-enter the ordered request list.
+        const request = { sequence: resolve(reference), endpoints: null };
         request.forceDetail = true;
         request.ignoreDisplayGroup = true;
         reserve(request); referenceRequests.set(reference, request);
@@ -660,6 +670,14 @@ function projectPortAttributes(port, references) {
     for (let group = groups[start]; group <= groups[end]; group++) lists[group].push(entry);
   }
   return groups.map(group => lists[group]);
+}
+
+function compareRequests(left, right) {
+  if (left.key !== right.key) return left.key < right.key ? -1 : 1;
+  if (!left.pinConnection) return 0;
+  const a = left.pinOrder ??= JSON.stringify([connectionSignature(left.pinConnection)], ignoreSourceSpan);
+  const b = right.pinOrder ??= JSON.stringify([connectionSignature(right.pinConnection)], ignoreSourceSpan);
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function connectionSignature(connection) {

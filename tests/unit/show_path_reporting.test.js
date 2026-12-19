@@ -46,7 +46,7 @@ function controller(path, apply, services = {}) {
       state = { ...state, query, graph: {}, path };
       return true;
     } };
-  const run = bindShowPath(panel, { read: () => state, subscribe() {}, activity: services.activity,
+  const run = bindShowPath(panel, { read: () => state, subscribe: services.subscribe || (() => {}), activity: services.activity,
     copyText: services.copyText || (async () => {}),
     exportSvg: services.exportSvg || (async () => {}),
     log(level, phase, message, details) {
@@ -59,10 +59,38 @@ function controller(path, apply, services = {}) {
     click(action, index = 0) {
       return panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: action, index: String(index) } }) } });
     },
+    replaceQuery(query) { state = { ...state, query }; },
     replacePath(nextPath) { state = { ...state, path: nextPath, graph: {}, query: { ...state.query, ends: ["output:z", "output:w"] } }; },
     replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {},
       diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
 }
+
+test("path sync reuses immutable query keys and fixed controls but detects mutable edits", () => {
+  let notify, frame, serializations = 0, lookups = 0;
+  const f = controller(null, undefined, { subscribe(fn) { notify = fn; } });
+  const doc = f.get("panel").ownerDocument;
+  doc.defaultView.requestAnimationFrame = callback => { frame = callback; return 1; };
+  doc.getElementById = f.get("pathToolbar").querySelector = id => { lookups++; return f.get(id); };
+  const update = () => { notify(); frame(); };
+  const query = Object.freeze({ starts: Object.freeze(["input:a"]), ends: Object.freeze([]), enabled: true,
+    toJSON() { serializations++; return { starts: this.starts, ends: this.ends, enabled: this.enabled }; } });
+  f.replaceQuery(query);
+  update();
+  assert.equal(serializations, 1);
+  assert.match(f.get("pathDraft").innerHTML, /a&lt;0&gt;/);
+  assert.match(f.get("pathToolbarSummary").textContent, /B · 1 start/);
+  update();
+  update();
+  assert.equal(serializations, 1);
+  assert.equal(lookups, 0);
+  const ends = [];
+  f.replaceQuery(Object.freeze({ starts: query.starts, ends, enabled: true }));
+  update();
+  ends.push("output:z");
+  update();
+  assert.match(f.get("pathToolbarSummary").textContent, /1 end/);
+  assert.equal(f.emitted.length, 0);
+});
 
 test("selected range resolution failures retain original error and scope without escaping the UI boundary", async () => {
   const error = Object.assign(new Error("range endpoint budget", { cause: new Error("query limit") }), { code: "show-path.budget" });

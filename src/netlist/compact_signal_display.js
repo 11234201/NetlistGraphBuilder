@@ -1,4 +1,5 @@
 import { createSignalIntervalIndex } from "./signal_interval_index.js";
+import { connectionKey } from "./connection_key.js";
 
 export const COMPACT_SIGNAL_DISPLAY_POLICY = Object.freeze({ maximumRecords: 100000, maximumFragments: 4096,
   maximumEdges: 16384, maximumQuerySteps: 200000, maximumDiagnostics: 64 });
@@ -52,7 +53,7 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
     const diagnostics = [], nodes = [], edges = [], terminalWidths = [];
     function partial(code, reason, limit) {
       if (limit) limits[limit]++;
-      const key = JSON.stringify([code, interval.signalId, interval.left, interval.right]);
+      const key = connectionKey(code, interval.signalId, interval.left, interval.right);
       if (!reported.has(key) && reported.size < policy.maximumDiagnostics) {
         reported.add(key);
         diagnostics.push({ code, operation: "netlist.compact-display", severity: "warning", partial: true,
@@ -74,15 +75,16 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
     if (exactDriver) return { handled: false };
     const plans = result.matches.map(match => {
       const source = match.endpoint, selected = { ...interval, ...match.requested };
-      const key = JSON.stringify([source.nodeId, source.pin, interval.signalId, selected.left, selected.right]);
-      const id = `compact-slice:${key}`;
+      const needsSlice = selected.left !== source.driverRange.left || selected.right !== source.driverRange.right;
+      const key = needsSlice && JSON.stringify([source.nodeId, source.pin, interval.signalId, selected.left, selected.right]);
+      const id = needsSlice && `compact-slice:${key}`;
       const proof = { kind: "interval-slice", signalId: interval.signalId, left: selected.left, right: selected.right,
         driverRange: { ...source.driverRange }, sourcePositions: { ...match.source } };
-      const needsSlice = selected.left !== source.driverRange.left || selected.right !== source.driverRange.right;
       return { source, selected, key, id, proof, needsSlice };
     });
-    const joinKey = JSON.stringify([interval.signalId, interval.left, interval.right]), joinId = `compact-join:${joinKey}`;
-    const needsJoin = plans.length > 1, newJoin = needsJoin && !joins.has(joinKey);
+    const needsJoin = plans.length > 1;
+    const joinKey = needsJoin && JSON.stringify([interval.signalId, interval.left, interval.right]);
+    const joinId = needsJoin && `compact-join:${joinKey}`, newJoin = needsJoin && !joins.has(joinKey);
     const newFragments = plans.filter(plan => plan.needsSlice && !fragments.has(plan.key));
     const estimatedEdges = newFragments.length + (needsJoin ? (newJoin ? plans.length : 0) + loads.length : loads.length);
     const fragmentLimit = fragments.size + joins.size + newFragments.length + Number(newJoin) > policy.maximumFragments;

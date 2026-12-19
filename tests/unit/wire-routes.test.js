@@ -109,6 +109,37 @@ test("incremental wire route updates reuse untouched physical groups", () => {
   assert.notEqual(nextShared, previous.find((route) => route.netGroupKey === "driver\u0000shared"));
 });
 
+test("incremental fanout retains physical identity and chooses the canonical current label under permutations", () => {
+  const previous = buildWireRoutes(fanoutEdges());
+  const original = structuredClone(previous);
+  for (const [first, second] of [[true, true], [false, true], [false, false]]) {
+    const edges = fanoutEdges().map((edge, i) => Object.freeze({ ...edge,
+      label: i ? "second" : "first", showLabel: i ? second : first, labelPoint: { x: 45 + i, y: 40 } }));
+    const rebuilt = buildWireRoutes(edges);
+    for (const input of [edges, edges.toReversed()]) {
+      const next = updateWireRoutes(Object.freeze(input), previous, new Set());
+      assert.deepEqual(next, rebuilt);
+      assert.equal(next[0].segments, previous[0].segments);
+      assert.equal(next[0].junctions, previous[0].junctions);
+    }
+  }
+  assert.deepEqual(previous, original);
+});
+
+test("incremental fanout rebuilds changed, duplicated and missing memberships even outside the invalidation set", () => {
+  const [a, b] = fanoutEdges();
+  const previous = buildWireRoutes([a, b]);
+  for (const input of [[a], [a, { ...b, id: "edge-c" }], [a, { ...b, id: a.id }], [b, { ...a, id: null }]]) {
+    const next = updateWireRoutes(input, previous, new Set());
+    assert.notEqual(next[0].segments, previous[0].segments);
+    assert.deepEqual(next, buildWireRoutes(input));
+  }
+  const literal = buildWireRoutes([{ ...a, id: "undefined" }]);
+  const next = updateWireRoutes([{ ...a, id: undefined }], literal, new Set());
+  assert.notEqual(next[0].segments, literal[0].segments);
+  assert.deepEqual(next[0].logicalEdgeIds, []);
+});
+
 test("junction markers follow the selected physical tree", () => {
   const [route] = buildWireRoutes([
     {
