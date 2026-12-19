@@ -671,3 +671,24 @@ test("native dialog failures retain original error and query scope", async () =>
   assert.equal(f.emitted[0].details.documentId, "document:1");
   assert.equal(f.emitted[0].details.endCount, 1);
 });
+
+test("File side shortcuts open the existing editor or report, never initiating an export", async () => {
+  const error = new Error("cannot open report from File"), options = { exportSvg: () => assert.fail("unexpected export") };
+  const f = controller(completeResult(), undefined, options);
+  f.get("openRightPathForSvg").dispatch("click");
+  assert.ok(f.get("pathFind").focused);
+  assert.ok(!f.get("pathReportDialog").open);
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  await f.click("close-report");
+  options.dialogOpenError = error;
+  f.get("openLeftPathForSvg").dispatch("click");
+  assert.equal(f.emitted.length, 0, "a stale action must not open the other side");
+  f.get("openRightPathForSvg").dispatch("click");
+  assert.equal(f.emitted.length, 1);
+  assert.equal(f.emitted[0].details.error, error);
+  const record = JSON.parse(f.model.toJsonLines());
+  assert.equal(record.details.operation, "show-path.report-open");
+  assert.equal(record.details.side, "right");
+  assert.equal(record.details.error.stack, error.stack);
+});

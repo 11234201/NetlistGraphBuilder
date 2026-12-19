@@ -17,11 +17,17 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     if (disposed) return;
     const context = readContext();
     const compare = context.compareActive;
+    refreshCompareExportGuide(context, get, text);
     const title = compare ? `${context.leftModuleName || "A"} / ${context.rightModuleName || "B"}` : context.moduleLabel;
     text("workspaceTitle", title);
     get("workspaceTitle").title = title;
     const mode = (view, path) => modeName(view) + (path ? " · Show Path" : "");
-    text("workspaceMode", compare ? `A: ${mode(context.leftMode, context.leftPath)} · B: ${mode(context.rightMode, context.rightPath)}` : mode(context.viewMode, context.pathEnabled));
+    const left = mode(context.leftMode, context.leftPath), right = mode(context.rightMode, context.rightPath);
+    text("workspaceMode", compare ? `A: ${left} · B: ${right}` : mode(context.viewMode, context.pathEnabled));
+    text("workspaceModeSummary", compare ? compareModeSummary(left, right) : "");
+    const modes = get("workspaceModes");
+    if (compare) modes.tabIndex = 0;
+    else modes.removeAttribute("tabindex");
     const whole = get("wholeViewButton");
     const label = wholeViewLabel(context);
     if (whole.title !== label) {
@@ -116,6 +122,25 @@ export function createWorkbenchContextController({ document, windowTarget, readC
       for (const remove of removers) remove();
     }
   });
+}
+
+function refreshCompareExportGuide({ compareActive, leftPath, rightPath }, get, text) {
+  get("compareSvgGuide").hidden = !compareActive;
+  text("exportSvgButton", compareActive ? "Export SVG (Single only)" : "Export SVG");
+  if (!compareActive) return;
+  text("openLeftPathForSvg", leftPath ? "Open A path report" : "Show Path for A…");
+  text("openRightPathForSvg", rightPath ? "Open B path report" : "Show Path for B…");
+  const instruction = leftPath && rightPath
+    ? "Open either Show Path report and choose Export SVG to save that side’s applied view."
+    : leftPath || rightPath
+      ? `Choose Export SVG in the ${leftPath ? "A" : "B"} report. For ${leftPath ? "B" : "A"}, apply a Show Path query first.`
+      : "Apply a Show Path query for A or B, then choose Export SVG in the Path information report.";
+  text("compareSvgHint", instruction);
+}
+
+export function compareModeSummary(left, right) {
+  const compact = mode => mode.replace("Hierarchy Overview", "Overview").replace(" · Show Path", " + Path");
+  return left === right ? `A/B · ${compact(left)}` : `A: ${compact(left)} · B: ${compact(right)}`;
 }
 
 export function wholeViewLabel({ wholeNodeCount, wholeNodeThreshold, compareActive }) {

@@ -2,8 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { createActivityIndicatorController } from "../../src/ui/activity_indicator_controller.js";
-import { wholeViewLabel } from "../../src/ui/workbench_context_controller.js";
+import { compareModeSummary, wholeViewLabel } from "../../src/ui/workbench_context_controller.js";
 import { readWorkbenchViewContext } from "../../src/app/workbench_view_context.js";
+
+test("Compare mode summary merges only identical applied views and preserves path ownership", () => {
+  assert.equal(compareModeSummary("Whole", "Whole"), "A/B · Whole");
+  assert.equal(compareModeSummary("Focused · Show Path", "Focused"), "A: Focused + Path · B: Focused");
+  assert.equal(compareModeSummary("Search-first", "Hierarchy Overview"), "A: Search-first · B: Overview");
+});
 
 class Element extends EventTarget {
   children = new Map();

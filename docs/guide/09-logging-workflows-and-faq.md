@@ -99,7 +99,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 
 1. 加载包含两个模块的网表（或在 Compare 配置行用 `A files` / `B files` 独立导入两侧网表与时序）。
 2. 点击顶部 `Compare`，确认 A/B 配对并点击 `Apply`。
-3. 在 `Navigator → Design` 对比单元数、逻辑深度差值与模块注释属性，观察画布绿/红差异高亮。
+3. 在 `Navigator → Design` 对比单元数、逻辑深度差值与模块注释属性，按 `Help → Compare legend` 核对蓝灰实线与棕橙虚线。
 4. 在 `Sync & cone → Output cone` 选择共有输出端口同步对比扇入锥，或点击同名对象跨侧联动定位。
 
 ### 6. 放大画布并按需恢复详情
@@ -156,8 +156,8 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 
 - **导入 Timing 后画布没有时序徽标？**
   依次检查：① `Settings → Timing` 的 `Metric` 是否为 `None`，或缩放倍率是否 `< 0.65`（触发 LOD 隐藏）；② `@module` 或 JSON `"module"`/`"modules"` 是否与当前模块一致；③ `point` 是否匹配当前模块对象；④ 列式文本表头与数据列是否对齐。若仅部分 cell 缺时序，选中后打开 `Inspector → Timing` 查看候选路径、作用域过滤与告警，并可点 `Log cell timing details` 导出排查。
-- **Compare 中的红色虚线代表电路不等价吗？**
-  **不是**。Compare 仅基于名称、方向、门类型与统计量做启发式结构提示，并非形式化等价验证（LEC）。
+- **Compare 中的棕橙虚线表示什么？**
+  通常提示端口未匹配，或某种门类型、线网名只在单侧出现。红色时序徽标提示 Slack 低于阈值。详见[对比图例](05-timing-and-compare.md#跨侧联动与启发式结构差异高亮)。功能等价性需要单独验证。
 - **为什么 Layout Golden 无法加载？**
   请先载入对应网表。加载时校验 Golden 所带的领域、文档、源码身份与目标模块/层次 occurrence；源码不匹配时拒绝导入，原画布和历史保留，状态栏与 `Process Log` 给出原因。早期普通 Golden 可能缺少部分身份字段，仍按可用信息匹配并重新验证布局；Show Path Golden 必须带来源指纹。
 - **升级 v1.8.0 后为什么没有 Simple，旧会话还能打开吗？**

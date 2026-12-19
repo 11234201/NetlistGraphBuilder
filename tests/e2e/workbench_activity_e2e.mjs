@@ -60,7 +60,10 @@ await runBrowserTest(async ({ browser, url }) => {
   const status = locator("#statusBar");
   const mode = locator("#workspaceMode");
   const single = ["schematicMount"], pair = ["leftSchematicMount", "rightSchematicMount"];
-  const waitMode = text => mode.filter({ hasText: text }).waitFor();
+  async function waitMode(text) {
+    await locator("#workspaceMode:visible, #workspaceModeSummary:visible").filter({ hasText: text }).waitFor();
+    await mode.filter({ hasText: text }).waitFor({ state: "attached" });
+  }
   async function focus() {
     await locator("#searchInput").fill("top_gate0");
     await click('.search-result[title="top_gate0"] .search-result-main');
@@ -82,9 +85,14 @@ await runBrowserTest(async ({ browser, url }) => {
     }, mounts);
     await action();
     await pill.waitFor();
-    const caption = await pill.locator(".activity-caption").textContent();
+    // Parsing can finish between two Playwright calls. Compare both views
+    // of the same progress update in a single browser task.
+    const { caption, summary } = await pill.evaluate(element => ({
+      caption: element.querySelector(".activity-caption").textContent,
+      summary: element.ownerDocument.getElementById("activityStatus").textContent
+    }));
     assert.match(caption, label);
-    assert.equal(await locator("#activityStatus").textContent(), caption);
+    assert.equal(summary, caption);
     assert.equal(await mode.textContent(), before);
     assert.equal(await locator("#workspaceTitle").textContent(), title);
     await checkRetained(mounts);

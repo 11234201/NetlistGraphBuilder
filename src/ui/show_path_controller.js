@@ -392,6 +392,14 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     try { closeReport(); } catch (error) { reportFailure(error, "show-path.report-close"); }
   });
   showPathButton?.addEventListener("click", openPath);
+  for (const [id, side] of [["openLeftPathForSvg", "left"], ["openRightPathForSvg", "right"]]) {
+    get(id)?.addEventListener("click", () => {
+      if (read(side)?.side !== side) return;
+      navigation++;
+      explicitSide = side;
+      openPath();
+    });
+  }
   pathToolbar?.addEventListener("click", action);
   const visibility = new doc.defaultView.MutationObserver(() => {
     if (!editorHidden()) sync(true);

@@ -7,7 +7,7 @@ const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwrig
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const source = [
   "module top(input a,input b,output z); wire p; BUF g1(.A(a),.Y(p)); NAND2 g2(.A(p),.B(b),.Y(z)); endmodule",
-  "module peer(input a,input b,output z); wire q; INV g3(.A(a),.Y(q)); NOR2 g4(.A(q),.B(b),.Y(z)); endmodule"
+  "module peer(input a,input b,output z); wire q,r; BUF g5(.A(a),.Y(r)); INV g3(.A(r),.Y(q)); NOR2 g4(.A(q),.B(b),.Y(z)); endmodule"
 ].join("\n");
 
 await runBrowserTest(async ({ browser, url }) => {
@@ -19,12 +19,44 @@ await runBrowserTest(async ({ browser, url }) => {
   entry.searchParams.set("renderer", "svg");
   await page.goto(entry.href);
   await page.locator("#schematicMount svg").waitFor();
+  await page.locator("#helpButton").click();
+  const legend = page.locator("#helpDialog .compare-legend");
+  await legend.waitFor();
+  const [shared, difference, selected, critical] = await legend.locator("dt").evaluateAll(labels => labels.map(label => {
+    const style = getComputedStyle(label, "::before");
+    return { color: style.borderTopColor, line: style.borderTopStyle, textColor: style.color };
+  }));
+  assert.equal(shared.line, "solid");
+  assert.equal(difference.line, "dashed");
+  assert.match(await legend.innerText(), /instance name/);
+  await page.locator("#closeHelpButton").click();
+
+  // Both demonstration XORs carry the shared gate role despite different
+  // instance names. Timing and the real selection take visual precedence.
+  await page.locator("#compareButton").click();
+  const parity = page.locator('#leftSchematicMount [data-node-id="cell:u_parity"].is-compare-match');
+  const mix = page.locator('#rightSchematicMount [data-node-id="cell:u_mix"].is-compare-match');
+  await mix.waitFor();
+  const badge = parity.locator(".timing-badge").first();
+  assert.match(await badge.textContent(), /!/);
+  assert.equal(await badge.evaluate(node => getComputedStyle(node).fill), critical.textColor);
+  await parity.locator(".node-shape").first().click();
+  assert.equal(await mix.evaluate(node => node.classList.contains("is-compare-counterpart")), false);
+  const outline = parity.locator(".node-selection-outline").first();
+  assert.equal(await outline.evaluate(node => getComputedStyle(node).stroke), selected.color);
+  await page.locator("#compareButton").click();
+  await page.locator("#schematicMount svg").waitFor();
   await page.locator("#fileInput").setInputFiles({
     name: "compare_export.v", mimeType: "text/plain", buffer: Buffer.from(source)
   });
   await page.locator('#schematicMount [data-node-id="cell:g1"]').waitFor();
   await page.locator("#compareButton").evaluate(button => button.click());
   await page.locator('#rightSchematicMount [data-node-id="cell:g4"]').waitFor();
+  const rightShared = page.locator('#rightSchematicMount [data-node-id="cell:g5"].is-compare-match .node-shape').first();
+  const rightDifferent = page.locator('#rightSchematicMount [data-node-id="cell:g4"].is-compare-unmatched .node-shape').first();
+  const stroke = node => [getComputedStyle(node).stroke, getComputedStyle(node).strokeDasharray];
+  assert.deepEqual(await rightShared.evaluate(stroke), [shared.color, "none"]);
+  assert.deepEqual(await rightDifferent.evaluate(stroke), [difference.color, "5px, 3px"]);
 
   const dialog = page.locator("#pathReportDialog");
   const closeReport = () => dialog.locator('[data-path-action="close-report"]').click();
@@ -58,16 +90,27 @@ await runBrowserTest(async ({ browser, url }) => {
   const missing = await page.evaluate(svg => {
     const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
     return ['.node.is-selected[data-node-id="input:b"]', '.node.is-compare-counterpart[data-node-id="input:a"]',
-      ".node.is-compare-match", ".node.is-compare-unmatched", ".edge.is-compare-match", ".edge.is-compare-unmatched"]
+      '.node.is-compare-match[data-node-id="cell:g5"]', '.node.is-compare-unmatched[data-node-id="cell:g4"]',
+      ".edge.is-compare-match", ".edge.is-compare-unmatched"]
       .filter(selector => !doc.querySelector(selector));
   }, vector.toString());
   assert.deepEqual(missing, [], "The SVG baseline must actually include the local and counterpart selections and both diff roles");
 
+  await page.evaluate(() => {
+    window.compareStrokes = new Set();
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    CanvasRenderingContext2D.prototype.stroke = function (...args) {
+      window.compareStrokes.add(this.strokeStyle + "/" + this.getLineDash().join(","));
+      return stroke.apply(this, args);
+    };
+  });
   await page.locator("#rendererSelect").selectOption("canvas", { force: true });
   await page.waitForFunction(() => ["left", "right"].every(side => {
     const host = document.querySelector("#" + side + "SchematicMount").__ngbViewportInspect?.();
     return host?.backend === "canvas" && !host.painting;
   }));
+  const strokes = await page.evaluate(() => [...window.compareStrokes]);
+  for (const expected of ["#476577/", "#a45009/5,3", "#7c3aed/"]) assert.ok(strokes.includes(expected), expected + " in " + strokes);
   assert.ok(vector.equals(await exportSide()), "Canvas and SVG downloads differ for the same committed Compare B path");
 
   // Fail only the export snapshot read. The live host and the other side must remain usable.
