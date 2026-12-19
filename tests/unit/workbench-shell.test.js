@@ -111,6 +111,44 @@ test("Escape from the clear button delegates dismissal to search before closing 
   controller.dispose();
 });
 
+test("only a keyboard activation enters the active drawer tab and remembers the actual opener", () => {
+  const { document, elements, create } = createFixture(1024);
+  const controller = create();
+  const { selectionSummaryButton, inspectorPanel, searchInput } = elements;
+  const active = new Target(document), hidden = new Target(document);
+  hidden.closest = () => hidden;
+  inspectorPanel.querySelectorAll = () => [hidden, active];
+  searchInput.focus();
+  controller.setPanelOpen("inspector", true);
+  selectionSummaryButton.dispatch("click", { isTrusted: true, detail: 1 });
+  selectionSummaryButton.dispatch("click", { isTrusted: false, detail: 0 });
+  assert.equal(document.activeElement, searchInput);
+  selectionSummaryButton.dispatch("click", { isTrusted: true, detail: 0, currentTarget: selectionSummaryButton });
+  assert.equal(document.activeElement, active);
+  document.dispatch("keydown", { key: "Escape", target: active });
+  assert.equal(document.activeElement, selectionSummaryButton);
+  assert.equal(inspectorPanel.hidden, true);
+  controller.dispose();
+});
+
+test("drawer focus failure preserves disclosure and the original error even if the log sink fails", () => {
+  const { document, elements, create } = createFixture(1024);
+  const warnings = [];
+  const controller = create({}, event => { warnings.push(event); throw new Error("diagnostics offline"); });
+  const error = new Error("entry missing");
+  const trigger = elements.toggleNavigatorButton;
+  trigger.focus();
+  elements.navigatorPanel.querySelectorAll = () => [];
+  elements.navigatorPanel.querySelector = () => ({ focus() { throw error; } });
+  trigger.dispatch("click", { isTrusted: true, detail: 0, currentTarget: trigger });
+  assert.equal(document.activeElement, trigger);
+  assert.equal(elements.navigatorPanel.hidden, false);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].error, error);
+  assert.equal(warnings[0].panel, "navigator");
+  controller.dispose();
+});
+
 test("search shortcut leaves editable targets alone and Escape returns drawer focus", () => {
   const fixture = createFixture(1024);
   const controller = fixture.create();
@@ -193,9 +231,9 @@ function createFixture(width) {
   const saved = [], resizeEvents = [];
   return {
     document, windowTarget, elements, frames, saved, resizeEvents,
-    create(initial = {}) {
+    create(initial = {}, onFocusFailure) {
       return createWorkbenchShell({
-        document, windowTarget,
+        document, windowTarget, onFocusFailure,
         preferences: { load: () => initial, save: (value) => saved.push(value) },
         onViewportResize: (event) => resizeEvents.push({ ...event, inspectorOpen: elements.workspace.getAttribute("data-inspector-open") }),
         ...frames.options()

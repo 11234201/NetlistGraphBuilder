@@ -4,10 +4,15 @@ import { startPointerSession } from "./pointerSession.js";
 import { createToolbarPopoverController } from "./toolbar_popover_controller.js";
 import { isEditableWorkbenchTarget, normalizePanelWidth, resolveWorkbenchShellLayout } from "./workbench_shell_policy.js";
 
+// Native keyboard / assistive activation has no pointer click count.
+// Remote commands also call click(), but those events are not trusted.
+const keyboardClick = event => event.isTrusted && event.detail === 0;
+
 export function createWorkbenchShell({
   document,
   windowTarget = globalThis.window,
   preferences,
+  onFocusFailure,
   onViewportResize = () => {},
   requestFrame,
   cancelFrame
@@ -78,13 +83,35 @@ export function createWorkbenchShell({
     popovers.refresh();
   }
 
+  function focusControl(panel, control) {
+    try {
+      if (!control) throw new Error("Drawer control is missing");
+      control.focus({ preventScroll: true });
+      if (document.activeElement !== control) throw new Error("Drawer control did not receive focus");
+    } catch (error) {
+      try { onFocusFailure?.({ panel, controlId: control?.id, error }); }
+      catch { /* A focus or logging failure must not undo the disclosure. */ }
+    }
+  }
   function setPanelOpen(panel, open) {
     if (disposed || !elements[panel]) return;
+    const group = elements[panel];
+    if (open) group.opener = group.toggle;
     prefs[`${panel}Open`] = Boolean(open);
     if (layout[panel].mode === "drawer") drawerPanel = open ? panel : (drawerPanel === panel ? null : drawerPanel);
-    if (!open && elements[panel].panel?.contains(document.activeElement)) elements[panel].toggle?.focus();
+    if (!open && group.panel?.contains(document.activeElement)) focusControl(panel, group.opener || group.toggle);
     render();
     save();
+  }
+
+  function activatePanel(event, panel, open) {
+    setPanelOpen(panel, open);
+    if (!open || layout[panel].mode !== "drawer" || !keyboardClick(event)) return;
+    const group = elements[panel];
+    group.opener = event.currentTarget;
+    const tabs = group.panel.querySelectorAll('[role="tab"][aria-selected="true"]:not(:disabled)');
+    const selected = [...tabs].find(tab => !tab.closest("[hidden], [inert]"));
+    focusControl(panel, selected || group.panel.querySelector("[data-close-panel]"));
   }
 
   function selectNavigatorTab(tab, persist = true) {
@@ -139,7 +166,7 @@ export function createWorkbenchShell({
   }, frameOptions);
 
   for (const [panel, group] of Object.entries(elements)) {
-    listen(group.toggle, "click", () => setPanelOpen(panel, !layout[panel].open));
+    listen(group.toggle, "click", event => activatePanel(event, panel, !layout[panel].open));
     listen(group.handle, "pointerdown", (event) => startResize(panel, event));
     listen(group.handle, "keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight"].includes(event.key) || layout[panel].mode !== "docked") return;
@@ -150,7 +177,19 @@ export function createWorkbenchShell({
       save();
     });
   }
-  listen(selectionButton, "click", () => setPanelOpen("inspector", true));
+  listen(selectionButton, "click", event => activatePanel(event, "inspector", true));
+  // The owning controls have already updated aria-expanded before bubbling.
+  // An automatic error disclosure or a background refresh never enters here.
+  listen(document, "click", event => {
+    if (!keyboardClick(event)) return;
+    const button = event.target;
+    for (const [name, entry] of [["Diagnostics", "closeDiagnosticsButton"], ["ProcessLog", "processLogLevelFilter"]]) {
+      const toggle = document.querySelector("#toggle" + name + "Button");
+      if (button === toggle && toggle.getAttribute("aria-expanded") === "true") {
+        focusControl(name, document.querySelector("#" + entry));
+      } else if (button === document.querySelector("#close" + name + "Button")) focusControl(name, toggle);
+    }
+  });
   listen(hierarchyDisclosure, "click", event => {
     if (drawerPanel !== "navigator" ||
         !event.target.closest?.('[data-hierarchy-compare="apply"]:enabled')) return;
@@ -210,11 +249,11 @@ export function createWorkbenchShell({
         event.preventDefault();
         return;
       }
-      if (drawerPanel) {
+      if (drawerPanel && !event.target.closest?.("#processLogDrawer, #diagnosticsDrawer, #mappingDrawer")) {
         const closed = drawerPanel;
         drawerPanel = null;
         render();
-        elements[closed].toggle?.focus();
+        focusControl(closed, elements[closed].opener || elements[closed].toggle);
         event.preventDefault();
         return;
       }
@@ -222,7 +261,7 @@ export function createWorkbenchShell({
         const toggle = document.querySelector(`#toggle${panel}Button`);
         if (toggle?.getAttribute("aria-expanded") !== "true" || toggle.hidden) continue;
         document.querySelector(`#close${panel}Button`).click();
-        toggle.focus();
+        focusControl(panel, toggle);
         event.preventDefault();
         return;
       }

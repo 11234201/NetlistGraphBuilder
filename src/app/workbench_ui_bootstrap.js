@@ -30,7 +30,10 @@ export function createWorkbenchUi({
   });
   const preferences = createUiPreferencesStore({ windowTarget, onError: (error) =>
     logProcess("warning", "persistence", "UI preferences unavailable; using this window only", { error }) });
-  const shell = createWorkbenchShell({ document, windowTarget, preferences, onViewportResize: viewport.onViewportResize });
+  const shell = createWorkbenchShell({ document, windowTarget, preferences, onViewportResize: viewport.onViewportResize,
+    onFocusFailure: details => logProcess("warning", "navigation", "Could not focus drawer control", {
+      operation: "workbench.drawer", code: "workbench.drawer-focus-failed", outcome: "kept-drawer-state", ...details
+    }) });
   const analysis = document.querySelector("#netlistAnalysis");
   const analysisDetail = document.querySelector("#netlistAnalysisDetail");
   const inspector = createInspectorTabsController({
