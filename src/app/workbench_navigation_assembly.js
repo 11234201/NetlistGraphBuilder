@@ -173,7 +173,15 @@ export function createNavigationAssembly({ state, services, actions, getElements
           presentation.prepareViewport(target, { graph, scene })?.commit();
         }
       } },
-    "search-navigation": { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression },
+    "search-navigation": { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression,
+      reportNetFocusFailure(error, moduleName) {
+        writeProcessLogSafely(services.logProcess, "error", "navigation", "Net connection lookup failed", {
+          operation: "search.focus", code: "search.net-connections-failed", view: "single", moduleName,
+          documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+          sessionId: "single:primary", retainedPreviousView: true, error
+        });
+      }
+    },
     "focus-navigation": { logSelectionZoomFailure(details) {
       const { document } = readSource(details.side);
       writeProcessLogSafely(services.logProcess, "error", "navigation", "Could not zoom to selection", {

@@ -45,7 +45,6 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   });
   elements.searchInput.addEventListener("input", handleSearchInput);
   elements.searchInput.addEventListener("keydown", handleSearchKeydown);
-  elements.searchInput.addEventListener("focus", handleSearchInput);
   elements.searchClearButton.addEventListener("click", () => {
     clearSearch();
     elements.searchInput.focus();
@@ -60,9 +59,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   });
   elements.searchResults.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
-    event.preventDefault();
-    elements.searchInput.focus();
-    closeSearch();
+    handleSearchKeydown(event);
   });
   elements.details.addEventListener("click", (event) => {
     if (event.target.closest?.("[data-selection-target-kind]")) handleSelectionNavigationClick(event);

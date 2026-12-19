@@ -1,5 +1,5 @@
 import { getViewportHost } from "../ui/viewport_host.js";
-import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath, resolveSearchDeclaration } from "./searchLocatePolicy.js";
+import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath, resolveSearchDeclaration, netFocusIssue } from "./searchLocatePolicy.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
@@ -9,7 +9,8 @@ import { getProviderModuleSource } from "../domains/netlist/provider_source_regi
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSearchNavigationController({ state, elements, services, activity, compareSearch, acceptExpressionResult = () => true }) {
+export function createSearchNavigationController({ state, elements, services, activity, compareSearch,
+  acceptExpressionResult = () => true, reportNetFocusFailure }) {
   function supersedeNavigation() {
     const pending = activity?.snapshot().foreground;
     if (pending?.operation === "navigation.module" || pending?.operation === "navigation.focus") {
@@ -161,23 +162,36 @@ export function createSearchNavigationController({ state, elements, services, ac
     });
   }
 
+  function canFocusNet(result, fullGraph) {
+    let issue;
+    try { issue = netFocusIssue(result, fullGraph); }
+    catch (error) {
+      if (error?.name !== "AbortError") {
+        reportNetFocusFailure?.(error, result.moduleName);
+        services.setStatus("Could not check net connections. See Process Log.");
+      }
+      return false;
+    }
+    if (issue) services.setStatus(`Search ${result.moduleName}: ${issue}`);
+    return !issue;
+  }
+
   function addSearchResultToFocus(result) {
     if (compareSearch?.handle(result, true)) return;
     if (result?.target?.kind === "expression" && !acceptExpressionResult(result)) { services.setStatus("Expression search scope changed. Search again in the active module."); return; }
     if (outsidePath(result)) { services.setStatus("Outside Show Path · Add as start or end to edit the query."); return; }
     if (!result || !["cell", "expression", "net"].includes(result.target?.kind)) return;
+    const net = result.target.kind === "net";
     if (state.currentModule?.name !== result.moduleName) {
       services.selectModule(result.moduleName, { navigationFocus: { target: result.target, add: true },
+        // Only the candidate has the destination graph. Reject empty nets
+        // before the module, camera or history changes.
+        acceptWorkspace: net ? ({ fullGraph }) => canFocusNet(result, fullGraph) : undefined,
         onRendered: () => addSearchResultToFocus(inCurrentModule(result)) });
       return;
     }
-    const fullNode = ["cell", "expression"].includes(result.target.kind)
-      ? findSearchTargetNode(result.target, state.fullGraph)
-      : null;
-    const fullEdge = result.target.kind === "net"
-      ? findGraphNetEdges(state.fullGraph, result.target.signalRange || result.target.name)[0]
-      : null;
-    if (!fullNode && !fullEdge) return;
+    const fullNode = net ? null : findSearchTargetNode(result.target, state.fullGraph);
+    if (net ? !canFocusNet(result, state.fullGraph) : !fullNode) return;
     supersedeNavigation();
     elements.searchResults.hidden = true;
     return navigateFocusedView(activity, services, state.fullGraph, {
@@ -197,7 +211,7 @@ export function createSearchNavigationController({ state, elements, services, ac
       },
       onRendered: (graph) => {
         const node = fullNode ? findGraphNodeById(graph, fullNode.id) : null;
-        const edge = fullEdge ? findGraphNetEdges(graph, result.target.signalRange || result.target.name)[0] : null;
+        const edge = net ? findGraphNetEdges(graph, result.target.signalRange || result.target.name)[0] : null;
         if (node) {
           services.setSelectedNode(node.id, false);
           centerGraphPoint({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);

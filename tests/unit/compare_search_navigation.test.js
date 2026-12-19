@@ -51,7 +51,7 @@ function fixture({ visible = true, syncRoots = false } = {}) {
     },
     clearSelection: side => bridge.dispatch(side, { type: "selection.clear" }),
     rebuild: options => calls.builds.push(history.bindViewHistoryCallbacks(options, "onCommitted")),
-    commitFocus: () => { state.compare.outputName = null; }, updateControls() {}, hideResults() {},
+    commitFocus: () => { state.compare.outputName = null; }, updateControls() {}, hideResults() { calls.hidden = true; },
     setStatus: text => calls.status.push(text), logProcess: (...args) => calls.logs.push(args)
   });
   const controller = createSearchNavigationController({ state: new Proxy({}, { get() { assert.fail("Compare search touched Single state"); } }),
@@ -129,6 +129,30 @@ test("Compare search respects cell roots sync while net roots remain side-local"
   const net = fixture({ visible: false, syncRoots: true });
   net.activate(net.entry("right", "net", "wire[2]"));
   assert.deepEqual(net.calls.builds[0].focusCandidate.focusedRootNodeIds, { left: [], right: ["net:wire[2]"] });
+});
+
+test("Add to Focused reports empty nets on the owning Compare side without closing results or touching history", () => {
+  const f = fixture();
+  for (const side of ["left", "right"]) {
+    const result = f.entry(side, "net", "spare");
+    f.history.runViewHistoryTransaction({ label: "Add search target" }, () => f.controller.addSearchResultToFocus(result));
+    assert.match(f.calls.status.at(-1), /Display spare has no traceable connections/);
+    assert.ok(f.calls.status.at(-1).includes(side === "left" ? "A · alpha" : "B · beta"));
+  }
+  f.state.compare.graphs.right.path = { searchKeys: new Set() };
+  f.controller.addSearchResultToFocus(f.entry("right", "net", "spare"));
+  assert.match(f.calls.status.at(-1), /Outside Show Path/);
+  assert.equal(f.calls.hidden, undefined);
+  assert.equal(f.state.viewHistory.entries.length, 1);
+  assert.deepEqual([...f.calls.selected, ...f.calls.logs, ...f.calls.builds], []);
+});
+
+test("Add to Focused checks the full graph even if the Compare wire is not routed", () => {
+  const f = fixture({ visible: false });
+  f.state.compare.graphs.right.unroutedNets = ["wire[2]"];
+  f.controller.addSearchResultToFocus(f.entry("right", "net", "wire[2]"));
+  assert.deepEqual(f.calls.builds[0].focusCandidate.focusedRootNodeIds, { left: [], right: ["net:wire[2]"] });
+  assert.ok(f.calls.hidden);
 });
 
 test("Compare candidate failures preserve live state and log the original error once", () => {

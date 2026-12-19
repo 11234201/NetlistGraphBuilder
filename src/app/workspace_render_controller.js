@@ -99,6 +99,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       onProgress: options.onProgress,
       signal: options.signal,
       preparePresentation: (staged || presentation) && (([result]) => {
+        if (options.acceptWorkspace && (!isCurrentSingleRequest() || !options.acceptWorkspace(result.artifact.value))) return null;
         return (presentation?.stage || prepareWorkspaceCandidate)(
           [{ target: elements.mount, workspace: result.artifact.value,
             // A Fit or restored camera has no document identity. Use the job's

@@ -3,7 +3,7 @@ import { escapeHtml } from "./html.js";
 
 // Search and the endpoint picker share the same bounded DOM. The surrounding
 // scroll container belongs to the popup or to the whole Path editor.
-export function createQueryList({ host, label, estimate, renderRow, onFailure, empty, scrollRoot = host }) {
+export function createQueryList({ host, label, estimate, renderRow, onFailure, onVisible, empty, scrollRoot = host }) {
   let list, sequence, progress, windowHost, frame, lastRange, count, lastScroll;
   const win = host.ownerDocument?.defaultView;
   function clear() {
@@ -13,10 +13,11 @@ export function createQueryList({ host, label, estimate, renderRow, onFailure, e
     lastScroll = 0;
     host.innerHTML = "";
   }
-  function showRange({ start, end }) {
+  function showRange({ start, end }, visible) {
     // Pair each range with the scroll position measured for that paint.
     // The thumb can move again before this frame's continuation runs.
-    lastRange = { start, end, scroll: scrollRoot.scrollTop };
+    lastRange = { start, end, visible, scroll: scrollRoot.scrollTop };
+    onVisible?.(visible);
     if (!sequence?.show || !win?.requestAnimationFrame || frame != null) return;
     frame = win.requestAnimationFrame(() => {
       frame = null;
@@ -80,8 +81,13 @@ export function createQueryList({ host, label, estimate, renderRow, onFailure, e
   return {
     clear, update, resume: () => sequence?.resume?.(),
     goTo(index, focus = false) { list?.goTo(index, { focus }); },
+    get visible() {
+      if (!list) return { start: 0, end: sequence?.length || 0 };
+      return lastRange?.scroll === scrollRoot.scrollTop ? lastRange?.visible : null;
+    },
     reveal(index) {
-      if (!lastRange || index < lastRange.start || index >= lastRange.end - 1) list?.goTo(index, { focus: false });
+      const range = this.visible;
+      if (!range || index < range.start || index >= range.end) list?.goTo(index, { focus: false });
     },
     get step() { return Math.max(1, (lastRange?.end - lastRange?.start) || Math.floor(scrollRoot.clientHeight / estimate) || 1); }
   };

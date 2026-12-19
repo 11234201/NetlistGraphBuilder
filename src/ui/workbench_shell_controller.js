@@ -206,9 +206,7 @@ export function createWorkbenchShell({
       if (popovers.closeTop()) { event.preventDefault(); return; }
       const results = document.querySelector("#searchResults");
       if (results && !results.hidden) {
-        // The input's focus listener refreshes suggestions synchronously.
-        document.querySelector("#searchInput")?.focus();
-        results.hidden = true;
+        results.dispatchEvent(new Event("workbench-close-search"));
         event.preventDefault();
         return;
       }

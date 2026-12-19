@@ -99,6 +99,45 @@ test("search controls dispatch Enter and explicit Add and clear persisted query"
   assert.equal(actions.length, 2);
 });
 
+test("keyboard button clicks outside the current window cannot activate a retained row", () => {
+  const elements = { searchInput: { value: "node" }, searchResults: new EventTarget(), searchClearButton: {} };
+  const calls = [];
+  const controls = createSearchControls({ elements, getIndex: () => [], search: () => [{ label: "node", kind: "pi" }],
+    onActivate: () => calls.push("activate"), onAdd: () => calls.push("add"), onChange() {} });
+  controls.handleSearchInput();
+  const row = { dataset: { listIndex: "1" } };
+  const target = { closest: selector => selector === ".search-result" ? row :
+    selector === "[data-search-add-index]" ? { dataset: { searchAddIndex: "0" } } : null };
+  controls.handleSearchResultClick({ detail: 0, target });
+  assert.deepEqual(calls, []);
+  row.dataset.listIndex = "0";
+  controls.handleSearchResultClick({ detail: 0, target });
+  assert.deepEqual(calls, ["add"]);
+});
+
+test("a Tab reveal cannot inspect a replacement popup after focus moved", async () => {
+  const handlers = {}, reads = [];
+  const target = { matches: () => true, closest: () => ({ dataset: { listIndex: "1" } }) };
+  const host = { ownerDocument: { activeElement: target }, addEventListener(name, handler) { handlers[name] = handler; } };
+  const input = { value: "old" };
+  const controls = createSearchControls({ elements: { searchInput: input, searchResults: host, searchClearButton: {} },
+    getIndex() {
+      const query = input.value;
+      return { current() { reads.push(query); return true; } };
+    },
+    search: () => [{ kind: "cell", label: "first" }, { kind: "cell", label: "second" }], onChange() {} });
+  controls.handleSearchInput();
+  handlers.focusin({ target });
+  input.value = "new";
+  controls.handleSearchInput();
+  await Promise.resolve();
+  assert.deepEqual(reads, ["old"]);
+  handlers.focusin({ target });
+  host.ownerDocument.activeElement = input;
+  await Promise.resolve();
+  assert.deepEqual(reads, ["old", "new"]);
+});
+
 test("search results expose Add to Focused only for focus-capable cell and net objects", () => {
   const index = buildDesignSearchIndex(parseVerilog("module top(a,y); input a; output y; BUF unique_cell (.A(a),.Z(y)); endmodule"));
   const elements = {
@@ -137,6 +176,36 @@ test("Escape consumes only the visible search layer before shell drawers", () =>
   assert.equal(prevented, 1);
   controls.handleSearchKeydown(event);
   assert.equal(prevented, 1, "An already closed search leaves Escape to the shell");
+});
+
+test("Escape returns focus without refreshing a local or Live search and releases the current reader", () => {
+  for (const live of [true, false]) {
+    const input = Object.assign(new EventTarget(), { value: "keep", focus() { this.dispatchEvent(new Event("focus")); } });
+    const host = Object.assign(new EventTarget(), { hidden: true });
+    let reads = 0, releases = 0, signal;
+    const controls = createSearchControls({
+      elements: { searchInput: input, searchResults: host, searchClearButton: {} },
+      getIndex: () => ({ observe: () => () => { releases++; } }),
+      onChange() {}, onActivate: assert.fail,
+      search(_, query, options) {
+        reads++;
+        signal = options.signal;
+        return live ? new Promise(() => {}) : [{ label: query, kind: "cell" }];
+      }
+    });
+    input.focus();
+    controls.handleSearchKeydown({ key: "Escape", preventDefault() {} });
+    assert.ok(host.hidden && signal.aborted);
+    assert.equal(input.value, "keep");
+    assert.equal(reads, 1);
+    assert.equal(releases, 1);
+    input.focus();
+    assert.equal(reads, 2);
+    host.dispatchEvent(new Event("workbench-close-search"));
+    assert.ok(host.hidden && signal.aborted);
+    assert.equal(reads, 2);
+    assert.equal(releases, 2);
+  }
 });
 
 test("search result activation closes its popup and arrow navigation can reopen it", () => {

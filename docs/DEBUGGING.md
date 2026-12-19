@@ -193,7 +193,7 @@ node --test tests/unit/focused-tree-blocks.test.js tests/unit/anchor_layered_foc
 Focused 搜索的新图已显示但 Back 无法移除新 root，先核对 canonical roots、history entry 与已挂载 graph 是否一致。候选安装会先提交新的 camera/frame；纯相机或 ResizeObserver 重投影不应使导航过期。导航有效性比较实质 query、depth、focus、path、selection 与不可变 overrides/policy 身份，不能用 raw viewport/revision，也不能把 Map 当普通 JSON 签名。`prepareWorkspaceCandidate.install` 在改动 DOM/camera 前检查 `pathCurrent`，接受后在同一同步提交中发布对应 query；`commitPath` 不能再次静默跳过。门前真正过期正常取消且保留旧图，不记 error。
 
 ```sh
-node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_search_navigation.test.js tests/unit/compare_search_viewport_commit.test.js
+node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_search_navigation.test.js tests/unit/compare_search_viewport_commit.test.js tests/unit/search/search_partitions.test.js
 ```
 
 ### import-lifecycle
@@ -336,7 +336,7 @@ npm run test:process-log
 | golden-export | `src/domains/netlist/layout_golden.js` | `createLayoutGolden` | `tests/unit/golden_diagnostics.test.js`, `tests/unit/layout-golden-import.test.js` |
 | golden-export | `src/app/golden_controller.js` | `createGoldenController` | `tests/unit/golden_export_controller.test.js`, `tests/unit/config_export_logging.test.js`, `tests/unit/workbench-lifecycle.test.js` |
 | golden-export | `src/app/remote_layout_commands.js` | `createLayoutCommands` | `tests/unit/remote_golden_commands.test.js`, `tests/unit/remote_workbench.test.js` |
-| compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
+| compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js`, `tests/unit/search/search_partitions.test.js` |
 | compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js`, `tests/unit/compare_search_viewport_commit.test.js` |
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | import-lifecycle | `src/app/workbench_input_bindings.js` | `bindWorkbenchInput` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |

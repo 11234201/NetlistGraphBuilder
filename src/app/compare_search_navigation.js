@@ -1,5 +1,5 @@
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
-import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
+import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath, netFocusIssue } from "./searchLocatePolicy.js";
 import { createCompareSearchCandidate } from "./compare_search_candidate.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
@@ -61,7 +61,6 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
     if (!isSearchTargetInPath(target, graph)) {
       setStatus("Outside Show Path · Add as start or end to edit the query."); return true;
     }
-    hideResults();
     let committed = false, settled = false;
     const isScopeCurrent = () => id === requestId && scope.accepts(result);
     let isCurrent = isScopeCurrent;
@@ -93,11 +92,16 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
         : `Search ${label}: ${result.kind} ${result.label}`);
     };
     try {
+      if (add && target.kind === "net") {
+        const issue = netFocusIssue(result, full);
+        if (issue) { setStatus(`Search ${label}: ${issue}`); return true; }
+      }
+      hideResults();
       if (target.kind === "module") {
         bridge.setActiveSide(side); clearSelection(side); updateControls();
         setStatus(`Search: ${label}`); return true;
       }
-      const action = resolveSearchTargetAction(target, graph, full);
+      const action = add && target.kind === "net" ? "focus" : resolveSearchTargetAction(target, graph, full);
       if (!add && (action === "locate" || target.kind === "net" && graph.unroutedNets?.includes(target.name))) {
         locate(); return true;
       }

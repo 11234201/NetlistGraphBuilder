@@ -55,14 +55,20 @@ export function buildDesignSearchIndex(design) {
 
 export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT, readGraph) {
   const rows = rankedMatches(index, query, readGraph);
-  return rows.slice(0, Math.max(1, Number(limit) || SEARCH_RESULT_LIMIT)).map(({ entry }) => entry);
+  return rows.slice(0, Math.max(1, Number(limit) || SEARCH_RESULT_LIMIT)).map(resolveHit);
+}
+
+const compareLabels = new Intl.Collator().compare;
+
+function resolveHit(hit) {
+  return hit?.project ? hit.project(hit.entry) : hit?.entry;
 }
 
 // Keep one ranking for the current popup. Resolving a new visible window
 // must not repeat ranking, signal selection or Compare scope filtering.
 export function designSearchWindow(index, query, readGraph) {
   const rows = rankedMatches(index, query, readGraph);
-  return { length: rows.length, at: i => rows[i]?.entry };
+  return { length: rows.length, at: i => resolveHit(rows[i]) };
 }
 
 function rankedMatches(index, query, readGraph) {
@@ -74,26 +80,27 @@ function rankedMatches(index, query, readGraph) {
   const selection = readSignalSelection(query);
   if (selection && !selection.escaped) selection.root = normalizeSearchText(selection.root);
 
-  return (index || [])
-    .map((original) => {
+  const hits = [];
+  for (const { rows, side, project } of index?.partitions || [{ rows: index || [] }]) {
+    for (const original of rows) {
       const entry = selection && (original.kind === "net" || original.kind === "port")
-        ? selectedSignal(original, selection, normalizedQuery, readGraph) : original;
-      return { entry, rank: rankEntry(entry, normalizedQuery, expressionQuery) };
-    })
-    .filter(({ rank }) => Number.isFinite(rank))
-    .toSorted((left, right) =>
-      left.rank - right.rank ||
-      KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] ||
-      left.entry.normalizedLabel.localeCompare(right.entry.normalizedLabel)
-    );
+        ? selectedSignal(original, selection, normalizedQuery, readGraph, side) : original;
+      const rank = rankEntry(entry, normalizedQuery, expressionQuery);
+      if (Number.isFinite(rank)) hits.push({ entry, rank, project, kind: KIND_ORDER[entry.kind], label: entry.normalizedLabel });
+    }
+  }
+  return hits.sort((left, right) =>
+    left.rank - right.rank ||
+    left.kind - right.kind || compareLabels(left.label, right.label)
+  );
 }
 
 // Resolve an exact request on demand. A wide port must cost one index entry
 // even when most of its bits have no drawable connections in Whole.
-function selectedSignal(entry, { root, left, right, escaped }, query, readGraph) {
+function selectedSignal(entry, { root, left, right, escaped }, query, readGraph, side) {
   if (entry.normalizedLabel !== query && (entry.kind !== "net" ||
       (escaped ? entry.target.name !== root : entry.normalizedLabel !== root))) return entry;
-  const connections = readGraph?.(entry.moduleName, entry.side)?.signalConnections;
+  const connections = readGraph?.(entry.moduleName, side ?? entry.side)?.signalConnections;
   const key = entry.target.name;
   const signalId = Object.hasOwn(connections?.signalIds || {}, key) ? connections.signalIds[key] : key;
   const withName = (name, change) => ({ ...entry, ...change,

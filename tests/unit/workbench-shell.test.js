@@ -91,7 +91,7 @@ test("resize coalesces previews, commits storage once, and disposal cancels pend
   assert.equal(fixture.windowTarget.listenerCount(), 0);
 });
 
-test("Escape from the clear button closes suggestions even when refocusing search reopens them", () => {
+test("Escape from the clear button delegates dismissal to search before closing a drawer", () => {
   const { document, elements, create } = createFixture(1024);
   const controller = create();
   controller.setPanelOpen("inspector", true);
@@ -99,8 +99,11 @@ test("Escape from the clear button closes suggestions even when refocusing searc
   elements.searchResults.hidden = false;
   const clear = new Target(document);
   clear.focus();
-  const focus = elements.searchInput.focus.bind(elements.searchInput);
-  elements.searchInput.focus = () => { focus(); elements.searchResults.hidden = false; };
+  elements.searchResults.dispatchEvent = event => {
+    assert.equal(event.type, "workbench-close-search");
+    elements.searchResults.hidden = true;
+    elements.searchInput.focus();
+  };
   document.dispatch("keydown", { key: "Escape", target: clear });
   assert.equal(document.activeElement, elements.searchInput);
   assert.equal(elements.searchResults.hidden, true);

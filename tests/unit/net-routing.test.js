@@ -340,6 +340,37 @@ async function createRoutingSearchHarness(viewMode) {
     result: { moduleName: "isolated", label: "clk", target: { kind: "net", name: "clk" } } };
 }
 
+test("empty net focus keeps results and selection, distinguishing path boundaries and partial bus connectivity", () => {
+  const module = parseVerilog(`module top(input a, output y);
+    wire spare; wire [3:0] bus;
+    BUF u(.A(a), .Y(bus[1])); BUF v(.A(bus[1]), .Y(y)); endmodule`).modules[0];
+  const fullGraph = buildWorkspaceGraph(module);
+  const state = { currentModule: module, fullGraph, graph: { moduleName: "top", nodes: [], edges: [] }, selectedNodeId: "cell:u" };
+  const elements = { searchResults: { hidden: false } };
+  const statuses = [], commands = [];
+  const actions = createSearchNavigationController({ state, elements, services: {
+    setStatus: message => statuses.push(message),
+    singleViewSession: { objectRefForNet: name => name,
+      dispatch(command) { commands.push(command); return { rejected: true }; } }
+  } });
+  const add = (label, signalRange) => actions.addSearchResultToFocus({
+    moduleName: "top", label, target: { kind: "net", name: label, signalRange }
+  });
+  add("spare");
+  assert.match(statuses.at(-1), /spare has no traceable connections/);
+  add("bus[3]", { signalId: "bus", left: 3, right: 3 });
+  assert.match(statuses.at(-1), /no traceable connections/);
+  state.graph.path = { searchKeys: new Set() };
+  add("spare");
+  assert.match(statuses.at(-1), /Outside Show Path/);
+  assert.deepEqual(commands, []);
+  assert.equal(state.selectedNodeId, "cell:u");
+  assert.equal(elements.searchResults.hidden, false);
+  delete state.graph.path;
+  add("bus", { signalId: "bus", left: 3, right: 0 });
+  assert.deepEqual(commands, [{ type: "focus.add", objectRef: "bus" }]);
+});
+
 test("unavailable nets still cannot create a dangling search selection", () => {
   const statuses = [];
   const controller = createSearchNavigationController({

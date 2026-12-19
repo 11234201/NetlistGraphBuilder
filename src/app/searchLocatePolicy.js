@@ -14,6 +14,16 @@ export function resolveSearchDeclaration(target, graph) {
   return { ...target, name: selectedSignalName(signalRange), signalRange };
 }
 
+// Focused net roots need logical connections. A projected graph can omit
+// routed wires or show only part of a bus, so check the source graph instead.
+export function netFocusIssue(result, fullGraph) {
+  const target = resolveSearchDeclaration(result.target, fullGraph);
+  const { edges, partial } = queryGraphSignalEdges(fullGraph, target.signalRange || target.name);
+  if (edges.length) return null;
+  if (partial || !fullGraph) return `Connections for net ${result.label} could not be verified`;
+  return `Net ${result.label} has no traceable connections`;
+}
+
 /**
  * Search activation is allowed to change the visible query only when the
  * target is not already present in the positioned canvas graph.  Keep this

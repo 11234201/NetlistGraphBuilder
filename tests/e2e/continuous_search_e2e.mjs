@@ -17,13 +17,16 @@ async function delayAndFail(page) {
       '      if (query.term === "probe_" && query.page === 1 && globalThis.failNext) {',
       '        throw new Error("Injected endpoint continuation", { cause: new Error("Lookup unavailable") });',
       '      }',
-      '      if (query.term === "probe_" && query.page === 0) globalThis.failNext = true;'
-    ].join("\n"));
+      '      if (query.term === "probe_" && query.page === 0) globalThis.failNext = true;',
+      '      if (query.term === "probe_002") globalThis.failLabel = true;'
+    ].join("\n")).replace('case "labels":', '$&\n' +
+      '      if (globalThis.failLabel) throw new Error("Label lookup failed", { cause: new Error("Missing label") });\n');
     await route.fulfill({ response, body });
   });
   await page.route("**/src/search/designSearch.js", async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace(/function designSearchWindow\([^\n]*\) \{/, '$&\n' +
+      '  globalThis.popupReads = (globalThis.popupReads || 0) + 1;\n' +
       '  if (globalThis.failPopup) throw new Error("Injected popup failure", { cause: new Error("Missing reader") });');
     await route.fulfill({ response, body });
   });
@@ -70,12 +73,95 @@ async function replayWithKeyboard(page) {
   await page.locator("#replay").evaluate(host => host.remove());
 }
 
+async function scrollAndDismiss(page, mount, search) {
+  const box = page.locator("#searchResults");
+  await box.locator('[data-search-index="0"]').waitFor();
+  // Native Tab can expose just the button and leave part of the row behind
+  // the sticky footer. Both actions must remain usable with the keyboard.
+  const initialReads = await page.evaluate(() => globalThis.popupReads);
+  await page.keyboard.press("Tab"); // Clear
+  for (let index = 0; index <= 8; index++) {
+    await page.keyboard.press("Tab");
+    const focused = box.locator(`[data-search-index="${index}"]:focus`);
+    assert.equal(await focused.count(), 1);
+    assert.equal(await search.getAttribute("aria-activedescendant"), "search-result-" + index);
+    await page.keyboard.press("Tab");
+  }
+  const add = box.locator('[data-search-actions="8"]');
+  await page.keyboard.press("Enter");
+  assert.equal(await add.getAttribute("aria-expanded"), "true");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await mount.locator('[data-node-id="cell:probe_008"].is-selected').waitFor();
+  assert.equal(await page.evaluate(() => globalThis.popupReads), initialReads);
+  await search.focus();
+  // A small wheel movement can leave the focused native button mounted
+  // in overscan, well above the visible window. Neither key may click it.
+  const first = box.locator('[data-search-index="0"]');
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  assert.ok(await first.evaluate(button => button === document.activeElement));
+  const reads = await page.evaluate(() => globalThis.popupReads);
+  await box.hover();
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(() => {
+    const box = document.querySelector("#searchResults");
+    const row = box.querySelector('[data-search-index="0"]');
+    return row && row.getBoundingClientRect().bottom < box.getBoundingClientRect().top &&
+      !document.querySelector("#searchInput").hasAttribute("aria-activedescendant");
+  });
+  for (const key of ["Enter", "Space"]) {
+    await page.keyboard.press(key);
+    assert.equal(await box.isVisible(), true, key);
+    assert.equal(await search.inputValue(), "probe_");
+  }
+  await page.keyboard.press("ArrowDown");
+  const recovered = box.locator(".is-active [data-search-index]:focus");
+  assert.ok(Number(await recovered.getAttribute("data-search-index")) > 0);
+  assert.equal(await page.evaluate(() => globalThis.popupReads), reads);
+  await page.keyboard.press("Escape");
+  await search.press("ArrowDown");
+  await box.hover();
+  await page.mouse.wheel(0, 960);
+  await box.locator('[data-search-index="24"]').waitFor();
+  await search.press("Enter");
+  assert.equal(await box.isVisible(), true);
+  assert.equal(await search.getAttribute("aria-activedescendant"), null);
+  for (const key of ["ArrowUp", "ArrowDown", "PageDown", "PageUp"]) {
+    await search.press(key);
+    const row = box.locator(".is-active[aria-current=true]");
+    assert.equal(await row.getAttribute("id"), await search.getAttribute("aria-activedescendant"));
+    assert.ok(await row.evaluate(node => {
+      const parent = node.closest("#searchResults").getBoundingClientRect();
+      const r = node.getBoundingClientRect();
+      return r.top >= parent.top - 1 && r.bottom <= parent.bottom + 1;
+    }), key);
+  }
+  const name = await box.locator(".is-active .search-result-label").textContent();
+  assert.notEqual(name, here(0));
+  await search.press("Enter");
+  await mount.locator('[data-node-id="cell:' + name + '"].is-selected').waitFor();
+  for (const target of [box.locator("[data-search-index]").first(), page.locator("#searchClearButton")]) {
+    await search.press("ArrowDown");
+    await target.focus();
+    const reads = await page.evaluate(() => globalThis.popupReads);
+    assert.ok(reads > 0);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => globalThis.popupReads), reads);
+    assert.ok(await search.evaluate(input => input === document.activeElement));
+    assert.ok(await box.isHidden());
+    assert.equal(await search.inputValue(), "probe_");
+  }
+  await search.press("ArrowDown");
+}
+
 async function netlist({ page, mount }) {
   await replayWithKeyboard(page);
   await importDesign(page, "bank.v", source);
   await mount.locator('[data-node-id="cell:probe_024"]').waitFor();
   const search = page.locator("#searchInput");
   await search.fill("probe_");
+  await scrollAndDismiss(page, mount, search);
   await reach(page, 24);
   await mount.locator('[data-node-id="cell:probe_024"].is-selected').waitFor();
   await page.locator("#showPathButton").click();
@@ -107,6 +193,16 @@ async function netlist({ page, mount }) {
   await page.locator("#toggleNavigatorButton").click();
   await list.getByText("probe_010", { exact: false }).first().waitFor();
   assert.ok((await page.locator("#pathDraft").textContent()).includes(target));
+  await find.fill("probe_002");
+  await list.locator(".path-row").filter({ hasText: "probe_002.A" }).locator('[data-path-action="starts"]').click();
+  await page.locator("#pathMessage").filter({ hasText: "Label lookup failed" }).waitFor();
+  await find.fill("probe_001");
+  await list.getByText("probe_001", { exact: false }).first().waitFor();
+  await page.locator("#toggleNavigatorButton").click();
+  await page.waitForFunction(() => !document.querySelector("#pathCandidates [data-continuous-list]"));
+  await page.locator("#toggleNavigatorButton").click();
+  await page.locator("#pathDraft").getByText("probe_002.A", { exact: true }).waitFor();
+  assert.equal(await page.locator("#pathMessage").textContent(), "");
   await search.focus();
   await page.evaluate(() => { globalThis.failPopup = true; });
   await search.fill("probe_02");
@@ -117,7 +213,8 @@ async function netlist({ page, mount }) {
   await restart.click();
   await page.locator("#searchResults [data-search-index]").first().waitFor();
   await search.press("Escape");
-  for (const [operation, cause] of [["show-path.find", "Lookup unavailable"], ["search.results", "Missing reader"]]) {
+  for (const [operation, cause] of [["show-path.find", "Lookup unavailable"], ["show-path.inspect", "Missing label"],
+    ["search.results", "Missing reader"]]) {
     const { visible: [record], entries } = await readFailureLog(page, "error", operation, 1);
     assert.equal(record.operation, operation);
     assert.ok(record.documentId && record.code && record.error.stack);

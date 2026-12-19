@@ -10,6 +10,9 @@ import { wasProviderRequestReported } from "../platform/provider_client.js";
 export function createWorkbenchSearchScope({ readContext, readSideIndex, subscribe = () => {}, logProcess }) {
   let previousKey, version = 0;
   const observers = new Set();
+  // Only the two applied sides may retain a partition. Its entries have no
+  // occurrence identity until a hit is requested by the list.
+  const partitions = new Map();
   const reported = new WeakSet(), failed = new WeakSet(), documentIds = new WeakMap(), failedIndexes = new WeakMap();
   let nextDocumentId = 0;
   const documentFor = (context, side) => side ? context.documents?.[side] || context.document : context.document;
@@ -32,7 +35,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
     const key = JSON.stringify([context.active, context.active ? ["left", "right"].map(side =>
       [documentKey(documentFor(context, side), Object.hasOwn(context.documents || {}, side)), context.modules[side], occurrenceFor(context, side)]) :
       [documentKey(context.document), context.singleModuleName, context.singleRootModuleName]]);
-    if (key !== previousKey) { previousKey = key; version++; }
+    if (key !== previousKey) { previousKey = key; version++; partitions.clear(); }
     return { ...context, version };
   }
   subscribe((next, previous) => {
@@ -51,7 +54,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
         observers.add(notify);
         return () => observers.delete(notify);
       },
-      readIndex: () => readIndex(index, context),
+      readIndex: () => readIndex(index, context, true),
       current() {
         const now = snapshot();
         return version === now.version && (active
@@ -69,7 +72,16 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       }
     };
   }
-  function readIndex(index, context) {
+  function partition(entries, context, side, document) {
+    const cached = partitions.get(side);
+    if (cached && cached.index === entries && cached.document === document && cached.version === context.version) {
+      return cached.rows;
+    }
+    const rows = entries.filter(entry => entry.moduleName === context.modules[side]);
+    if (Object.isFrozen(entries)) partitions.set(side, { index: entries, document, version: context.version, rows });
+    return rows;
+  }
+  function readIndex(index, context, window = false) {
     if (!context.active) {
       const source = getProviderModuleSource(context.document?.model?.modules?.[0]);
       if (source?.capabilities.includes("searchObjects")) {
@@ -81,8 +93,11 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       }
       const graph = context.singleFullGraph || context.singleGraph;
       if (context.singleModuleName && graph?.moduleName !== context.singleModuleName) return index;
-      const expressions = expressionEntries(graph, context).map(entry => ({ ...entry, expressionScope: context.version }));
-      return expressions.length ? [...(index || []), ...expressions] : index;
+      const expressions = expressionEntries(graph, context);
+      if (!expressions.length) return index;
+      const project = entry => ({ ...entry, expressionScope: context.version });
+      return window ? { partitions: [{ rows: index || [] }, { rows: expressions, project }] }
+        : [...(index || []), ...expressions.map(project)];
     }
     const scoped = ["left", "right"].flatMap(side => {
       const document = documentFor(context, side), occurrence = occurrenceFor(context, side);
@@ -91,8 +106,9 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       try {
         const entries = (readSideIndex ? readSideIndex(side) : index) || [];
         if (!Array.isArray(entries)) throw new TypeError("Compare search index must be a synchronous array");
-        const scopedEntries = entries.filter(entry => entry.moduleName === context.modules[side])
-          .map(entry => forSide(entry, side, context));
+        const rows = partition(entries, context, side, document);
+        const project = entry => forSide(entry, side, context);
+        const scopedEntries = window ? [{ rows, side, project }] : rows.map(project);
         failedIndexes.get(document)?.delete(key);
         return scopedEntries;
       }
@@ -109,23 +125,29 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
         return [];
       }
     });
-    return [...scoped, ...["left", "right"].flatMap(side => expressionEntries(context.fullGraphs?.[side] || context.graphs?.[side], context, side))];
+    // Preserve source ordering across equal labels: both structural indexes
+    // precede expressions contributed by the two applied graphs.
+    const expressions = ["left", "right"].flatMap(side => {
+      const rows = expressionEntries(context.fullGraphs?.[side] || context.graphs?.[side], context, side);
+      if (!rows.length) return [];
+      const project = entry => forSide(entry, side, context);
+      return window ? [{ rows, side, project }] : rows.map(project);
+    });
+    return window ? { partitions: [...scoped, ...expressions] } : [...scoped, ...expressions];
   }
   function expressionEntries(graph, context, side) {
-    const document = documentFor(context, side), occurrence = side ? occurrenceFor(context, side) : null;
+    const document = documentFor(context, side);
     if (!graph || !document?.documentId || side && graph.moduleName !== context.modules[side]) return [];
     const details = { documentId: document.documentId, documentRevision: document.sourceRevision,
       moduleName: graph.moduleName, view: side ? "compare" : "single", ...(side ? { side } : {}) };
     try {
       const contribution = getExpressionSearchContribution(graph, { ...details, unitId: graph.moduleName,
-        ...(side ? { side, searchScope: context.version } : {}) });
+        ...(side ? { side, searchScope: context.version, occurrencePath: occurrenceFor(context, side).occurrencePath } : {}) });
       if (contribution.partial && !reported.has(contribution)) {
         reported.add(contribution);
         for (const diagnostic of contribution.diagnostics) writeProcessLogSafely(logProcess, "warning", "graph", "Expression search is partial", { ...details, ...diagnostic });
       }
-      return side ? contribution.entries.map(entry => ({ ...entry, documentId: document.documentId, sourceRevision: document.sourceRevision,
-        rootModuleName: occurrence.rootModuleName, occurrencePath: occurrence.occurrencePath,
-        objectRef: createObjectRef({ ...entry.objectRef, occurrencePath: occurrence.occurrencePath }) })) : contribution.entries;
+      return contribution.entries;
     } catch (error) {
       if (!failed.has(graph)) {
         failed.add(graph);
@@ -134,6 +156,14 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       }
       return [];
     }
+  }
+  function acceptsExpression(result, context, occurrence) {
+    const graph = context.fullGraphs?.[result.side] || context.graphs?.[result.side];
+    // A module-local graph can be reused at several occurrences. Navigation
+    // looks up the unique local id, so never accept ambiguous or foreign nodes.
+    const node = findExpressionNode(graph, { ...result.objectRef, occurrencePath: [] });
+    return node && (!node.ref?.occurrencePath?.length ||
+      JSON.stringify(node.ref.occurrencePath) === JSON.stringify(occurrence.occurrencePath));
   }
   function accepts(result, context = snapshot()) {
     if (!["left", "right"].includes(result?.side)) return false;
@@ -145,7 +175,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       result.objectRef.kind === result.target?.kind && result.rootModuleName === occurrence.rootModuleName &&
       JSON.stringify(result.objectRef.occurrencePath || []) === JSON.stringify(occurrence.occurrencePath) &&
       JSON.stringify(result.occurrencePath || []) === JSON.stringify(occurrence.occurrencePath) &&
-      (result.target?.kind !== "expression" || result.objectRef.kind === "expression" && findExpressionNode(context.fullGraphs?.[result.side] || context.graphs?.[result.side], result.objectRef)));
+      (result.target.kind !== "expression" || acceptsExpression(result, context, occurrence)));
   }
   return Object.freeze({ snapshot, accepts, scopeSearchIndex, forSide,
     acceptsSingleExpression(result) {

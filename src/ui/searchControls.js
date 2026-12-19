@@ -8,7 +8,8 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
   const { searchResults: host, searchInput: input } = elements;
   const state = { searchQuery: "", searchResults: [], activeSearchResult: -1 };
   let request, results, expanded = -1, live = false, reopen = false, lastFailure;
-  const list = createQueryList({ host, label: "Search results", estimate: 48, renderRow, empty,
+  let returningFocus = false;
+  const list = createQueryList({ host, label: "Search results", estimate: 48, renderRow, empty, onVisible,
     onFailure: (error, start, end) => report(error, { start, end }) });
 
   function empty() {
@@ -38,6 +39,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     expanded = -1;
     state.searchResults = [];
     state.activeSearchResult = -1;
+    input.removeAttribute?.("aria-activedescendant");
   }
   function closeSearch() {
     reopen = !live && Boolean(results?.length);
@@ -46,6 +48,44 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     stop();
     onChange(state);
   }
+  function dismissSearch() {
+    if (host.hidden) return;
+    closeSearch();
+    returningFocus = true;
+    try { input.focus?.({ preventScroll: true }); }
+    finally { returningFocus = false; }
+  }
+  input.addEventListener?.("focus", () => { if (!returningFocus) handleSearchInput(); });
+  host.addEventListener?.("workbench-close-search", dismissSearch);
+  host.addEventListener?.("focusin", event => {
+    const target = event.target, row = target.closest?.(".search-result");
+    if (!row || !current()) return;
+    const index = Number(row.dataset.listIndex), owner = request;
+    highlight(index);
+    // Tab scrolls only the focused button into view, sometimes under the
+    // list footer. Finish the current list paint before revealing its row.
+    if (target.matches?.(":focus-visible")) queueMicrotask(() => {
+      if (!host.hidden && host.ownerDocument?.activeElement === target && current(owner)) list.reveal(index);
+    });
+  });
+  // A buffered row can retain DOM focus after a wheel gesture. Intercept
+  // its native button activation before the list handles row navigation.
+  host.addEventListener?.("keydown", event => {
+    if (event.isComposing || event.defaultPrevented || host.hidden) return;
+    const row = event.target.closest?.(".search-result");
+    if (!row && event.target !== host.firstElementChild) return;
+    const range = list.visible;
+    if (row && inRange(range, Number(row.dataset.listIndex))) return;
+    const forward = event.key === "ArrowDown" || event.key === "PageDown";
+    const backward = event.key === "ArrowUp" || event.key === "PageUp";
+    if (event.key !== "Enter" && event.key !== " " &&
+      (!(forward || backward) || event.altKey || event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    if (!current()) { closeSearch(); return; }
+    if ((forward || backward) && range && range.end > range.start) {
+      list.goTo(forward ? range.start : range.end - 1, true);
+    }
+  }, true);
   // Remote navigation can hide the popup without moving the browser focus.
   const Observer = host.ownerDocument?.defaultView?.MutationObserver;
   if (Observer) new Observer(() => {
@@ -57,7 +97,10 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
   function publish(rows, changed) {
     results = rows;
     state.searchResults = rows;
-    if (rows.length && state.activeSearchResult < 0) state.activeSearchResult = 0;
+    if (rows.length && !request.started) {
+      request.started = true;
+      state.activeSearchResult = 0;
+    }
     onChange(state);
     list.update(rows, changed);
     if (!rows.retryable && !rows.loading && !host.querySelector?.(".list-note:not([hidden])")) lastFailure = null;
@@ -112,34 +155,59 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     }
   }
 
+  function highlight(index) {
+    const previous = state.activeSearchResult;
+    state.activeSearchResult = index;
+    const row = index >= 0 && host.querySelector?.("#search-result-" + index);
+    if (row) input.setAttribute?.("aria-activedescendant", row.id);
+    else input.removeAttribute?.("aria-activedescendant");
+    if (previous === index) return;
+    const old = previous >= 0 && host.querySelector?.("#search-result-" + previous);
+    if (old) {
+      old.classList.remove("is-active");
+      old.setAttribute("aria-current", "false");
+    }
+    if (row) {
+      row.classList.add("is-active");
+      row.setAttribute("aria-current", "true");
+    }
+  }
+  function inRange(range, index) {
+    return range && index >= range.start && index < range.end;
+  }
+  function onVisible(range) {
+    const index = state.activeSearchResult;
+    highlight(inRange(range, index) ? index : -1);
+  }
   function handleSearchKeydown(event) {
     if (event.isComposing) return;
     if (event.key === "Escape") {
       if (!host.hidden) event.preventDefault();
-      closeSearch();
+      dismissSearch();
       return;
     }
     const key = event.key, arrow = key === "ArrowDown" || key === "ArrowUp";
     if (host.hidden && reopen && arrow) { handleSearchInput(); return; }
     if (host.hidden || !results?.length || event.altKey || event.ctrlKey || event.metaKey) return;
     if (!current()) { closeSearch(); return; }
+    const range = list.visible;
+    const active = state.activeSearchResult;
+    const visible = inRange(range, active);
     if (key === "Enter") {
       event.preventDefault();
-      activateResult(results.at(state.activeSearchResult));
+      if (visible && (!host.ownerDocument || input.hasAttribute("aria-activedescendant"))) activateResult(results.at(active));
       return;
     }
     // Leave Home and End in the editable query unless the list has focus.
     if (!arrow && !["PageUp", "PageDown"].includes(key)) return;
     event.preventDefault();
+    if (!range || range.end <= range.start) return;
     const step = arrow ? 1 : list.step;
     const movement = key === "ArrowDown" || key === "PageDown" ? step : -step;
-    const index = state.activeSearchResult = Math.min(results.length - 1, Math.max(0, state.activeSearchResult + movement));
+    const index = visible ? Math.min(results.length - 1, Math.max(0, active + movement))
+      : movement > 0 ? range.start : range.end - 1;
     list.reveal(index);
-    for (const row of host.querySelectorAll?.(".search-result") || []) {
-      const active = row.querySelector("[data-search-index]")?.dataset.searchIndex === String(index);
-      row.classList.toggle("is-active", active);
-      row.setAttribute("aria-current", String(active));
-    }
+    highlight(index);
     results.show?.(index, index + 1);
   }
 
@@ -149,6 +217,9 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     if (target.closest("[data-query-restart]")?.dataset.queryRestart !== undefined) { handleSearchInput(); return; }
     if (!current()) { closeSearch(); return; }
     if (target.closest("[data-query-resume]")?.dataset.queryResume !== undefined) { list.resume(); return; }
+    // Space can start on a visible button and finish after it leaves view.
+    const row = event.detail === 0 && target.closest(".search-result");
+    if (row && !inRange(list.visible, Number(row.dataset.listIndex))) return;
     const toggle = target.closest("[data-search-actions]");
     if (toggle?.dataset.searchActions !== undefined) {
       const index = Number(toggle.dataset.searchActions);
@@ -195,7 +266,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     const addAction = result.canFocus || result.kind === "net" || ["cell", "expression"].includes(result.target?.kind)
       ? `<button class="search-result-add" type="button" data-search-add-index="${escapeAttr(index)}" title="Add ${escapeAttr(result.label)} to Focused roots">Add to Focused</button>`
       : "";
-    return `<div class="search-result${active ? " is-active" : ""}"${sideAttribute} role="listitem" aria-posinset="${index + 1}" aria-setsize="${results.more || results.loading ? -1 : results.length}" aria-current="${active}" title="${escapeAttr(result.label)}">
+    return `<div id="search-result-${index}" class="search-result${active ? " is-active" : ""}"${sideAttribute} role="listitem" aria-posinset="${index + 1}" aria-setsize="${results.more || results.loading ? -1 : results.length}" aria-current="${active}" title="${escapeAttr(result.label)}">
       <button class="search-result-main"${sideAttribute} type="button" data-search-index="${escapeAttr(index)}">
         <span class="search-result-kind">${escapeHtml(side ? `${side} · ${result.kind}` : result.kind)}</span>
         <span class="search-result-label">${escapeHtml(result.label)}</span>
