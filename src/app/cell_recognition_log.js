@@ -58,6 +58,12 @@ export function createCellRecognitionReporter() {
           ...(moduleInput && { moduleInput }),
           ...(cycleCount && { cycleCount, cycleNodes }) })
     });
+    const focused = displayGraph?.diagnostics?.find(item => item.code === "netlist.focused.seed-budget");
+    report("netlist.focused", focused ? [focused] : [], {
+      code: "netlist.focused.seed-budget", message: focused?.message,
+      outcome: "focused view retained with selected roots",
+      sample: ({ code, omittedNetEndpoints, visibleNodes }) => ({ code, omittedNetEndpoints, visibleNodes })
+    });
     const projectionDiagnostics = (displayGraph?.diagnostics || []).filter(item => item.operation === "netlist.bus-projection");
     report("netlist.bus-projection", projectionDiagnostics, {
       code: "netlist.bus-projection-partial",

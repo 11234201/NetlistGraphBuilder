@@ -91,18 +91,27 @@ export function selectWorkspaceGraphView(fullGraph, options = {}) {
     const rootNodeIds = roots.filter((id) => !(typeof id === "string" && id.startsWith("net:")));
     const requestedNetRoots = options.rootNetIds || encodedNetRoots.map((id) => id.slice(4));
     const netRoots = Array.isArray(requestedNetRoots) ? requestedNetRoots : [requestedNetRoots];
-    const rootNetIds = !options.preserveLegacyProjection && netRoots.length
+    const netSelection = !options.preserveLegacyProjection && netRoots.length
       ? resolveFocusedRootNets(fullGraph, netRoots)
-      : requestedNetRoots;
-    return projectFocusedBoundaries(createFocusedNeighborhoodGraph(fullGraph, rootNodeIds, {
+      : { rootNetIds: requestedNetRoots };
+    const focused = createFocusedNeighborhoodGraph(fullGraph, rootNodeIds, {
       rootNodeIds,
-      rootNetIds,
+      ...netSelection,
       activeRootNodeId: options.activeRootNodeId,
       faninDepth: options.faninDepth,
       fanoutDepth: options.fanoutDepth,
       maximumVisibleNodes: options.maximumVisibleNodes,
       maximumFrontier: options.maximumFrontier
-    }), {
+    });
+    const { omittedNetEndpoints } = focused.view;
+    if (omittedNetEndpoints) {
+      focused.diagnostics = [...(focused.diagnostics || []), {
+        severity: "warning", operation: "netlist.focused", code: "netlist.focused.seed-budget", partial: true,
+        omittedNetEndpoints, visibleNodes: focused.nodes.length,
+        message: `Focused omitted ${omittedNetEndpoints} net endpoint(s) at the ${focused.nodes.length}-node limit. Add a specific cell to inspect it.`
+      }];
+    }
+    return projectFocusedBoundaries(focused, {
       fullGraph: options.preserveLegacyProjection ? null : fullGraph,
       retainFanoutContinuations: !options.preserveLegacyProjection
     });
@@ -113,34 +122,74 @@ export function selectWorkspaceGraphView(fullGraph, options = {}) {
 function resolveFocusedRootNets(graph, roots) {
   const aliases = createGraphAliasIndex(graph);
   const expanded = expandGraphAliases(roots, aliases);
-  if (!graph.signalConnections) return [...expanded];
-
+  // Keep one proven spelling per requested root. A bus or slice typically
+  // names no edge itself, and its expanded bits can exhaust the view budget.
+  if (!graph.signalConnections && !aliases.size) return { rootNetIds: [...expanded] };
+  const representatives = new Map();
   const existing = new Set(graph.edges.map(edge => edge.net));
-  const ranges = roots.filter(root => !existing.has(root) && !aliases.has(root))
-    .map(root => resolveGraphSignalRange(graph, root)).filter(Boolean);
-  if (!ranges.length) return [...expanded];
+  const ranges = new Map();
+  for (const root of roots) {
+    if (existing.has(root)) representatives.set(root, root);
+    else if (aliases.has(root) && !representatives.has(root)) {
+      const group = expandGraphAliases([root], aliases);
+      let representative;
+      for (const name of group) {
+        if (existing.has(name) && (representative === undefined || name < representative)) representative = name;
+      }
+      for (const name of group) representatives.set(name, existing.has(name) ? name : representative);
+    } else if (graph.signalConnections && !aliases.has(root)) {
+      const range = resolveGraphSignalRange(graph, root);
+      if (range) ranges.set(root, range);
+    }
+  }
+  const result = names => ({ rootNetIds: [...names],
+    rootNetRepresentatives: new Map(roots.map(root => [root, representatives.get(root) ?? root])) });
+  if (!ranges.size) return result(expanded);
 
   const query = getSignalConnectionQuery(graph);
-  const drivers = new Set(), loads = new Set();
-  for (const range of ranges) {
-    for (const edge of findGraphNetEdges(graph, range)) expanded.add(edge.net);
-    addFocusedTerminals(drivers, query.queryDrivers(range));
-    addFocusedTerminals(loads, query.queryLoads(range));
+  const drivers = new Map(), loads = new Map();
+  for (const [root, range] of ranges) {
+    for (const edge of findGraphNetEdges(graph, range)) {
+      expanded.add(edge.net);
+      rememberNet(representatives, root, edge.net);
+    }
+    const fallback = representatives.has(root) ? null : root;
+    addFocusedTerminals(drivers, query.queryDrivers(range), fallback);
+    addFocusedTerminals(loads, query.queryLoads(range), fallback);
   }
   // Alias normalization can leave only the downstream spelling on an edge.
   // A range root reaches that edge through its proven physical terminal.
+  const match = (terminals, key, net) => {
+    if (!terminals.has(key)) return;
+    expanded.add(net);
+    const fallback = terminals.get(key);
+    if (fallback && (fallback.net === undefined || net < fallback.net)) fallback.net = net;
+  };
   for (const edge of graph.edges) {
-    if (drivers.has(terminalKey(edge.source, edge.sourcePin)) || loads.has(terminalKey(edge.target, edge.targetPin))) {
-      expanded.add(edge.net);
-    }
+    match(drivers, terminalKey(edge.source, edge.sourcePin), edge.net);
+    match(loads, terminalKey(edge.target, edge.targetPin), edge.net);
   }
-  return [...expandGraphAliases(expanded, aliases)];
+  for (const terminals of [drivers, loads]) for (const fallback of terminals.values()) {
+    if (fallback?.net !== undefined) for (const root of fallback.roots) rememberNet(representatives, root, fallback.net);
+  }
+  return result(expandGraphAliases(expanded, aliases));
 }
 
-function addFocusedTerminals(terminals, result) {
+function rememberNet(representatives, root, net) {
+  if (!representatives.has(root) || net < representatives.get(root)) representatives.set(root, net);
+}
+
+function addFocusedTerminals(terminals, result, fallbackRoot) {
   for (const match of result.matches) {
     if (match.proof?.kind !== "exact-slot") continue;
-    for (const { nodeId, pin } of match.projections) terminals.add(terminalKey(nodeId, pin));
+    for (const { nodeId, pin } of match.projections) {
+      const key = terminalKey(nodeId, pin);
+      if (!terminals.has(key)) terminals.set(key, null);
+      if (fallbackRoot) {
+        if (!terminals.get(key)) terminals.set(key, { roots: [] });
+        terminals.get(key).roots.push(fallbackRoot);
+      }
+    }
   }
 }
 

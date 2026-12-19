@@ -33,6 +33,9 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
     return emptyCone(startNodeId, startNodeIds, direction, maxDepth, hiddenRootNodeCount);
   }
 
+  // An omitted seed can also be reached from several visible drivers.
+  // Count it once, independently of the number of cut branches.
+  const omittedRoots = hiddenRootNodeCount ? new Set(requestedStartNodeIds.slice(startNodeIds.length)) : null;
   const adjacency = summaryOnly && isImmutableSnapshot(graph) ? null : buildAdjacency(edges, direction, !summaryOnly);
   const depthByNode = new Map(startNodeIds.map((nodeId) => [nodeId, 0]));
   const queue = [...startNodeIds];
@@ -57,7 +60,7 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
       const nextNodeId = direction === "fanin" ? edge.source : edge.target;
       if (!nodeById.has(nextNodeId) || depthByNode.has(nextNodeId)) continue;
       if (queue.length >= maximumVisibleNodes || queue.length - layerEnd >= maximumFrontier) {
-        hiddenNodeCount += 1;
+        if (!omittedRoots?.has(nextNodeId)) hiddenNodeCount += 1;
         continue;
       }
       if (maxDepthReached === 0) immediateNodeIds.push(nextNodeId);
@@ -109,8 +112,13 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     options.rootNodeIds === undefined ? startNodeId : options.rootNodeIds,
     nodeById
   );
-  const { rootNetIds, netSeedNodeIds, netRootDiagnostics } = resolveNetRoots(graph, options.rootNetIds ?? options.rootNetId);
-  const seedNodeIds = netSeedNodeIds.length ? normalizeStartNodeIds([...rootNodeIds, ...netSeedNodeIds], nodeById) : rootNodeIds;
+  const maximumVisibleNodes = normalizeBudget(options.maximumVisibleNodes);
+  const { rootNetIds, netSeedNodeIds, netRootDiagnostics, byNet } = resolveNetRoots(
+    graph, options.rootNetIds ?? options.rootNetId, nodeById
+  );
+  const seeds = netSeedNodeIds.length ? normalizeStartNodeIds([...rootNodeIds, ...netSeedNodeIds], nodeById) : rootNodeIds;
+  const seedNodeIds = seeds.length > maximumVisibleNodes
+    ? prioritizeSeeds(seeds, rootNodeIds, byNet, options.activeRootNodeId, options.rootNetRepresentatives) : seeds;
   const traverse = (direction, maxDepth) => walkGraphCone(graph, seedNodeIds, {
     direction, maxDepth,
     maximumVisibleNodes: options.maximumVisibleNodes,
@@ -122,7 +130,6 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     ...(faninDepth > 0 ? fanin.nodeIds : seedNodeIds),
     ...(fanoutDepth > 0 ? fanout.nodeIds : seedNodeIds)
   ]);
-  const maximumVisibleNodes = normalizeBudget(options.maximumVisibleNodes);
   const candidateDepth = (nodeId) => Math.min(
     fanin.depthByNode.get(nodeId) ?? Infinity,
     fanout.depthByNode.get(nodeId) ?? Infinity
@@ -139,6 +146,8 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     ? prioritizedNodeIds
     : prioritizedNodeIds.slice(0, maximumVisibleNodes);
   const nodeIds = new Set(visibleNodeIds);
+  const omittedNetEndpoints = seeds.length > maximumVisibleNodes
+    ? netSeedNodeIds.reduce((n, id) => n + Number(nodeById.has(id) && !nodeIds.has(id)), 0) : 0;
   const edgeIds = [], cutEdges = [];
   for (const edge of graph?.edges || []) {
     const sourceVisible = nodeIds.has(edge.source), targetVisible = nodeIds.has(edge.target);
@@ -163,7 +172,8 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
       candidateNodeIds.size - visibleNodeIds.length
     ),
     truncated: Boolean(fanin.truncated || fanout.truncated || candidateNodeIds.size !== visibleNodeIds.length),
-    netRootDiagnostics
+    netRootDiagnostics,
+    omittedNetEndpoints
   };
 }
 
@@ -171,8 +181,9 @@ export function createFocusedNeighborhoodGraph(graph, startNodeId, options = {})
   const focused = analyzeFocusedNeighborhood(graph, startNodeId, options);
   const nodeIds = new Set(focused.nodeIds);
   const edgeIds = new Set(focused.edgeIds);
-  const rootNodeIds = new Set([...focused.rootNodeIds, ...focused.netSeedNodeIds]);
-  const activeRootNodeId = rootNodeIds.has(options.activeRootNodeId)
+  const rootNodeIds = new Set(focused.rootNodeIds);
+  const netEndpoints = new Set(focused.netSeedNodeIds);
+  const activeRootNodeId = rootNodeIds.has(options.activeRootNodeId) || netEndpoints.has(options.activeRootNodeId)
     ? options.activeRootNodeId
     : focused.rootNodeIds[0] || null;
   const view = {
@@ -185,6 +196,7 @@ export function createFocusedNeighborhoodGraph(graph, startNodeId, options = {})
   if (focused.rootNetIds.length > 0) {
     view.rootNetIds = focused.rootNetIds;
     view.netRootDiagnostics = focused.netRootDiagnostics;
+    if (focused.omittedNetEndpoints) view.omittedNetEndpoints = focused.omittedNetEndpoints;
   }
   if (focused.truncated) {
     view.hiddenEndpointCount = focused.hiddenEndpointCount;
@@ -194,11 +206,11 @@ export function createFocusedNeighborhoodGraph(graph, startNodeId, options = {})
     ...graph,
     nodes: (graph?.nodes || [])
       .filter((node) => nodeIds.has(node.id))
-      .map((node) => rootNodeIds.has(node.id)
+      .map((node) => rootNodeIds.has(node.id) || netEndpoints.has(node.id)
         ? {
           ...node,
-          isFocusedRoot: focused.rootNodeIds.includes(node.id),
-          isFocusedNetEndpoint: focused.netSeedNodeIds.includes(node.id),
+          isFocusedRoot: rootNodeIds.has(node.id),
+          isFocusedNetEndpoint: netEndpoints.has(node.id),
           isActiveFocusedRoot: node.id === activeRootNodeId
         }
         : node),
@@ -261,7 +273,36 @@ function normalizeStartNodeIds(value, graphNodeIds) {
   );
 }
 
-function resolveNetRoots(graph, value) {
+// Preserve explicit roots first. Reserve a real edge for each net before
+// spending the remaining budget on additional drivers and then loads.
+// Both BFS directions and the final projection consume this same order.
+function prioritizeSeeds(seeds, roots, byNet, active, representatives) {
+  const priority = new Set();
+  if (seeds.includes(active)) priority.add(active);
+  for (const id of roots) priority.add(id);
+  if (!byNet) return [...priority];
+  const drivers = new Set();
+  const reserve = entry => {
+    if (entry.pair) priority.add(entry.pair.source).add(entry.pair.target);
+    else if (entry.nodes.size) priority.add([...entry.nodes].sort()[0]);
+    for (const id of entry.drivers) drivers.add(id);
+  };
+  const preferred = new Set();
+  if (typeof active === "string" && active.startsWith("net:")) {
+    const net = active.slice(4);
+    preferred.add(representatives?.get(net) ?? net);
+  }
+  if (representatives) {
+    for (const root of [...representatives.keys()].sort()) preferred.add(representatives.get(root));
+  }
+  for (const net of preferred) if (byNet.has(net)) reserve(byNet.get(net));
+  for (const [net, entry] of byNet) if (!preferred.has(net)) reserve(entry);
+  for (const id of seeds) if (drivers.has(id)) priority.add(id);
+  for (const id of seeds) priority.add(id);
+  return [...priority];
+}
+
+function resolveNetRoots(graph, value, nodeById) {
   const values = Array.isArray(value) ? value : value ? [value] : [];
   const requested = [...new Set(values.filter((net) => typeof net === "string" && net.length > 0))]
     .sort((left, right) => String(left).localeCompare(String(right)));
@@ -270,9 +311,20 @@ function resolveNetRoots(graph, value) {
   for (const edge of graph?.edges || []) {
     const entry = byNet.get(edge.net);
     if (!entry) continue;
-    entry.nodes.add(edge.source).add(edge.target);
-    entry.drivers.add(edge.source);
-    entry.loads.add(edge.target);
+    const hasSource = nodeById.has(edge.source), hasTarget = nodeById.has(edge.target);
+    if (hasSource) {
+      entry.nodes.add(edge.source);
+      entry.drivers.add(edge.source);
+    }
+    if (hasTarget) {
+      entry.nodes.add(edge.target);
+      entry.loads.add(edge.target);
+    }
+    if (!hasSource || !hasTarget) continue;
+    const pair = entry.pair;
+    if (!pair || edge.source < pair.source || (edge.source === pair.source && edge.target < pair.target)) {
+      entry.pair = edge;
+    }
   }
   const missing = new Set(requested.filter(net => !byNet.get(net).nodes.size));
   const addPin = (net, node, direction) => {
@@ -306,7 +358,7 @@ function resolveNetRoots(graph, value) {
     if (entry.loads.size === 0) diagnostics.push("missing-load");
     return { net, driverCount: entry.drivers.size, loadCount: entry.loads.size, diagnostics };
   });
-  return { rootNetIds, netSeedNodeIds, netRootDiagnostics };
+  return { rootNetIds, netSeedNodeIds, netRootDiagnostics, byNet };
 }
 
 function normalizeBudget(value) {
