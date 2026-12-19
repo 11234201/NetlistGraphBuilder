@@ -1,4 +1,5 @@
 import { isImmutableSnapshot } from "../foundation/immutable_snapshot.js";
+import { incidentEdges } from "./inspector_graph_index.js";
 
 const inspectionAdjacency = new WeakMap();
 
@@ -32,7 +33,7 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
     return emptyCone(startNodeId, startNodeIds, direction, maxDepth, hiddenRootNodeCount);
   }
 
-  const adjacency = summaryOnly ? inspectionEdges(graph, direction) : buildAdjacency(edges, direction);
+  const adjacency = summaryOnly && isImmutableSnapshot(graph) ? null : buildAdjacency(edges, direction, !summaryOnly);
   const depthByNode = new Map(startNodeIds.map((nodeId) => [nodeId, 0]));
   const queue = [...startNodeIds];
   const maximumFrontier = normalizeBudget(options.maximumFrontier);
@@ -48,8 +49,9 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
       layerEnd = queue.length;
     }
     if (maxDepthReached >= maxDepth) break;
-    const adjacent = adjacency.get(queue[index]);
-    if (!adjacent) continue;
+    const nodeId = queue[index];
+    const adjacent = adjacency ? adjacency.get(nodeId) : inspectionEdges(graph, nodeId, direction);
+    if (!adjacent?.length) continue;
     const ordered = summaryOnly && maxDepthReached === 0 && adjacent.length > 1 ? [...adjacent].sort(compareEdges) : adjacent;
     for (const edge of ordered) {
       const nextNodeId = direction === "fanin" ? edge.source : edge.target;
@@ -206,11 +208,15 @@ export function createFocusedNeighborhoodGraph(graph, startNodeId, options = {})
   };
 }
 
-function inspectionEdges(graph, direction) {
-  if (!isImmutableSnapshot(graph)) return buildAdjacency(graph?.edges || [], direction, false);
-  let cached = inspectionAdjacency.get(graph);
-  if (!cached) inspectionAdjacency.set(graph, cached = {});
-  return cached[direction] ??= buildAdjacency(graph.edges || [], direction, false);
+// Only immutable summaries share Inspector's incident buckets. Cache the
+// requested direction on first visit so a fanin walk reaching the same
+// high-fanout driver from many selections filters its outgoing edges once.
+function inspectionEdges(graph, nodeId, direction) {
+  const incident = incidentEdges(graph, nodeId);
+  if (!incident.length) return incident;
+  let cached = inspectionAdjacency.get(incident);
+  if (!cached) inspectionAdjacency.set(incident, cached = {});
+  return cached[direction] ??= incident.filter(edge => (direction === "fanin" ? edge.target : edge.source) === nodeId);
 }
 
 function compareEdges(left, right) {

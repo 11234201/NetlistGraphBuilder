@@ -8,13 +8,21 @@ function pins(cell) {
 }
 const invalid = () => Object.assign(new Error("The selected endpoint has no valid Provider source identity"),
   { code: "provider.invalid-endpoint" });
-function index(module) {
-  if (!indexes.has(module)) indexes.set(module, {
-    cell: new Map((module.cells || []).map(cell => [cell.instance, cell])),
-    port: new Map((module.ports || []).map(port => [port.name, port])),
-    net: new Map((module.nets || []).map(net => [net.name, net]))
-  });
-  return indexes.get(module);
+// The first selection resolves synchronously. A cell or pin lookup needs
+// just the instance names, even when the module has many more nets.
+function index(module, kind) {
+  let cached = indexes.get(module);
+  if (!cached) indexes.set(module, cached = Object.create(null));
+  if (cached[kind]) return cached[kind];
+  const entries = new Map();
+  if (kind === "cell") {
+    for (const cell of module.cells || []) entries.set(cell.instance, cell);
+  } else if (kind === "port" || kind === "net") {
+    const rows = kind === "port" ? module.ports : module.nets;
+    for (const row of rows || []) entries.set(row.name, row);
+  } else throw invalid();
+  cached[kind] = entries;
+  return entries;
 }
 const samePath = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
 
@@ -30,7 +38,7 @@ export function createProviderSourceLookup(moduleLibrary = [], module) {
     let target = modules.get(rootModuleName);
     if (!target) throw invalid();
     for (const name of occurrencePath) {
-      const instance = index(target).cell.get(name);
+      const instance = index(target, "cell").get(name);
       if (!instance?.isHinst) throw invalid();
       target = modules.get(instance.type);
       if (!target) throw invalid();
@@ -41,7 +49,7 @@ export function createProviderSourceLookup(moduleLibrary = [], module) {
   resolve.object = (rootModuleName, occurrencePath, kind, canonicalId, terminalId) => {
     const target = resolve(rootModuleName, occurrencePath);
     const normalized = ["input", "output"].includes(kind) ? "port" : kind === "pin" ? "cell" : kind;
-    const object = index(target)[normalized]?.get(canonicalId);
+    const object = index(target, normalized).get(canonicalId);
     if (!object || terminalId != null && normalized !== "cell" || kind === "pin" && !terminalId) throw invalid();
     const pin = terminalId ? pins(object).get(terminalId) : null;
     if (terminalId && !pin) throw invalid();
@@ -101,25 +109,25 @@ export function providerFocusedObjectRef(module, graph, value, scope = {}) {
   } else throw invalid();
   if (["input", "output"].includes(kind)) kind = "port";
   if (terminalId && kind === "cell") kind = "pin";
-  const entries = index(target);
+  const entries = index(target, kind === "pin" ? "cell" : kind);
   // A scalar named a[3:0] can coexist with the vector a. Only the graph's
   // explicit qualification proves that the bare UI key means a slice.
   const ids = graph?.signalConnections?.signalIds || {};
   const qualified = graphKey && Object.hasOwn(ids, name) && ids[name] !== name;
-  if (kind === "net" && (!entries.net.has(name) || qualified) && target === module && !span) {
+  if (kind === "net" && (!entries.has(name) || qualified) && target === module && !span) {
     if (!graph) throw invalid();
     const range = resolveGraphSignalRange(graph, name);
     const sourceName = Object.entries(ids).find(([, id]) => id === name || id === range?.signalId)?.[0];
     if (sourceName) { name = sourceName; span = range ? { signalId: name, left: range.left, right: range.right } : null; }
     else if (qualified) throw invalid();
   }
-  if (kind === "port" && !entries.port.has(name) && target === module && !span) {
+  if (kind === "port" && !entries.has(name) && target === module && !span) {
     const node = graph.nodes.find(node => ["input", "output"].includes(node.kind) && node.ref?.name === name);
     if (node?.ref?.parentName && Number.isSafeInteger(node.ref.bitIndex)) {
       name = node.ref.parentName; span = { signalId: name, left: node.ref.bitIndex, right: node.ref.bitIndex };
     }
   }
-  const declaration = entries[kind === "pin" ? "cell" : kind]?.get(name);
+  const declaration = entries.get(name);
   if (!declaration || kind === "pin" && !pins(declaration).has(terminalId)) throw invalid();
   if (scope.sourceLookup && scope.sourceLookup(scope.rootModuleName, path) !== target) throw invalid();
   if (span) {
@@ -169,9 +177,9 @@ export function validateProviderTraceSourceRefs(dto, { module, moduleLibrary = [
         sourceIdentities.add(sourceIdentity);
         if (occurrencePath.some((name, i) => ref.occurrencePath[i] !== name) ||
             !crossHierarchy && ref.occurrencePath.length !== occurrencePath.length) fail();
-        const declaration = index(target)[kind].get(ref.canonicalId);
+        const declaration = index(target, kind).get(ref.canonicalId);
         validateDeclaration(kind, entry, declaration, ref);
-      } else validateDeclaration(kind, entry, index(module)[kind].get(entry.canonicalId));
+      } else validateDeclaration(kind, entry, index(module, kind).get(entry.canonicalId));
     }
   }
 }

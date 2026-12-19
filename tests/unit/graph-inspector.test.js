@@ -9,7 +9,8 @@ import {
 } from "../../src/analysis/graphCone.js";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
 import { inspectGraphNet, inspectGraphNode } from "../../src/analysis/graphInspector.js";
-import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
+import { incidentEdges } from "../../src/analysis/inspector_graph_index.js";
+import { adoptWorkerSnapshot, immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
@@ -225,6 +226,42 @@ test("Inspector summaries without a node index retain multi-root and empty-root 
     { immediateNodeIds: ["c"], nodeCount: 4, maxDepthReached: 2 });
   assert.deepEqual(summarizeGraphCone(graph, ["missing"], "fanin"),
     { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 });
+});
+
+test("immutable summaries reuse the incident index and filter a shared high-fanout driver once", async () => {
+  let arrayReads = 0, endpointReads = 0;
+  const loads = Array.from({ length: 512 }, (_, index) => "load" + index);
+  const edges = new Proxy(loads.map(target => new Proxy({ id: target, source: "driver", target }, {
+    get(edge, key) {
+      if (key === "target" || key === "source") endpointReads++;
+      return edge[key];
+    }
+  })), {
+    get(array, key) {
+      if (typeof key === "string" && /^\d+$/.test(key)) arrayReads++;
+      return array[key];
+    }
+  });
+  const graph = await adoptWorkerSnapshot({ nodes: ["driver", ...loads].map(id => ({ id })), edges });
+  const ids = new Set(graph.nodes.map(node => node.id));
+  assert.equal(incidentEdges(graph, "driver").length, loads.length);
+  arrayReads = 0;
+  for (const id of loads.slice(0, 2)) {
+    endpointReads = 0;
+    assert.deepEqual(summarizeGraphCone(graph, [id], "fanin", ids),
+      { immediateNodeIds: ["driver"], nodeCount: 2, maxDepthReached: 1 });
+    if (id === loads[1]) assert.ok(endpointReads < 10);
+  }
+  assert.equal(summarizeGraphCone(graph, ["driver"], "fanout", ids).nodeCount, loads.length + 1);
+  assert.equal(arrayReads, 0);
+});
+
+test("summary traversal sees same-length endpoint edits on a shallow-frozen graph", () => {
+  const graph = Object.freeze({ nodes: ["a", "b", "c"].map(id => ({ id })),
+    edges: [{ source: "a", target: "b" }] });
+  assert.deepEqual(summarizeGraphCone(graph, ["a"], "fanout").immediateNodeIds, ["b"]);
+  graph.edges[0].target = "c";
+  assert.deepEqual(summarizeGraphCone(graph, ["a"], "fanout").immediateNodeIds, ["c"]);
 });
 
 test("a frontier limit is shared by all roots and resets on each BFS layer", () => {

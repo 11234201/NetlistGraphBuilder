@@ -450,6 +450,31 @@ test("cross-hierarchy ROI preserves two identical source leaf identities without
     { code: "provider.unsupported-source-span" });
 });
 
+test("selection resolves only its own Provider declarations and never caches a partial index", () => {
+  let cells = 0, nets = 0;
+  const failure = new Error("cannot read net declaration", { cause: new TypeError("missing source") });
+  const cell = { instance: "u", pins: [{ pin: "A" }] };
+  const module = Object.freeze({
+    name: "top",
+    get cells() { cells++; return [cell]; },
+    get nets() {
+      nets++;
+      return nets === 1 ? [{ name: "u" }, { get name() { throw failure; } }] : [{ name: "n" }];
+    },
+    get ports() { assert.fail("unexpected port scan"); }
+  });
+  const lookup = createProviderSourceLookup([module]);
+  const select = (kind, localId, terminalId) => providerFocusedObjectRef(module, null, { kind, localId, terminalId });
+  assert.equal(select("cell", "u").canonicalId, "u");
+  assert.equal(lookup.object("top", [], "pin", "u", "A").pin, cell.pins[0]);
+  assert.deepEqual([cells, nets], [1, 0]);
+  assert.throws(() => select("net", "n"), error => error === failure);
+  assert.equal(select("net", "n").canonicalId, "n");
+  assert.throws(() => lookup.object("top", [], "net", "u"), { code: "provider.invalid-endpoint" });
+  assert.throws(() => select("constructor", "u"), { code: "provider.invalid-endpoint" });
+  assert.deepEqual([cells, nets], [1, 2]);
+});
+
 test("successful trace cache is bounded to eight and never shares cancellation between lanes", async () => {
   const f = fixture(); let calls = 0;
   source(f, async () => { calls++; return f.result(); });
