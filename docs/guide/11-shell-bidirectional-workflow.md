@@ -62,6 +62,33 @@ set url [gui_start -binary /opt/eda/bin/ngb -netlist ./work/top.v -timing ./work
 - 自动附加 `--port 0`（操作系统分配空闲端口，同机多开 Shell 零冲突）与 `--parent-death`（EDA Shell 正常退出或异常崩溃时，后台 `ngb` 自动终止并清理私有凭据目录，不留僵尸进程）。
 - 若启动失败或 10 秒内未收到 `ready` JSON，会按身份校验清理本次拉起的子进程并向上抛出结构化 Tcl 错误（带 `-errorcode {NGB START_...}`）。
 
+### 从层次网表查看实例的真实时序
+
+在 Linux 上用 Tcl 打开保留层次的 Yosys 门级网表。先准备对应的标准单元库、所有用到的宏库和可信的 SDC。OpenSTA 会执行 SDC 中的 Tcl 命令。下例使用 `bp_quad`，路径按本机环境设置。运行依赖和结构网表支持范围见 [Tcl 启动说明](../../tools/eda/README.md#从原始层次网表启动)。
+
+```tcl
+source tools/eda/ngb.tcl
+::ngb::ExportShellCommands
+set lib $::env(NGB_LARGE_LIBERTY)
+set libs [list $lib {*}[lsort [glob -directory [file dirname $lib] fakeram45_*.lib]]]
+gui_start -binary $::env(NGB_LARGE_LAUNCHER) -hierarchy $::env(NGB_LARGE_NETLIST) \
+    -module bsg_chip -liberty $libs -sdc $::env(NGB_LARGE_SDC) -sta $::env(NGB_LARGE_STA)
+::ngb::HierarchyStatus
+```
+
+桌面首次启动时，浏览器可在 Shell 读目录期间打开。没有已恢复的设计时，画布保持空白，等待数据超过 180 毫秒后显示和导入网表、画图相同的加载框。`Shell · Indexing hierarchy` 表示正在建立结构索引，`Shell · Preparing timing` 表示时序还在计算。两者并行时先显示索引。
+
+后台等待约 2 秒后，加载框改用时钟和已用秒数。它不拦截点击，可以继续平移、缩放和选择实例。主动切换模块、画图或按 **Refresh timing** 时，加载框优先显示当前操作，按 **Cancel** 可保留原图。数据就绪或加载失败时提示自动收起。
+
+SSH 默认无界面模式和 `-replace 1` 会先验证目录，再提供配对地址。打开页面后可看到仍在进行的任务。
+
+1. 在 **Navigator → Hierarchy** 展开目录，点击 **Overview** 看层次图。后台并行建索引和运行全设计 OpenSTA。`::ngb::HierarchyStatus` 返回 `indexed` 后，即可用 `gui_open_module bsg_tag_client_width_p9_default_p0` 打开定义，选择 Whole 看内部连接。大模块用搜索和 Focused 局部图。
+2. 单独的子模块定义可能对应多个物理实例。要看实际时序，在目录选择 `btc_bp`，等状态变成 `ready`。当前实例的标注会自动出现。点选 `_14_`，在 **Timing** 查看 Q 的 Arrival、Required 和 Slack。换到 `btc_host`，Q 的 Slack 会随实际时钟与负载变化。
+3. 回到层次目录，分别点两个实例旁的 **A** 和 **B**，再按 **Compare instances**。两侧标题显示完整路径。退出 Compare 后，把已选的 B 实例改选为 A 即可对调。可在不同父层下选取实例。通过 Tcl 复核左图可执行 `::ngb::Cmd [::ngb::CurrentState] --side A inspect show cell:_14_ --tab timing`，右图改用 `--side B`。
+4. 已手动导入的报告优先保留。使用 **Refresh timing** 将当前视图切回在线时序。`gui_stop` 释放此会话的临时数据库和 STA 进程。
+
+这里显示模块内可约束的直属叶单元引脚最差 setup 时序，单位 ns。每个实例最多查询 16,384 个物理引脚。无约束的引脚、层次边界端口与未绑定到顶层的定义可能没有值。此入口尚不提供 hold 和完整路径报告。修改网表或约束后用 `-replace 1` 重新启动以重建当前快照。
+
 ### 3. Shell → GUI：命令行直接操作画布
 
 浏览器打开终端打印的 `pairUrl` 完成配对后，直接在 EDA Shell 中执行：

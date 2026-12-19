@@ -5,7 +5,18 @@ export function renderModuleHierarchyPanel(roots, currentModuleName, options = {
   const truncated = roots.truncated
     ? '<div class="module-hierarchy-truncated">Hierarchy truncated at the configured display limit.</div>'
     : "";
-  return `<ul class="module-hierarchy-tree">${roots.map((node) => renderNode(node, currentModuleName, options.currentOccurrenceContext)).join("")}</ul>${truncated}`;
+  const { pair, currentOccurrenceContext } = options;
+  const toolbar = pair ? renderPair(pair) : "";
+  return `${toolbar}<ul class="module-hierarchy-tree">${roots.map(node => renderNode(node, currentModuleName, currentOccurrenceContext, pair)).join("")}</ul>${truncated}`;
+}
+
+function renderPair(pair) {
+  const choice = (label, node) => {
+    const path = node ? [node.rootModuleName, ...node.canonicalOccurrencePath].join(" / ") : "Choose an instance";
+    return `<span title="${escapeAttr(path)}"><b>${label}</b> ${escapeHtml(path)}</span>`;
+  };
+  return `<div class="hierarchy-compare">${choice("A", pair.left)}${choice("B", pair.right)}
+    <button type="button" class="module-hierarchy-load" data-hierarchy-compare="apply"${pair.left && pair.right ? "" : " disabled"}>Compare instances</button></div>`;
 }
 
 export function filterModuleHierarchy(roots, query) {
@@ -20,7 +31,7 @@ export function getModuleHierarchyTarget(event) {
   return event.target.closest?.("[data-module-hierarchy-name]")?.dataset.moduleHierarchyName || null;
 }
 
-function renderNode(node, currentModuleName, currentOccurrenceContext) {
+function renderNode(node, currentModuleName, currentOccurrenceContext, pair) {
   const current = node.moduleName === currentModuleName && matchesOccurrence(node, currentOccurrenceContext);
   const label = node.instanceLabel
     ? `${node.instanceLabel} : ${node.moduleLabel}`
@@ -35,13 +46,20 @@ function renderNode(node, currentModuleName, currentOccurrenceContext) {
   const action = state && (state.canLoad || state.hasMore || state.loading)
     ? `<button type="button" class="module-hierarchy-load" data-provider-hierarchy-action="${state.hasMore ? "more" : "expand"}" data-provider-hierarchy-root-json="${escapeAttr(JSON.stringify(rootModuleName))}" data-provider-hierarchy-path-json="${escapeAttr(JSON.stringify(node.canonicalOccurrencePath || []))}"${state.loading ? " disabled" : ""} aria-label="${escapeAttr((state.hasMore ? "Load more instances in " : "Expand ") + pathLabel)}">${state.loading ? "Loading…" : state.failed ? "Retry" : state.hasMore ? "Load more" : "Expand"}</button>`
     : "";
+  const picks = pair && state && node.canonicalOccurrencePath.length && !node.cycle
+    ? ["left", "right"].map((side, i) => {
+      const label = i ? "B" : "A";
+      const title = "Choose " + pathLabel + " for " + label;
+      return `<button type="button" data-hierarchy-compare="${side}" data-hierarchy-node="${escapeAttr(node.id)}" aria-pressed="${pair[side]?.id === node.id}" title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">${label}</button>`;
+    }).join("") : "";
+  const row = picks ? `<div class="hierarchy-instance">${button}${picks}</div>` : button;
   const children = node.children.length
-    ? `<ul>${node.children.map((child) => renderNode(child, currentModuleName, currentOccurrenceContext)).join("")}</ul>`
+    ? `<ul>${node.children.map(child => renderNode(child, currentModuleName, currentOccurrenceContext, pair)).join("")}</ul>`
     : "";
   const truncated = node.truncated
     ? '<span class="module-hierarchy-truncated">More instances omitted</span>'
     : "";
-  return `<li>${action}${button}${children}${truncated}</li>`;
+  return `<li>${action}${row}${children}${truncated}</li>`;
 }
 
 export function readHierarchyIdentity(dataset, prefix = "moduleHierarchy") {

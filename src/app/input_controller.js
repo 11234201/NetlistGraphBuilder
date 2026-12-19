@@ -27,9 +27,13 @@ export function createInputController({ state, elements, services, activity, rea
     let restoringSession = false;
     let openingSample = false;
     try {
-      const manifest = await fetchStartupManifest(globalThis.location?.search || "", undefined, { signal: request.signal });
+      const search = globalThis.location?.search || "";
+      const manifest = await fetchStartupManifest(search, undefined, { signal: request.signal });
       if (!request.isCurrent()) return;
       if (!manifest) {
+        // The paired import follows startup. Never present synthetic timing
+        // as the initial drawing while waiting for the real design.
+        if (!session && new URLSearchParams(search).get("provider") === "1") return;
         restoringSession = Boolean(session);
         const firstRestoredFile = Array.isArray(session?.sourceFiles)
           ? session.sourceFiles.find((entry) => entry && typeof entry.text === "string")

@@ -13,12 +13,14 @@ export function createModuleHierarchyController({
   getCurrentModuleName,
   getCurrentOccurrenceContext,
   navigate,
+  compareInstances,
   reportFailure = () => {}
 }) {
   if (!container || typeof getHierarchy !== "function" || typeof navigate !== "function") {
     throw new Error("Module hierarchy controller requires container, hierarchy query and navigation port");
   }
   let hierarchy = null, hierarchySource = null, requests = null, generation = 0, disposed = false;
+  let pair = {};
   const isProvider = value => value?.kind === "provider-hierarchy";
   function cancelRequests() { generation++; requests?.abort(); requests=null; }
   function report(error, details = {}) {
@@ -34,7 +36,7 @@ export function createModuleHierarchyController({
   function render() {
     if (disposed || panel && !panel.open) return false;
     const value=getHierarchy(),source=isProvider(value)?value:null;
-    if(source!==hierarchySource){cancelRequests();hierarchySource=source;}
+    if(source!==hierarchySource){cancelRequests();hierarchySource=source;pair={};}
     hierarchy = source ? source.read() : value;
     renderFilteredHierarchy();
     return true;
@@ -46,9 +48,42 @@ export function createModuleHierarchyController({
     container.innerHTML = filtered
       ? renderModuleHierarchyPanel(filtered, getCurrentModuleName?.() || null, {
         currentOccurrenceContext: getCurrentOccurrenceContext?.(),
+        pair: hierarchySource && compareInstances ? pair : null,
         emptyMessage: query.trim() ? "No matching module or instance" : "No modules"
       })
       : "";
+  }
+  function chooseInstance(button) {
+    if (!hierarchySource || !compareInstances || button.disabled || button.isConnected === false) return;
+    if (getHierarchy() !== hierarchySource) { render(); return; }
+    // Resolve only within the current provider's bounded directory. Never
+    // reconstruct escaped paths from a label or trust a stale DOM node.
+    const nodes = new Map();
+    const visit = node => { nodes.set(node.id, node); node.children.forEach(visit); };
+    hierarchySource.read().forEach(visit);
+    const side = button.dataset.hierarchyCompare;
+    if (side === "apply") {
+      const scope = item => {
+        const node = nodes.get(item?.id);
+        if (!node || node.moduleName !== item.moduleName || !node.canonicalOccurrencePath.length)
+          throw Object.assign(new Error("Instance is no longer available"), { code: "hierarchy.stale-instance" });
+        return { moduleName: node.moduleName, rootModuleName: node.rootModuleName, occurrencePath: [...node.canonicalOccurrencePath] };
+      };
+      const source = hierarchySource, ticket = generation;
+      const result = compareInstances({ left: scope(pair.left), right: scope(pair.right) });
+      Promise.resolve(result).catch(error => {
+        if (disposed || ticket !== generation || source !== hierarchySource) return;
+        try { if (getHierarchy() !== source) return; } catch { return; }
+        report(error, { operation: "navigation.hierarchy.compare", retainedPreviousView: true });
+      });
+      return;
+    }
+    const node = nodes.get(button.dataset.hierarchyNode);
+    if (!node || !node.canonicalOccurrencePath.length || node.cycle || !["left", "right"].includes(side)) return;
+    const other = side === "left" ? "right" : "left";
+    if (pair[other]?.id === node.id) pair[other] = pair[side];
+    pair[side] = pair[side]?.id === node.id ? null : node;
+    renderFilteredHierarchy();
   }
   function handleExpand(event) {
     const button=event.target.closest?.("[data-provider-hierarchy-action]");
@@ -72,6 +107,12 @@ export function createModuleHierarchyController({
   }
   function handleClick(event) {
     if(disposed)return false;
+    const picker = event.target.closest?.("[data-hierarchy-compare]");
+    if (picker?.dataset?.hierarchyCompare) {
+      try { chooseInstance(picker); }
+      catch (error) { report(error, { operation: "navigation.hierarchy.compare", retainedPreviousView: true }); }
+      return true;
+    }
     if(handleExpand(event))return true;
     const moduleName = getModuleHierarchyTarget(event);
     if (!moduleName) return false;

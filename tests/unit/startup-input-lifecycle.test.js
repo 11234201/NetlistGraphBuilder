@@ -11,6 +11,24 @@ import { createRenderGeneration } from "../../src/render/renderGeneration.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 
+test("live startup leaves an empty canvas for the paired import instead of installing sample timing", async () => {
+  const location = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { search: "?provider=1" } });
+  try {
+    const state = createAppState(DEFAULT_LAYOUT_POLICY), logs = [];
+    const controller = createInputController({ state, elements: {}, services: {
+      importRequests: createImportRequests(), logProcess: (...args) => logs.push(args)
+    } });
+    await controller.initializeApplication(null);
+    assert.equal(state.currentSource, null);
+    assert.ok(!state.graph && !state.timing && !state.currentModule);
+    assert.deepEqual(logs, []);
+  } finally {
+    if (location) Object.defineProperty(globalThis, "location", location);
+    else delete globalThis.location;
+  }
+});
+
 test("a late startup response or failure cannot mutate a newer document or run fallback", async () => {
   const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, "location");
   const originalFetch = globalThis.fetch;

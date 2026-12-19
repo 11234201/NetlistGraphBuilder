@@ -1,6 +1,7 @@
 import { normalizeSnapshotScope, PROVIDER_SNAPSHOT_LIMITS } from "../contracts/provider_snapshot.js";
 import { PROVIDER_IMPORT_POLICY } from "../application/provider_document_loader.js";
 import { createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
+import { providerNavigationModule } from "./provider_navigation.js";
 
 const bindings = new WeakMap();
 const invalid = (path, message, cause) => Object.assign(new Error(`Invalid Compare snapshot source at ${path}: ${message}`,
@@ -60,9 +61,13 @@ export function readNetlistViewSource(state, side = null) {
   const binding = side ? state.compare?.sourceBindings?.[side] : null;
   const source = binding == null ? null : bindingSource(binding);
   const document = source?.document || state.document || null;
-  const modules = source?.modules || document?.model?.modules || state.design?.modules || [];
+  let modules = source?.modules || document?.model?.modules || state.design?.modules || [];
   const occurrence = side ? state.compare?.occurrenceContexts?.[side] : state.occurrenceContext;
   const moduleName = (side ? state.compare?.[side + "ModuleName"] : state.currentModule?.name) || source?.scope.moduleName || null;
+  if (side && !source && document?.model?.lazy && moduleName && !modules.some(item => item.name === moduleName)) {
+    const extra = providerNavigationModule(modules[0], moduleName);
+    if (extra) modules = Object.freeze([...modules, extra]);
+  }
   const rootModuleName = occurrence?.rootModuleName || source?.scope.rootModuleName || moduleName;
   const path = occurrence?.occurrencePath || source?.scope.occurrencePath || [];
   if (!Array.isArray(path)) throw invalid("$.view.scope", "expected an occurrence path array");

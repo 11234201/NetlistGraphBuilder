@@ -834,6 +834,31 @@ body.is-dragging-files .drop-overlay {
   border-left: 1px solid var(--line);
 }
 
+.hierarchy-compare {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.hierarchy-compare span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hierarchy-compare b { color: var(--accent-strong); margin-right: 4px; }
+.hierarchy-compare .module-hierarchy-load { margin: 3px 0; min-height: 26px; }
+.hierarchy-compare button:disabled { opacity: .6; cursor: default; }
+.hierarchy-instance { display: grid; grid-template-columns: minmax(0, 1fr) 26px 26px; gap: 3px; }
+.hierarchy-instance [data-hierarchy-compare] {
+  min-height: 26px;
+  padding: 0;
+  color: var(--accent-strong);
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+.hierarchy-instance [aria-pressed=true] { background: var(--accent-strong); color: white; }
+
 .module-hierarchy-link {
   width: 100%;
   padding: 4px 6px;
@@ -1530,9 +1555,14 @@ body.is-dragging-files .drop-overlay {
   cursor: grab;
 }
 
+/* Keep the active drawing independent of the canvas background during
+   pan and zoom. This also applies to small, fully detailed vector views. */
+.schematic-mount > .schematic-svg {
+  will-change: transform;
+}
+
 .schematic-svg[data-composited-viewport] {
   transform-origin: 0 0;
-  will-change: transform;
   overflow: visible;
 }
 .schematic-svg[data-composited-viewport] > .schematic-content { transform: none; }
@@ -2105,6 +2135,13 @@ button:not(:disabled):hover { border-color: #91b7bd; }
   font-size: 12px;
   pointer-events: auto;
 }
+/* A long-running shell job can overlap live pan/zoom. Keep its animated
+   progress and elapsed text off the drawing layer and pass through input. */
+.workspace-activity-pill.is-background {
+  pointer-events: none;
+  padding-right: 12px;
+  will-change: transform;
+}
 .activity-spinner {
   flex: 0 0 14px;
   height: 14px;
@@ -2114,6 +2151,26 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .activity-spinner { animation: activity-turn 900ms linear infinite; }
+}
+/* Once elapsed time is visible it is the live signal for an unbounded
+   background wait. Avoid two continuous animations over a usable canvas. */
+.workspace-activity-pill.is-background:has(.activity-elapsed:not([hidden])) progress:indeterminate {
+  display: none;
+}
+.workspace-activity-pill.is-background:has(.activity-elapsed:not([hidden])) .activity-spinner {
+  animation: none;
+  border: 1.5px solid var(--ui-accent);
+  position: relative;
+}
+.workspace-activity-pill.is-background:has(.activity-elapsed:not([hidden])) .activity-spinner::before {
+  content: "";
+  position: absolute;
+  left: 45%;
+  bottom: 45%;
+  width: 4px;
+  height: 5px;
+  border-left: 1.5px solid var(--ui-accent);
+  border-bottom: 1.5px solid var(--ui-accent);
 }
 @keyframes activity-turn { to { transform: rotate(1turn); } }
 .workspace-activity-pill progress { min-width: 28px; width: 74px; height: 6px; accent-color: var(--ui-accent); }

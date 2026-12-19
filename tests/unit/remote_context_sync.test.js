@@ -8,6 +8,33 @@ import { previewQueryCommands } from "../../src/application/view_transition.js";
 import { createViewSession } from "../../src/application/view_session_store.js";
 import { createObjectRef } from "../../src/contracts/object_ref.js";
 
+test("view commits publish the projected occurrence on the next task even if selection changes", async () => {
+  let version = 1, sub, timer;
+  const calls = [], clock = {
+    setTimeout(run, delay) { return timer = { run, delay }; },
+    clearTimeout(id) { assert.equal(id, timer); timer = null; }
+  };
+  const sync = createRemoteContextSync({ clock, subscribe(fn) { sub = fn; },
+    context: () => ({ documentVersion: version }), publish: scope => calls.push(scope.documentVersion) });
+  const first = { documentId: "doc", unitId: "leaf", computationRevision: 7 };
+  const second = { ...first, computationRevision: 8 };
+  sub({ ...first, viewport: {} }, first);
+  assert.equal(timer, undefined);
+  sub({ ...first, selectedObjectRef: {} }, first);
+  assert.equal(timer.delay, 50);
+  sub(second, first);
+  const immediate = timer;
+  assert.equal(timer.delay, 0);
+  sub({ ...second, selectedObjectRef: {} }, second);
+  assert.equal(timer, immediate);
+  version++;
+  await timer.run();
+  assert.deepEqual(calls, [2]);
+  sub({ ...second, selectedObjectRef: {} }, second);
+  sync.dispose();
+  assert.equal(timer, null);
+});
+
 test("context publication coalesces commits, isolates failures, backs off and stops on page close", async () => {
   let version = 1, sub, timer, reject, fail = true;
   const calls = [], logs = [], clock = {

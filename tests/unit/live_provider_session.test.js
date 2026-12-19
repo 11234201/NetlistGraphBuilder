@@ -67,6 +67,207 @@ function harness(options = {}) {
   return h;
 }
 
+const backgroundCapabilities = { ...capabilities, capabilities: [...capabilities.capabilities, "providerStateEvents"] };
+const background = (eventId, operation = "hierarchy.timing", state = "idle") => ({
+  type: "provider.state", eventId, designId: "chip", operation, state
+});
+const pendingOverlay = params => overlay(params, { staRunId: "pending", records: [] });
+const subscribed = { subscribed: true, designId: "chip", sourceRevision: 1 };
+
+test("managed timing distinguishes an unbound definition from an actual chip occurrence", async t => {
+  const h = harness({ session: { capabilities: backgroundCapabilities },
+    request: (method, params) => method === "events.subscribe" ? subscribed : pendingOverlay(params) });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  await h.events.onEvent(background(1, "hierarchy.timing", "busy"));
+  h.changeView(view({ moduleName: "lane", rootModuleName: "lane" }));
+  await flush();
+  assert.match(h.statuses.at(-1).timingText, /Select an instance/);
+  h.changeView(view({ moduleName: "lane", occurrencePath: ["a"] }));
+  await flush();
+  assert.equal(h.statuses.at(-1).timingText, "Preparing timing…");
+  assert.deepEqual(h.logs, []);
+});
+
+test("a pending timing run refreshes each current occurrence once on readiness, including an overtaken reply", async t => {
+  for (const race of [false, true]) {
+    const first = deferred();
+    let queries = 0;
+    const h = harness({ session: { capabilities: backgroundCapabilities },
+      request: (method, params) => method === "events.subscribe" ? subscribed :
+        ++queries === 1 ? first.promise : overlay(params) });
+    t.after(() => h.session.dispose());
+    const started = h.session.start(); await flush();
+    await h.events.onEvent(background(1, "hierarchy.timing", "busy"));
+    assert.equal(h.statuses.at(-1).busy, undefined);
+    assert.match(h.statuses.at(-1).timingText, /Preparing/);
+    if (race) await h.events.onEvent(background(2));
+    first.resolve(pendingOverlay());
+    await started;
+    if (!race) {
+      assert.equal(h.applies.length, 0);
+      assert.equal(h.statuses.at(-1).loading, false);
+      await h.events.onEvent(background(2));
+    }
+    await flush();
+    await h.events.onEvent(background(3)); // reconnect while already ready
+    assert.equal(queries, 2);
+    assert.equal(h.applies.length, 1);
+    assert.equal(h.applies[0].dataset.providerBinding.staRunId, "sta-1");
+    assert.equal(h.statuses.at(-1).timingText, "");
+    assert.deepEqual(h.logs, []);
+  }
+});
+
+test("background failure aborts stale timing, reports once on reconnect and preserves log details in JSONL", async t => {
+  const first = deferred();
+  const h = harness({ session: { capabilities: backgroundCapabilities },
+    request: method => method === "events.subscribe" ? subscribed : first.promise });
+  t.after(() => h.session.dispose());
+  const started = h.session.start(); await flush();
+  const signal = h.requests.at(-1).options.signal;
+  for (const id of [1, 2]) await h.events.onEvent(background(id, "hierarchy.timing.failed"));
+  assert.equal(signal.aborted, true);
+  first.resolve(overlay());
+  assert.equal((await started).status, "cancelled");
+  assert.equal(h.applies.length, 0);
+  assert.match(h.statuses.at(-1).error, /Timing analysis failed/);
+  assert.equal(h.logs.length, 1);
+  const { details } = JSON.parse(h.processLog.toJsonLines().trim());
+  assert.equal(details.code, "hierarchy.timing.failed");
+  assert.equal(details.operation, "provider.background");
+  assert.equal(details.eventId, 1);
+  assert.equal(details.documentRevision, 1);
+  assert.match(details.error.stack, /live_provider_session/);
+  await h.events.onEvent(background(3, "hierarchy.index.failed"));
+  await h.events.onEvent(background(4));
+  assert.match(h.statuses.at(-1).error, /indexing failed/);
+  await h.events.onEvent(background(5, "hierarchy.index"));
+  assert.equal(h.statuses.at(-1).error, "");
+});
+
+test("indexing progress never blocks the hierarchy, and an index failure stops waiting for STA", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { capabilities: backgroundCapabilities, activity },
+    request: (method, params) => method === "events.subscribe" ? subscribed : pendingOverlay(params) });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  await h.events.onEvent(background(1, "hierarchy.index", "busy"));
+  await h.events.onEvent(background(2, "hierarchy.timing", "busy"));
+  assert.equal(h.statuses.at(-1).timingText, "Indexing hierarchy…");
+  assert.equal(activity.snapshot().background.detail, "Indexing hierarchy");
+  assert.equal(activity.snapshot().foreground, null);
+  assert.equal(h.statuses.at(-1).loading, false);
+  assert.equal(h.statuses.at(-1).busy, undefined);
+  await h.events.onEvent(background(3, "hierarchy.index.failed"));
+  assert.equal(activity.snapshot().background, null);
+  assert.equal(h.statuses.at(-1).timingText, "");
+  assert.match(h.statuses.at(-1).error, /indexing failed/);
+  await h.events.onEvent(background(4));
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.applies.length, 0);
+  assert.equal(JSON.parse(h.processLog.toJsonLines().trim()).details.code, "hierarchy.index.failed");
+});
+
+test("one passive shell wait spans pending, indexing and STA and retires on readiness, disconnect or disposal", async () => {
+  for (const outcome of ["idle", "disconnect", "dispose", "revision"]) {
+    let ready = false;
+    const activity = createWorkbenchActivity({ delayMs: 0 });
+    const h = harness({ session: { capabilities: backgroundCapabilities, activity },
+      request: (method, params) => method === "events.subscribe" ? subscribed :
+        ready ? overlay(params) : pendingOverlay(params) });
+    await h.session.start();
+    const first = activity.snapshot().background;
+    assert.ok(first.showWhenIdle && !first.cancellable);
+    assert.equal(first.operation, "provider.background");
+    await h.events.onEvent(background(1, "hierarchy.index", "busy"));
+    await h.events.onEvent(background(2, "hierarchy.timing", "busy"));
+    assert.equal(activity.snapshot().background.detail, "Indexing hierarchy");
+    await h.events.onEvent(background(3, "hierarchy.index"));
+    assert.equal(activity.snapshot().background.detail, "Preparing timing");
+    assert.equal(activity.snapshot().background.activityId, first.activityId);
+    if (outcome === "disconnect") {
+      h.events.onFailure(new Error("network"), { code: "provider.events-disconnected", error: { message: "interrupted" } });
+      assert.match(h.statuses.at(-1).error, /interrupted/);
+      assert.equal(activity.snapshot().background, null);
+      assert.equal(h.logs.length, 1);
+    }
+    if (outcome === "revision") await h.events.onEvent(event(4));
+    else if (outcome === "dispose") h.session.dispose();
+    else {
+      ready = true;
+      await h.events.onEvent(background(4));
+      await flush();
+      assert.equal(h.applies.length, 1);
+      assert.equal(h.statuses.at(-1).error, "");
+    }
+    assert.equal(activity.snapshot().background, null);
+    assert.equal(activity.snapshot().foreground, null);
+    h.session.dispose();
+  }
+});
+
+test("explicit refresh waits for STA without replacing a subsequent imported report", async t => {
+  for (const replace of [false, true]) {
+    let queries = 0;
+    const h = harness({ session: { capabilities: backgroundCapabilities },
+      request: (method, params) => method === "events.subscribe" ? subscribed :
+        ++queries === 1 ? pendingOverlay(params) : overlay(params) });
+    t.after(() => h.session.dispose());
+    h.views[0].dataset = { source: "manual" };
+    await h.session.start();
+    assert.equal(queries, 0);
+    await h.session.refreshTiming({ foreground: true });
+    if (replace) h.views[0].dataset = { source: "newer" };
+    await h.events.onEvent(background(1));
+    await flush();
+    assert.equal(queries, replace ? 1 : 2);
+    if (replace) assert.equal(h.views[0].dataset.source, "newer");
+    else assert.equal(h.views[0].dataset.providerBinding.staRunId, "sta-1");
+    assert.deepEqual(h.logs, []);
+  }
+});
+
+test("automatic requests track both Compare paths and changing only the inactive pane cancels only its request", async t => {
+  const slow = deferred();
+  const h = harness({ request: (method, params) => method === "events.subscribe" ? subscribed :
+    params.occurrencePath[0] === "old" ? slow.promise : overlay(params) });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  const left = view({ moduleName: "child", occurrencePath: ["a"], side: "left", sessionId: "compare:left" });
+  const right = view({ moduleName: "child", occurrencePath: ["old"], side: "right", sessionId: "compare:right" });
+  h.view = left; h.views = [left, right]; h.listener(); await flush();
+  const signals = h.requests.slice(-2).map(row => row.options.signal);
+  assert.equal(left.dataset.providerBinding.occurrencePath[0], "a");
+  assert.equal(right.dataset, undefined);
+  h.views[1] = { ...right, occurrencePath: ["b"] }; h.listener(); await flush();
+  assert.deepEqual(signals.map(signal => signal.aborted), [false, true]);
+  assert.equal(h.views[1].dataset.providerBinding.occurrencePath[0], "b");
+  slow.reject(new Error("superseded failure")); await flush();
+  h.view = h.views[1]; h.listener(); await flush();
+  assert.deepEqual(h.requests.slice(2).map(row => row.params.occurrencePath), [["a"], ["old"], ["b"]]);
+  assert.deepEqual(h.logs, []);
+});
+
+test("manual reports beat in-flight and future automatic timing, explicit refresh re-enables live values", async t => {
+  const delayed = deferred(), manual = { records: [{ point: "Q", slack: 5 }] };
+  let queries = 0;
+  const h = harness({ request: (method, params) => method === "events.subscribe" ? subscribed :
+    ++queries === 1 ? delayed.promise : overlay(params) });
+  t.after(() => h.session.dispose());
+  const starting = h.session.start(); await flush();
+  h.views[0].dataset = manual;
+  delayed.resolve(overlay());
+  assert.equal((await starting).status, "cancelled");
+  h.changeView(view({ moduleName: "child", occurrencePath: ["b"] }));
+  h.views[0].dataset = manual; await flush();
+  assert.equal(queries, 1); assert.equal(h.applies.length, 0);
+  assert.equal(h.views[0].dataset, manual);
+  assert.equal((await h.session.refreshTiming({ foreground: true })).status, "committed");
+  assert.deepEqual(h.views[0].dataset.providerBinding.occurrencePath, ["b"]);
+  assert.deepEqual(h.logs, []);
+});
+
 test("an advertised busy event keeps the current timing until the revision event invalidates it", async t => {
   const h = harness({ session: { capabilities: { ...capabilities, capabilities: [...capabilities.capabilities, "providerStateEvents"] } } });
   t.after(() => h.session.dispose());
@@ -110,7 +311,7 @@ test("automatic timing is background work and explicit refresh cancels presentat
   t.after(() => h.session.dispose());
   activity.subscribe(({ background }) => { if (background) phases.push(background.phase); });
   await h.session.start();
-  assert.deepEqual(phases, ["fetching", "timing"]);
+  assert.deepEqual(phases, ["connecting", "fetching", "timing"]);
   assert.equal(activity.snapshot().background, null);
   const started = deferred(), gate = deferred();
   h.port.applyTiming = async (_dataset, scope) => {

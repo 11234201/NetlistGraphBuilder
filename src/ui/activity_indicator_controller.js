@@ -10,6 +10,7 @@ export function createActivityIndicatorController({
   root.append(secondary);
   const rows = [createRow(primary, "foreground"), createRow(secondary, "export")];
   let channels = {};
+  let displayed = {};
   let pending = new Set();
   let timer = null;
 
@@ -51,7 +52,9 @@ export function createActivityIndicatorController({
         }
         const text = describe(task);
         if (caption.textContent !== text) caption.textContent = caption.title = text;
-        button.hidden = !task.cancellable;
+        const background = task.channel === "background";
+        element.classList.toggle("is-background", background);
+        button.hidden = background || !task.cancellable;
         button.setAttribute("aria-label", `Cancel ${task.title}`);
         if (task.indeterminate) progress.removeAttribute("value");
         else {
@@ -73,15 +76,21 @@ export function createActivityIndicatorController({
   }
 
   function tick() {
-    for (const row of rows) row.tick(channels[row.channel]);
+    for (const row of rows) row.tick(displayed[row.channel]);
   }
   function refresh(snapshot) {
-    const previous = channels;
+    const previous = displayed;
     channels = snapshot;
+    // Reuse the canvas row without granting background work foreground
+    // ownership. Short actions keep the current indicator until revealed.
+    const idle = channels.background?.showWhenIdle && channels.background.visible &&
+      !channels.foreground?.visible && !channels.export?.visible;
+    displayed = idle ? { ...channels, foreground: channels.background } : channels;
     const targets = new Set();
     for (const row of rows) {
+      const shown = displayed[row.channel];
+      if (previous[row.channel] !== shown) row.show(shown);
       const task = channels[row.channel];
-      if (previous[row.channel] !== task) row.show(task);
       if (task?.targetId) {
         const target = document.getElementById(task.targetId);
         if (target) targets.add(target);
@@ -90,7 +99,7 @@ export function createActivityIndicatorController({
     for (const target of pending) if (!targets.has(target)) target.classList.remove("is-pending");
     for (const target of targets) if (!pending.has(target)) target.classList.add("is-pending");
     pending = targets;
-    const active = [channels.foreground, channels.export].find(task => task?.visible);
+    const active = [displayed.foreground, displayed.export].find(task => task?.visible);
     root.hidden = !active;
     if (active) {
       tick();

@@ -11,6 +11,9 @@ namespace eval ::ngb {
     variable diagnostics
     variable selectionStreams [dict create]
     variable selectionErrors [dict create]
+    variable helperDirectory [file dirname [file normalize [info script]]]
+    variable hierarchyOwners [dict create]
+    variable hierarchyTokens [dict create]
 }
 
 proc ::ngb::ReadReady {channel ticket} {
@@ -42,11 +45,27 @@ proc ::ngb::CheckPipelineArgument {value} {
 proc ::ngb::DrainLauncher {channel} {
     set data [read $channel 4096]
     if {$data ne ""} {catch {puts -nonewline stderr $data}}
-    if {[eof $channel]} {fileevent $channel readable {}}
+    if {[eof $channel]} {
+        fileevent $channel readable {}
+        variable channels
+        variable hierarchyOwners
+        dict for {state owner} $hierarchyOwners {
+            if {[dict exists $channels $state] && [dict get $channels $state] eq $channel} {
+                CloseChannel $state
+                break
+            }
+        }
+    }
 }
 
 proc ::ngb::CloseChannel {stateFile} {
     CloseEvents $stateFile
+    variable hierarchyOwners
+    if {[dict exists $hierarchyOwners $stateFile]} {
+        set owner [dict get $hierarchyOwners $stateFile]
+        dict unset hierarchyOwners $stateFile
+        EndHierarchy $owner
+    }
     variable channels
     if {[dict exists $channels $stateFile]} {
         set channel [dict get $channels $stateFile]
@@ -90,7 +109,13 @@ proc ::ngb::StartSession {binary stateFile replace headless args} {
         lappend command $option $value
     }
     file mkdir [file dirname $stateFile]
-    set channel [open [concat [list |] $command [list 2>@1]] r]
+    variable hierarchyTokens
+    set pipeline [concat [list |] $command [list 2>@1]]
+    if {[dict exists $hierarchyTokens $stateFile]} {
+        set channel [OpenHierarchyPipeline $pipeline r [dict get $hierarchyTokens $stateFile]]
+    } else {
+        set channel [open $pipeline r]
+    }
     set pipelinePids [pid $channel]
     fconfigure $channel -blocking 0 -buffering line -encoding utf-8
     set ticket [incr serial]
@@ -538,10 +563,12 @@ proc ::ngb::StartGui {args} {
     if {[llength $args] % 2} {error "StartGui expects option/value pairs"}
     set settings [dict create -binary $defaultBinary -state $defaultState -replace 0 -headless auto]
     set startup {}
+    set hierarchy {}
     foreach {option value} $args {
         CheckPipelineArgument $value
         switch -- $option {
             -binary - -state - -replace - -headless {dict set settings $option $value}
+            -hierarchy - -liberty - -sdc - -sta {dict set hierarchy $option $value}
             -netlist - -timing - -module - -provider - -focus {lappend startup -$option $value}
             default {error "Unsupported StartGui option: $option"}
         }
@@ -564,6 +591,11 @@ proc ::ngb::StartGui {args} {
         set status [Status $binary $stateFile]
         if {[lindex [split $status \n] end] eq "status=running" &&
             [regexp {"pid":([0-9]+)} $status -> ownerPid] && $ownerPid == [dict get $previous pid]} {
+            if {[dict size $hierarchy]} {
+                set message "A GUI session is running. Use gui_stop or -replace 1 to open a new hierarchy."
+                return -code error -errorcode {NGB SESSION_RUNNING} -ngbdetails [dict create \
+                    operation shell.hierarchy.start code SESSION_RUNNING error [dict create message $message]] $message
+            }
             set session $previous
             if {!$headless && [llength [set opener [auto_execok xdg-open]]]} {
                 exec {*}$opener [dict get $session pairUrl] 2>@ stderr &
@@ -572,7 +604,16 @@ proc ::ngb::StartGui {args} {
             CloseChannel $stateFile
         }
     }
-    if {$session eq ""} {
+    if {$session eq "" && [dict size $hierarchy]} {
+        variable helperDirectory
+        if {![llength [info commands ::ngb::StartHierarchy]]} {
+            if {![file isfile [file join $helperDirectory hierarchy.tcl]]} {
+                return -code error -errorcode {NGB UNAVAILABLE} "Use the Linux checkout or handoff package for -hierarchy"
+            }
+            source [file join $helperDirectory hierarchy.tcl]
+        }
+        set session [StartHierarchy $binary $stateFile $replace $headless $startup $hierarchy]
+    } elseif {$session eq ""} {
         set session [StartSession $binary $stateFile $replace $headless {*}$startup]
     }
     set defaultState $stateFile

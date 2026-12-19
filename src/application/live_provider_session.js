@@ -28,8 +28,10 @@ export function createLiveProviderSession({ client, info, capabilities, document
   const designId = info.designId, displayed = info.sourceRevision, controller = new AbortController();
   const reported = new WeakSet(), staleWarnings = new Set();
   let disposed = false, started = false, startPromise, unsubscribe, stream, hierarchy;
-  let available = displayed, timingJob, invalidationJob, queued = false, previousView, timingGeneration = 0;
-  let loading = false, statusError = "", busy;
+  const timingJobs = new Map(), pendingTiming = new Map(), previousViews = new Map();
+  let available = displayed, invalidationJob, queued = false, timingGeneration = 0;
+  let statusError = "", busy, timingState, indexState, previousActive, readyGeneration = 0;
+  let preparation, updatesInterrupted = false;
 
   function current() { return !disposed && !controller.signal.aborted && isCurrent() === true; }
   function aliveAfterFailure() {
@@ -71,23 +73,67 @@ export function createLiveProviderSession({ client, info, capabilities, document
   function readView() { return capture(port.readView()); }
   function expected(scope) { return { ...analysis, moduleName: scope.moduleName,
     rootModuleName: scope.rootModuleName, occurrencePath: scope.occurrencePath }; }
-  function viewCurrent(scope) { return current() && key(readView()) === key(scope); }
+  // Both visible Compare panes can change independently of the active side.
+  // readTimingViews excludes pinned snapshots, which own their own STA run.
+  function targets(scope) {
+    if (!scope?.side) return scope ? [scope] : [];
+    return readTimingViews().filter(row => row.scope.side).map(row => row.scope);
+  }
+  function viewCurrent(scope) { return current() && targets(readView()).some(item => key(item) === key(scope)); }
+  function manualTiming(scope) {
+    const dataset = readTimingViews().find(row => key(row.scope) === key(scope))?.dataset;
+    return dataset && !dataset.providerBinding ? dataset : null;
+  }
   function readTimingViews() {
     const views = port.readTimingViews();
     if (!Array.isArray(views) || views.length > 3) throw new TypeError("Provider timing views must be a bounded list");
     return views.map(value => ({ scope: capture(value), dataset: value.dataset })).filter(value => value.scope);
   }
+  // The shell owns these computations, which can span many view requests.
+  // Keep one elapsed clock across index, STA and the first data transfer.
+  function preparationStatus(failed) {
+    const waiting = !failed && available === displayed && !updatesInterrupted;
+    const detail = !waiting ? "" : indexState === "busy" ? "Indexing hierarchy" :
+      timingState === "busy" || pendingTiming.size ? "Preparing timing" :
+      preparation && timingJobs.size ? "Loading timing" : "";
+    if (!detail) {
+      preparation?.finish();
+      preparation = undefined;
+    } else if (!preparation) {
+      preparation = activity?.begin({ channel: "background", showWhenIdle: true, cancellable: false,
+        title: "Shell", operation: "provider.background", phase: "preparing", detail,
+        context: context(), signal: controller.signal });
+    } else if (preparation.read().detail !== detail) {
+      preparation.update({ phase: "preparing", detail });
+    }
+    return detail ? detail + "…" : "";
+  }
   function status() {
     if (!current()) return;
+    const failure = indexState === "failed" ? "Hierarchy indexing failed" : timingState === "failed" ? "Timing analysis failed" : "";
+    const preparing = preparationStatus(failure);
     const scope = readView();
     const active = scope && readTimingViews().find(row => key(row.scope) === key(scope));
     const freshness = active?.dataset?.providerBinding ? deriveTimingDataset(active.dataset,
       { designId, sourceRevision: available }, expected(scope)).freshness : null;
+    const needsInstance = timingState && scope && !info.topModules?.includes(scope.rootModuleName) &&
+      (!active?.dataset || active.dataset.providerBinding);
+    const hint = needsInstance ? "Select an instance in Hierarchy for timing" : "";
     renderStatus({ designId, displayedRevision: displayed, availableRevision: available,
-      timingText: freshness?.text || "", hasTiming, canRefreshTiming: hasTiming && Boolean(scope) && available === displayed,
-      loading: loading || Boolean(invalidationJob), error: statusError, ...(busy && { busy }) });
+      timingText: freshness?.text || (failure ? "" : [preparing, hint].filter(Boolean).join(" · ")), hasTiming,
+      canRefreshTiming: hasTiming && Boolean(scope) && available === displayed,
+      loading: Boolean(timingJobs.size || invalidationJob), error: failure || statusError ||
+        (updatesInterrupted ? "Live updates interrupted" : ""), ...(busy && { busy }) });
   }
-  function abortTiming() { timingJob?.controller.abort(); timingJob = null; loading = false; }
+  function abortSide(side) {
+    timingJobs.get(side)?.abort();
+    timingJobs.delete(side);
+    pendingTiming.delete(side);
+  }
+  function abortTiming() {
+    for (const side of timingJobs.keys()) abortSide(side);
+    pendingTiming.clear();
+  }
   function abortInvalidation() { invalidationJob?.controller.abort(); invalidationJob = null; }
   // Automatic timing must not start a new presentation generation in the
   // middle of a foreground view change. Recheck the view once it settles.
@@ -125,62 +171,79 @@ export function createLiveProviderSession({ client, info, capabilities, document
     throw new TypeError("Provider timing presentation must return its status and original failure");
   }
 
-  async function refreshTiming({ foreground = false } = {}) {
-    let scope, job, task;
+  function refreshTiming({ foreground = false } = {}) { return refreshScope(undefined, { foreground }); }
+  async function refreshScope(target, { foreground = false, replace } = {}) {
+    let scope, job, task, active;
     try {
       if (!current()) return { status: "cancelled" };
-      scope = readView();
+      scope = target || readView();
       timingGeneration++;
-      abortTiming();
       if (!hasTiming) { status(); return { status: "unsupported" }; }
       if (!scope) { status(); return { status: "inactive" }; }
       if (available !== displayed) { status(); return { status: "stale" }; }
       // An explicit refresh can run before the queued view notification.
       // That notification must not replace a request for the same scope.
-      previousView = key(scope);
-      const requestController = new AbortController();
-      job = { controller: requestController }; timingJob = job;
-      task = activity?.begin({ operation: "provider.timing.refresh", title: "Refreshing live timing",
+      previousViews.set(scope.side, key(scope));
+      abortSide(scope.side);
+      const manual = manualTiming(scope);
+      if (!foreground && (manual && manual !== replace || timingState === "failed" || indexState === "failed")) {
+        status();
+        return { status: "unchanged" };
+      }
+      job = new AbortController();
+      timingJobs.set(scope.side, job);
+      const side = scope.side === "left" ? "A · " : scope.side === "right" ? "B · " : "";
+      task = activity?.begin({ operation: "provider.timing.refresh", title: side + "Refreshing live timing", showWhenIdle: true,
         phase: "fetching", detail: "Fetching timing from provider", channel: foreground ? "foreground" : "background",
-        signal: requestController.signal, context: context(scope) });
-      const requestSignal = task?.signal || requestController.signal;
-      const active = () => timingJob === job && !requestSignal.aborted && available === displayed && viewCurrent(scope);
+        signal: job.signal, context: context(scope) });
+      const requestSignal = task?.signal || job.signal;
+      active = () => {
+        if (timingJobs.get(scope.side) !== job || requestSignal.aborted || available !== displayed || !viewCurrent(scope)) return false;
+        // A report may finish importing while a background request or Worker
+        // is in flight. Only an explicit refresh may replace that same report.
+        const override = manualTiming(scope);
+        return !override || override === manual;
+      };
       if (!active()) return { status: "cancelled" };
-      loading = true; statusError = ""; status();
-      const overlay = await client.request("timing.getOverlay", { designId, revision: displayed,
+      statusError = ""; status();
+      const generation = readyGeneration;
+      const fetchOverlay = () => client.request("timing.getOverlay", { designId, revision: displayed,
         moduleName: scope.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: [...scope.occurrencePath],
         scope: scope.occurrencePath.length ? "occurrence" : "module", corner: analysis.corner, mode: analysis.mode },
       { signal: requestSignal, isCurrent: active, context: context(scope) });
+      let overlay = await fetchOverlay();
+      if (!active()) return { status: "cancelled" };
+      // An idle event can overtake a pending reply. Retry once for that
+      // generation, never poll or install an empty pending run as fresh STA.
+      const pending = () => advertised.has("providerStateEvents") && overlay?.staRunId === "pending" &&
+        overlay.records?.length === 0 && overlay.paths?.length === 0;
+      if (pending() && readyGeneration !== generation) overlay = await fetchOverlay();
       if (!active()) return { status: "cancelled" };
       task?.update({ phase: "timing", detail: "Preparing timing data" });
       const dataset = toTimingDataset(overlay, { current: { designId, sourceRevision: displayed },
         expected: expected(scope), rootModuleName: scope.rootModuleName });
+      if (pending()) {
+        pendingTiming.set(scope.side, { scope, replace: manual });
+        return { status: "unchanged" };
+      }
       if (!foreground && activity?.snapshot().foreground) await waitForForeground(requestSignal);
       if (!active()) return { status: "cancelled" };
       const result = await apply(dataset, scope, active, requestSignal, task?.update);
-      if (active() && success.has(result.status)) {
-        loading = false;
-        if (result.partial) statusError = "Timing updated; presentation refresh incomplete";
-        status();
-      } else if (active()) { loading = false; status(); }
+      if (active() && result.partial) statusError = "Timing updated; presentation refresh incomplete";
       return result;
     } catch (error) {
-      if (task?.signal.aborted || cancelled(error) || !aliveAfterFailure() || job && timingJob !== job) return { status: "cancelled" };
+      if (task?.signal.aborted || cancelled(error) || !aliveAfterFailure() || job && timingJobs.get(scope.side) !== job) return { status: "cancelled" };
       // Recheck the view without allowing a second query failure to replace the first.
-      let same = true; try { same = !scope || key(readView()) === key(scope); } catch {}
+      let same = true; try { same = active ? active() : !scope || viewCurrent(scope); } catch {}
       if (!same) return { status: "cancelled" };
-      loading = false; statusError = "Could not refresh timing";
+      statusError = "Could not refresh timing";
       report(error, scope, { operation: "provider.timing.refresh" });
-      try { status(); } catch (statusFailure) { report(statusFailure, scope, { operation: "provider.status" }); }
       throw error;
     } finally {
       task?.finish();
-      if (timingJob === job) {
-        timingJob = null;
-        if (loading) {
-          loading = false;
-          try { status(); } catch (error) { report(error, scope, { operation: "provider.status" }); }
-        }
+      if (job && timingJobs.get(scope.side) === job) {
+        timingJobs.delete(scope.side);
+        try { status(); } catch (error) { report(error, scope, { operation: "provider.status" }); }
       }
     }
   }
@@ -258,6 +321,30 @@ export function createLiveProviderSession({ client, info, capabilities, document
       const event = normalizeProviderEvent(value);
       if (event.type === "provider.state") {
         if (event.designId !== designId || !advertised.has("providerStateEvents")) return { status: "unchanged" };
+        if (event.operation === "hierarchy.timing" || event.operation === "hierarchy.timing.failed" ||
+            event.operation === "hierarchy.index" || event.operation === "hierarchy.index.failed") {
+          updatesInterrupted = false;
+          const timing = event.operation.startsWith("hierarchy.timing");
+          const prior = timing ? timingState : indexState;
+          const next = event.operation.endsWith(".failed") ? "failed" : event.state;
+          if (timing) timingState = next;
+          else indexState = next;
+          if (next === "failed" && prior !== next) {
+            abortTiming();
+            const error = new Error(timing ? "Provider reported a timing analysis failure" : "Provider reported an indexing failure");
+            report(error, readView(), { operation: "provider.background", code: event.operation, eventId: event.eventId });
+          }
+          if (timing && next === "idle") {
+            readyGeneration++;
+            for (const { scope, replace } of [...pendingTiming.values()]) {
+              if (!viewCurrent(scope)) { pendingTiming.delete(scope.side); continue; }
+              // Keep consuming SSE while the provider and Worker run.
+              void refreshScope(scope, { replace }).catch(() => {}); // refreshScope owns reporting
+            }
+          }
+          status();
+          return { status: "committed" };
+        }
         busy = event.state === "busy" ? event : undefined;
         status();
         return { status: "committed" };
@@ -270,6 +357,10 @@ export function createLiveProviderSession({ client, info, capabilities, document
   }
   function onFailure(error, details) {
     if (!aliveAfterFailure() || cancelled(error) || reported.has(error)) return;
+    if (indexState === "busy" || timingState === "busy" || pendingTiming.size) {
+      updatesInterrupted = true;
+      try { status(); } catch (cause) { report(cause, undefined, { operation: "provider.status" }); }
+    }
     try { if (wasReported(error)) return; } catch { /* Keep the transport snapshot if the dedup sink fails. */ }
     // Transport owns this safe snapshot: raw parse/HTTP exceptions may contain
     // credentials or response excerpts and must never be resnapshotted here.
@@ -289,16 +380,33 @@ export function createLiveProviderSession({ client, info, capabilities, document
       try {
         if (!current()) return;
         scope = readView();
-        const next = key(scope);
-        if (next === previousView) return;
-        previousView = next; abortTiming(); abortInvalidation();
-        const operation = available === displayed ? refreshTiming() : invalidateTiming();
-        Promise.resolve(operation).catch(error => report(error, scope, { operation: "provider.view" }));
+        const next = targets(scope);
+        const activeChanged = key(scope) !== previousActive;
+        previousActive = key(scope);
+        const changed = next.filter(item => previousViews.get(item.side) !== key(item));
+        let removed = false;
+        for (const side of previousViews.keys()) {
+          if (next.some(item => item.side === side)) continue;
+          previousViews.delete(side); abortSide(side); removed = true;
+        }
+        if (!removed && !changed.length) {
+          if (activeChanged) status();
+          return;
+        }
+        abortInvalidation();
+        for (const item of changed) previousViews.set(item.side, key(item));
+        if (available !== displayed) {
+          void invalidateTiming().catch(error => report(error, scope, { operation: "provider.view" }));
+        } else {
+          for (const item of changed) void refreshScope(item).catch(() => {}); // refreshScope owns reporting
+          if (!changed.length) status();
+        }
       } catch (error) { report(error, scope, { operation: "provider.view" }); }
     });
   }
   function dispose() {
     if (disposed) return;
+    preparation?.finish();
     disposed = true; controller.abort(); abortTiming(); abortInvalidation();
     signal?.removeEventListener("abort", dispose);
     for (const cleanup of [unsubscribe, () => stream?.close(), () => hierarchy?.dispose()]) {
@@ -319,13 +427,23 @@ export function createLiveProviderSession({ client, info, capabilities, document
       try {
         if (!current()) return { status: "cancelled" };
         const initialGeneration = timingGeneration;
-        previousView = key(readView());
+        const active = readView();
+        previousActive = key(active);
+        for (const item of targets(active)) previousViews.set(item.side, key(item));
         unsubscribe = port.subscribeView(viewChanged);
         if (typeof unsubscribe !== "function") throw new TypeError("Provider view subscription must return its disposer");
         status();
         if (hasEvents) {
-          const result = normalizeProviderResult("events.subscribe", await client.request("events.subscribe", {
-            designId, sinceRevision: displayed }, { signal: controller.signal, isCurrent: current, context: context() }));
+          const connecting = activity?.begin({ operation: "provider.subscribe", title: "Live design",
+            channel: "background", showWhenIdle: true, cancellable: false, signal: controller.signal,
+            phase: "connecting", detail: "Connecting to live updates", context: context() });
+          let result;
+          try {
+            result = normalizeProviderResult("events.subscribe", await client.request("events.subscribe", {
+              designId, sinceRevision: displayed }, { signal: controller.signal, isCurrent: current, context: context() }));
+          } finally {
+            connecting?.finish();
+          }
           if (!current()) return { status: "cancelled" };
           if (result.designId !== designId) throw new ProviderDtoError("$.result.designId", "subscription belongs to another design");
           if (result.sourceRevision > available) await advanceRevision(result.sourceRevision);
@@ -336,9 +454,11 @@ export function createLiveProviderSession({ client, info, capabilities, document
         // Lazy startup can finish its subscription after a foreground timing
         // refresh or a view change. The newer request owns that presentation.
         if (initialGeneration !== timingGeneration) return { status: "started" };
-        const result = await refreshTiming();
-        return normalStop.has(result.status) ? result : { status: "started",
-          ...(result.partial ? { partial: true, error: result.error, reported: result.reported } : {}) };
+        const results = await Promise.all(targets(readView()).map(item => refreshScope(item)));
+        const stopped = results.find(row => normalStop.has(row.status));
+        const partial = results.find(row => row.partial);
+        return stopped || { status: "started",
+          ...(partial ? { partial: true, error: partial.error, reported: partial.reported } : {}) };
       } catch (error) {
         if (!aliveAfterFailure() || cancelled(error)) return { status: "cancelled" };
         report(error, undefined, { operation: "provider.session.start" }); throw error;

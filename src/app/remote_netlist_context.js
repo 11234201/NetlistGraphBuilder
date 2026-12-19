@@ -99,13 +99,14 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   sessions.subscribe(() => queueMicrotask(() => {
     if (source && !matches(source)) { const previous = source; source = null; disposeSource(previous); refresh(); }
   }));
+  function readHierarchy() {
+    const current = readCompareSource(activeSide());
+    return current.pinned ? snapshotHierarchy(current.modules) : matches(source) ? source.hierarchy : state.design ? buildModuleHierarchy(state.design) : null;
+  }
   return {
-    providerPort, search,
-    readHierarchy: () => {
-      const current = readCompareSource(activeSide());
-      return current.pinned ? snapshotHierarchy(current.modules) : matches(source) ? source.hierarchy : state.design ? buildModuleHierarchy(state.design) : null;
-    },
-    reportHierarchyFailure: report,
+    providerPort, search, readHierarchy, reportHierarchyFailure: report,
+    hierarchyControls: { readHierarchy, reportHierarchyFailure: report,
+      readCurrentModule: () => state.currentModule?.name, readOccurrence: () => state.occurrenceContext },
     modules: (side = activeSide()) => { const current = readCompareSource(side);
       return current.modules.map(module => ({ id: module.name, name: module.name, active: module.name === current.scope.moduleName })); },
     readNetlist: (side = activeSide()) => remoteNetlistContext(state.currentSourceLabel, state.currentModule,

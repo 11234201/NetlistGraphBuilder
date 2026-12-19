@@ -2,9 +2,8 @@ import { stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { normalizeProviderParams, PROVIDER_LIMITS, PROVIDER_PROTOCOL, PROVIDER_PROTOCOL_VERSION } from "../src/contracts/data_provider.js";
-import { createMockEdaProvider } from "./mock_eda_provider.mjs";
 
-// Read-only Node 24 benchmark adapter for index_large_corpus.py, revision 1.
+// Read-only Node 24 adapter for the structural SQLite index, revision 1.
 // It searches cell and module names and traces directed scalar connections
 // between cells in one occurrence. Queries never flatten the design. Hierarchy
 // uses canonical instance paths, with no splitting of displayed Verilog names.
@@ -323,27 +322,45 @@ function openIndex(db, entry, updatedAt) {
     if (method === "design.getHierarchy") return hierarchy(p);
     if (method === "design.searchObjects") return search(p, signal);
     if (method !== "design.getModuleGraph" && method !== "design.traceSubgraph") unsupported();
+    return queryGraph(checkScope(p), p, signal);
+  }
+  function checkScope(p) {
+    if (p.designId !== designId) missing();
+    if (p.revision !== 1) fail("STALE_REVISION", "Unknown gate index revision");
     const node = resolve(p.rootModuleName || (p.occurrencePath.length ? top : p.moduleName), p.occurrencePath);
     if (node.name !== p.moduleName) missing();
-    return queryGraph(node, p, signal);
+    return node;
   }
-  return { dispatch, sampleTarget, samplePath, expandedCells: meta.expanded_cells,
+  return { dispatch, checkScope, sampleTarget, samplePath, expandedCells: meta.expanded_cells,
     revision: () => 1, advanceRevision: unsupported, subscribe() {} };
 }
 
-export async function createLargeCorpusProvider({ token, log, indexPath, entry }) {
+export async function openLargeCorpusIndex({ log, indexPath, entry }) {
   let db;
   try {
     db = new DatabaseSync(indexPath, { readOnly: true, allowExtension: false, enableDoubleQuotedStringLiterals: false });
     const adapter = openIndex(db, entry, (await stat(indexPath)).mtime.toISOString());
-    const provider = createMockEdaProvider({ token, log, adapter });
-    return { ...provider, sampleTarget: adapter.sampleTarget, samplePath: adapter.samplePath, expandedCells: adapter.expandedCells, async close() {
-      try { await provider.close(); } finally { if (db.isOpen) db.close(); }
-    } };
+    return { ...adapter, close() { if (db.isOpen) db.close(); } };
   } catch (error) {
     if (db?.isOpen) db.close();
     try { log?.error("corpus.index-failed", error, { operation: "corpus.index.open", code: error.code || "corpus.index-failed" }); }
     catch { /* The original setup error is authoritative. */ }
+    throw error;
+  }
+}
+
+export async function createLargeCorpusProvider({ token, log, indexPath, entry }) {
+  const { createMockEdaProvider } = await import("./mock_eda_provider.mjs");
+  const adapter = await openLargeCorpusIndex({ log, indexPath, entry });
+  try {
+    const provider = createMockEdaProvider({ token, log, adapter });
+    return { ...provider, sampleTarget: adapter.sampleTarget, samplePath: adapter.samplePath, expandedCells: adapter.expandedCells, async close() {
+      try { await provider.close(); } finally { adapter.close(); }
+    } };
+  } catch (error) {
+    adapter.close();
+    try { log?.error("corpus.provider-failed", error, { operation: "corpus.provider.open", code: error.code || "corpus.provider-failed" }); }
+    catch { /* Preserve original failure. */ }
     throw error;
   }
 }

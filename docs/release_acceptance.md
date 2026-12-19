@@ -72,6 +72,8 @@ npm run test:mapped-cases
 
 时序数据来自[测试夹具](../examples/yosys_adapter/qa_scenario/README.md)，比较优化前 −0.42 ns 与优化后 +0.08 ns。Yosys 负责真实综合，WNS 使用预制报告。`live_provider` 另用可控的 Provider 验证旧时序失效和显式刷新。
 
+[百万标准单元层次动态专项](../tools/prepare_1m_benchmarks.md#层次浏览与时序专项)使用外部网表，独立于下文的 18 组便携发布检查。`npm run test:large-shell-real` 保留两份真实索引回放，增加 OpenSTA 失败路径检查，并执行三轮层次导航与报告匹配、Yosys 手动 Compare、原始网表后台解析与真实 STA 对比。`npm run test:large-shell-hierarchy` 单独复测这九次场景。要求本次 `acceptance.json` 九项全部通过，保留原始报告。`npm run test:large-shell-opensta` 只检查其中三个从原始输入开始的会话。常规发布与单组通过不能代替完整专项。
+
 ## 动态测试的日志门槛
 
 `npm run test:yosys-release` 和 `npm run test:release` 都要求 **零非预期 Warning、零非预期 Error**。功能断言、时限、数量和日志检查必须同时通过。普通操作三个渠道都应为零。故障注入和明确验证边界行为的步骤，必须逐项匹配[预期诊断表](../tools/release_diagnostic_policy.mjs)中的来源、场景、级别、代码和次数。多一条、少一条、级别变化、错场景或重复出现都会失败。不能为消除失败而过滤异常文本或放宽整组日志。

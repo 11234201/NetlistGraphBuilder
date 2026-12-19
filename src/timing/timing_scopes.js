@@ -118,8 +118,17 @@ export function createHierarchyTimingContext(graph, targetModuleName, options = 
     if (mod?.originalName) knownModuleNames.add(mod.originalName);
   }
   const rawOccurrencePath = Array.isArray(options.occurrencePath) ? options.occurrencePath : [];
+  // A lazy ModuleGraph or ROI has already been validated against the
+  // requested root and exact path. Only that projection can establish an
+  // occurrence without a loaded chain of parent cell arrays.
+  const providerPath = currentMod?.providerBinding && currentMod.providerRootModuleName &&
+    currentMod.providerRootModuleName === options.occurrenceRootModuleName &&
+    rawOccurrencePath.length > 0 && rawOccurrencePath.length <= MAX_PATH_SEGMENTS &&
+    Array.isArray(currentMod.occurrencePath) && segmentsEqual(rawOccurrencePath, currentMod.occurrencePath) &&
+    options.timingAncestors?.length === rawOccurrencePath.length && options.timingAncestors[0] === currentMod.providerRootModuleName;
   const explicitPathSegments = rawOccurrencePath
     .map((segment) => {
+      if (providerPath) return normalizeOccurrenceInstance(segment);
       const text = String(segment || "").trim();
       const colonIndex = text.lastIndexOf(":");
       if (colonIndex > 0) {
@@ -137,10 +146,14 @@ export function createHierarchyTimingContext(graph, targetModuleName, options = 
 
   const selectedRoot = moduleLibrary.find((mod) => mod?.name === options.occurrenceRootModuleName);
   const explicitRootModuleName = selectedRoot?.originalName || options.occurrenceRootModuleName || null;
+  const scopeModules = providerPath
+    ? [...moduleLibrary, ...options.timingAncestors.filter(name => name && !knownModuleNames.has(name)).map(name => ({ name }))]
+    : moduleLibrary;
 
   return {
     occurrencePaths: new Map(),
-    moduleNames: createModuleNameIndex(moduleLibrary, normModule, normalizeHierarchicalName(currentMod?.name || normModule)),
+    moduleNames: createModuleNameIndex(scopeModules, normModule, normalizeHierarchicalName(currentMod?.name || normModule)),
+    providerAncestors: providerPath ? options.timingAncestors : null,
     normModule,
     currentMod,
     moduleLibrary,
@@ -240,6 +253,19 @@ function identifySharedOccurrence(context, hierarchyIndex, diagnostics) {
 
 function traceExplicitOccurrences(roots, context, hierarchyIndex) {
   const segments = context.explicitPathSegments;
+  if (context.providerAncestors) {
+    const rootMod = context.selectedRoot, rootModuleName = context.explicitRootModuleName;
+    if (!rootMod) return [];
+    const startByModule = new Map();
+    for (const [offset, name] of context.providerAncestors.entries()) {
+      if (!name) continue;
+      const owner = context.moduleNames.modulesByName.get(normalizeHierarchicalName(name));
+      if (!owner || startByModule.has(owner) || owner === context.currentMod) return [];
+      startByModule.set(owner, offset);
+    }
+    return [{ rootMod, rootModuleName, pathSegments: segments, startByModule, providerPath: true,
+      key: rootMod.name + "::" + formatOccurrencePath(segments) }];
+  }
   return roots.map((root) => {
     const traced = traceOccurrence(root, segments, hierarchyIndex, context.currentMod);
     if (traced || context.explicitRootModuleName || segments.length < 2) return traced;
@@ -361,7 +387,8 @@ function filterRecordsUnderScopeModules(records, normScopeKey, scopeModules, con
   }
   const paths = occurrences
     ? occurrences.flatMap((owner) => scopeModules.filter((mod) => owner.startByModule.has(mod))
-      .map((mod) => ({ rootMod: mod, pathSegments: owner.pathSegments.slice(owner.startByModule.get(mod)), key: owner.key })))
+      .map((mod) => ({ rootMod: mod, pathSegments: owner.pathSegments.slice(owner.startByModule.get(mod)),
+        key: owner.key, providerPath: owner.providerPath })))
     : findOccurrencePathsToModule(scopeModules, hierarchyIndex, context, scopeModules, diagnostics);
   if (!paths.length) {
     diagnostics.exclude("no-occurrence-under-scope", records, null);
@@ -422,7 +449,9 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
     let pattern = escapeRegExp(first);
     for (const [i, part] of rest.entries()) {
       const sibling = children?.get(prefix);
-      const nested = sibling && resolveOccurrenceSteps(sibling, rest.slice(i), hierarchyIndex);
+      // On a partial directory the absence of a nested sibling cannot be
+      // proven. Require the report to escape slashes inside instance names.
+      const nested = entry.providerPath || sibling && resolveOccurrenceSteps(sibling, rest.slice(i), hierarchyIndex);
       pattern += (nested ? "\\\\+/" : "\\\\*/") + escapeRegExp(part);
       prefix += "/" + part;
     }

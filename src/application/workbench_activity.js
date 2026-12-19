@@ -23,6 +23,9 @@ export function createWorkbenchActivity({
   function snapshot() {
     const channels = { foreground: null, background: null, export: null };
     for (const { value } of active.values()) {
+      // A status-only analysis must not hide an ongoing data transfer.
+      if (value.channel === "background" && channels.background?.visible &&
+          channels.background.showWhenIdle && !value.showWhenIdle) continue;
       if (!channels[value.channel]?.visible || value.visible) channels[value.channel] = value;
     }
     return Object.freeze(channels);
@@ -67,7 +70,7 @@ export function createWorkbenchActivity({
     return true;
   }
   function begin({ channel = "foreground", operation, title, targetId, signal, context,
-    phase = "preparing", detail = "Preparing", cancellable = true } = {}) {
+    phase = "preparing", detail = "Preparing", cancellable = true, showWhenIdle = false } = {}) {
     if (disposed || !["foreground", "background", "export"].includes(channel)) throw new Error("Invalid activity scope");
     const activityId = "act:" + ++nextId;
     const controller = new AbortController();
@@ -75,6 +78,7 @@ export function createWorkbenchActivity({
     if (source?.prefix && !title?.startsWith(source.prefix)) title = source.prefix + (title || operation);
     const entry = { controller, parent: signal, context: { ...context, ...source?.context },
       value: Object.freeze({ activityId, channel, operation, title, targetId, phase, detail, cancellable,
+        ...(channel === "background" && showWhenIdle && { showWhenIdle: true }),
         startedAt: now(), visible: delayMs <= 0, indeterminate: true, sides: null }) };
     const handle = Object.freeze({
       activityId, signal: controller.signal, isCurrent: () => active.has(activityId),

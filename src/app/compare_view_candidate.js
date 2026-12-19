@@ -1,19 +1,27 @@
 import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+import { providerNavigationModule } from "./provider_navigation.js";
 
 const sides = ["left", "right"];
 const bySide = read => Object.fromEntries(sides.map(side => [side, read(side)]));
 
 // Resolve the target pair against its saved workspace without replacing either
 // live session. Side Timing belongs to a side, not to the saved module pair.
-export function preparePairCandidate({ compare, compareWorkspaces, presentationPolicy }, leftModule, rightModule,
-  { createCompareState, restoreCompareWorkspace }) {
-  const changed = compare.leftModuleName !== leftModule.name || compare.rightModuleName !== rightModule.name;
+export function preparePairCandidate({ compare, compareWorkspaces, presentationPolicy, timing }, leftModule, rightModule,
+  { createCompareState, restoreCompareWorkspace, occurrencePair }) {
+  const changed = Boolean(occurrencePair) || compare.leftModuleName !== leftModule.name || compare.rightModuleName !== rightModule.name;
   const next = changed ? createCompareState(compare) : compare;
-  if (changed) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
+  if (occurrencePair) {
+    next.occurrenceContexts = bySide(side => ({ rootModuleName: occurrencePair[side].rootModuleName,
+      occurrencePath: [...occurrencePair[side].occurrencePath] }));
+    // Imported overrides are user-owned. Only a live overlay is tied to
+    // the previous occurrence and must be fetched again.
+    next.sideTiming = bySide(side => compare.sideTiming?.[side]?.providerBinding ? null : compare.sideTiming?.[side] ?? null);
+  } else if (changed) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
   return {
     compare: {
       leftModule, rightModule, outputName: next.outputName, forceWhole: next.wholeRequested,
+      ...(occurrencePair && { sideTiming: next.sideTiming, timing: timing?.providerBinding ? null : timing }),
       showPath: next.showPath, viewModes: next.viewModes, occurrenceContexts: next.occurrenceContexts,
       focusedRootNodeIds: next.focusedRootNodeIds, activeFocusedRootNodeId: next.activeFocusedRootNodeId,
       presentationPolicies: bySide(side => scopedPresentationPolicy(presentationPolicy, next.presentationPolicies[side])),
@@ -92,9 +100,19 @@ export function createCompareViewActions({
   }
 
   function applyCompareSelectionImpl(options = {}) {
-    const left = readCompareSource("left").modules.find((module) => module.name === elements.leftModuleSelect.value);
-    const right = readCompareSource("right").modules.find((module) => module.name === elements.rightModuleSelect.value);
-    if (!left || !right || (left === right && !options.allowSameUnit && !readCompareSource("left").pinned)) {
+    const pair = options.occurrencePair;
+    if (pair && (readCompare().active || !pair.left?.occurrencePath?.length || !pair.right?.occurrencePath?.length ||
+        pair.left.rootModuleName === pair.right.rootModuleName &&
+        JSON.stringify(pair.left.occurrencePath) === JSON.stringify(pair.right.occurrencePath))) {
+      throw Object.assign(new Error("Choose two distinct instances in Single"), { code: "hierarchy.invalid-pair" });
+    }
+    const resolve = side => {
+      const name = pair ? pair[side].moduleName : elements[side + "ModuleSelect"].value;
+      return readCompareSource(side).modules.find(module => module.name === name) ||
+        (pair && providerNavigationModule(readModule(), name));
+    };
+    const left = resolve("left"), right = resolve("right");
+    if (!left || !right || (left === right && !pair && !options.allowSameUnit && !readCompareSource("left").pinned)) {
       setStatus("Choose two different modules to compare");
       return;
     }
@@ -106,11 +124,19 @@ export function createCompareViewActions({
         elements.rightModuleSelect.value = readCompare().rightModuleName || "";
       }
     };
+    const candidate = readPair(left, right, pair);
     return renderCompareGraphs({
       signal: options.signal,
       activityOptions: { operation: entering ? "compare.enter" : "compare.apply",
         title: entering ? "Opening Compare" : "Applying Compare modules", targetId: entering ? "compareButton" : "applyCompareButton" },
-      viewCandidate: { ...readPair(left, right), commit: () => commitSelection(left, right) },
+      viewCandidate: { ...candidate, commit: () => {
+        commitSelection(left, right, pair ? candidate.compare.occurrenceContexts : undefined);
+        if (pair) {
+          renderCompareModuleOptions();
+          elements.leftModuleSelect.value = left.name;
+          elements.rightModuleSelect.value = right.name;
+        }
+      } },
       onCommitted: options.onCommitted,
       onFailed(error) { restore(); options.onFailed?.(error); },
       onCancelled() { restore(); options.onCancelled?.(); }

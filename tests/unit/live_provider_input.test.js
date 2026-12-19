@@ -58,6 +58,38 @@ test("provider import reports connection, module fetch and conversion on one can
   assert.equal(activity.snapshot().foreground, null);
 });
 
+test("slow startup uses bounded busy handshakes on the original activity, with prompt cancellation and no refresh retries", async () => {
+  for (const exit of ["success", "exhausted", "cancel", "refresh", "long-backoff"]) {
+    const activity = createWorkbenchActivity({ delayMs: 0 }), progress = [];
+    let attempts = 0;
+    const h = harness({ activity, query({ method, id }) {
+      if (method === "provider.getCapabilities" && (++attempts < 3 || exit !== "success"))
+        return Response.json({ jsonrpc: "2.0", id, error: { code: -32003, message: "Busy",
+          data: { code: "PROVIDER_BUSY", retryAfterMs: exit === "long-backoff" ? 60000 : 1 } } });
+      return Response.json({ jsonrpc: "2.0", id,
+        result: { "provider.getCapabilities": capabilities, "design.getInfo": info, "design.getModuleGraph": graph }[method] });
+    } });
+    activity.subscribe(({ foreground }) => {
+      if (!foreground) return;
+      progress.push(foreground.activityId);
+      if (exit === "cancel" && foreground.detail === "Waiting for design data") queueMicrotask(() => activity.cancelChannel());
+    });
+    await h.input.start(exit === "refresh");
+    assert.equal(attempts, ["success", "exhausted"].includes(exit) ? 3 : 1);
+    assert.equal(h.installed.length, exit === "success" ? 1 : 0);
+    assert.equal(new Set(progress).size, 1);
+    assert.equal(activity.snapshot().foreground, null);
+    assert.equal(h.logs.length, exit === "success" ? 2 : attempts);
+    for (const [level, , , details] of h.logs) {
+      assert.equal(level, "warning");
+      assert.equal(details.code, "provider.busy");
+      assert.equal(details.providerMethod, "provider.getCapabilities");
+      assert.equal(details.error.cause.code, -32003);
+    }
+    h.input.dispose();
+  }
+});
+
 test("provider startup imports immutable IR directly, without generating or persisting source text", async () => {
   const h = harness(); await h.input.start();
   assert.equal(h.installed.length, 1);

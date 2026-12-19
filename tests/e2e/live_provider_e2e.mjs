@@ -151,10 +151,41 @@ try {
   page.on("pageerror", error => pageErrors.push(error.message));
   page.on("request", req => { if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(req.url()); });
   page.on("response", response => { if (response.status() >= 400) networkFailures.push({ path: new URL(response.url()).pathname, status: response.status() }); });
-  await page.goto(ready.pairUrl);
   const live = page.locator(".live-provider-status"), mount = page.locator("#schematicMount");
   const refreshDesign = live.getByRole("button", { name: "Refresh design", exact: true });
   const refreshTiming = live.getByRole("button", { name: "Refresh timing", exact: true });
+  const pill = page.locator("#workspaceActivities .workspace-activity-pill:visible");
+  async function slowRequest(method, start, { background = false, cancel = false } = {}) {
+    const before = requests(method).length;
+    // Observe the actual network wait. A pill first shown for the subsequent
+    // layout or mount cannot satisfy this check.
+    let replied = false;
+    const observe = response => {
+      if (new URL(response.url()).pathname === "/api/provider/rpc" && response.request().postDataJSON()?.method === method) replied = true;
+    };
+    await control({ action: "mode", mode: "slow", method, delayMs: cancel ? 4000 : 900 });
+    page.on("response", observe);
+    try {
+      await start();
+      await until(() => requests(method).length > before, "Upstream " + method);
+      await pill.waitFor();
+      assert.ok((await pill.locator(".activity-caption").innerText()).trim(), method);
+      assert.ok(await pill.locator("progress").isVisible(), method);
+      const button = pill.getByRole("button", { name: /^Cancel/ });
+      assert.equal(await button.isVisible(), !background, method);
+      if (method === "design.getInfo") {
+        assert.equal(await page.locator("#sourceBadge").innerText(), "No design");
+        assert.equal(await mount.locator("[data-node-id], .timing-badge").count(), 0, "No demo data during live startup");
+      }
+      assert.equal(replied, false, method + " must show progress before the reply");
+      if (cancel) await button.click();
+      await pill.waitFor({ state: "hidden" });
+      assert.equal(replied, !cancel, method + " progress lifetime");
+    } finally {
+      page.off("response", observe);
+      await control({ action: "mode", mode: "normal" });
+    }
+  }
   const panel = page.locator("#pathPanel"), report = page.locator("#pathReportDialog");
   async function closeReport() { if (await report.isVisible()) await report.locator('[data-path-action="close-report"]').click(); }
   async function clearPath() {
@@ -179,6 +210,7 @@ try {
   }
 
   await stage("automatic in-memory design and timing", async () => {
+    await slowRequest("design.getInfo", () => page.goto(ready.pairUrl));
     await live.waitFor(); await mount.locator('[data-node-id="cell:u0"]').waitFor();
     await until(() => requests("timing.getOverlay").some(row => row.revision === 1), "Initial automatic timing request"); await settled();
     assert.match(await live.innerText(), /displayed rev 1/);
@@ -189,14 +221,36 @@ try {
     assert.ok(requests("timing.getOverlay").some(row => row.revision === 1 && row.corner === "slow" && row.mode === "functional"));
     await timingValue(-0.12); await command("timing", "metric", "slack");
     await mount.locator('[data-node-id="cell:u0"] .pin-critical').first().waitFor();
-    return { design: "mock-chip", displayedRevision: 1, timing: "slow/functional", initialHierarchyRequests: 0 };
+    const drawing = await mount.locator(":scope > *").first().elementHandle(), before = await snapshot();
+    await slowRequest("timing.getOverlay", () => refreshTiming.click(), { cancel: true });
+    await settled();
+    assert.equal(await drawing.evaluate(element => element.isConnected), true, "Cancelled timing retains the drawing");
+    const after = await snapshot();
+    assert.deepEqual(after.transform, before.transform);
+    assert.equal(after.critical, before.critical);
+    await timingValue(-0.12);
+    const cancelledTiming = await expandedLog("provider.timing.refresh.cancelled");
+    assert.ok(cancelledTiming.activityId && cancelledTiming.documentId);
+    assert.equal(cancelledTiming.phase, "fetching");
+    const jsonl = await download(page.locator("#exportProcessLogButton"));
+    const cancelled = jsonl.split("\n").filter(Boolean).map(JSON.parse).filter(row => row.details?.activityId === cancelledTiming.activityId);
+    assert.deepEqual(cancelled.map(row => row.level), ["debug"]);
+    assert.deepEqual(cancelled[0].details, cancelledTiming);
+    await closeLog();
+    const timingStart = requests("timing.getOverlay").length;
+    await refreshTiming.click();
+    await until(() => requests("timing.getOverlay").length > timingStart, "Timing retry after cancellation");
+    await settled(); await timingValue(-0.12);
+    return { design: "mock-chip", displayedRevision: 1, timing: "slow/functional", initialHierarchyRequests: 0,
+      designProgress: true, timingCancelledAndRetried: true };
   });
 
   await stage("lazy rooted hierarchy and pagination", async () => {
     await page.locator("#hierarchyTab").click();
     if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
     const before = requests("design.getHierarchy").length;
-    await page.getByRole("button", { name: "Expand top", exact: true }).click();
+    await slowRequest("design.getHierarchy", () => page.getByRole("button", { name: "Expand top", exact: true }).click(),
+      { background: true });
     await page.getByRole("button", { name: "Load more instances in top", exact: true }).waitFor();
     assert.equal(requests("design.getHierarchy").length, before + 1);
     assert.equal(await page.getByRole("button", { name: "u1 : child", exact: true }).count(), 0);
@@ -216,7 +270,7 @@ try {
     assert.equal(nestedContext.moduleName, "leaf"); assert.equal(nestedContext.occurrence.rootModuleName, "top");
     assert.deepEqual(nestedContext.occurrence.occurrencePath, ["u0", "nested/u[0]"]);
     await command("module", "open", "top"); await settled();
-    return { calls, escapedCanonicalPath: ["u0", "nested/u[0]"] };
+    return { calls, escapedCanonicalPath: ["u0", "nested/u[0]"], hierarchyProgress: true };
   });
 
   await stage("overview and pin hierarchy navigation", async () => {

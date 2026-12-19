@@ -2,7 +2,33 @@ import { PROVIDER_LIMITS, ProviderDtoError } from "../contracts/data_provider.js
 import { loadProviderSkeleton, useLazyProvider } from "./provider_lazy_loader.js";
 
 export const PROVIDER_IMPORT_POLICY = Object.freeze({ maximumModules: 256, maximumObjects: PROVIDER_LIMITS.maxObjects,
-  maximumValues: PROVIDER_LIMITS.maxValues, maximumCharacters: PROVIDER_LIMITS.maxTotalCharacters });
+  maximumValues: PROVIDER_LIMITS.maxValues, maximumCharacters: PROVIDER_LIMITS.maxTotalCharacters,
+  startupRetries: 2, maximumStartupBackoffMs: 1000 });
+
+// A managed shell can open the browser before its directory is ready.
+// Only the initial handshake can span multiple proxy request windows.
+async function connect(client, options, progress, startup, check) {
+  const { signal } = options;
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.request("provider.getCapabilities", {}, options); }
+    catch (error) {
+      const delay = error?.retryAfterMs;
+      if (!startup || attempt >= PROVIDER_IMPORT_POLICY.startupRetries || error?.code !== "provider.busy" ||
+          !Number.isSafeInteger(delay) || delay < 1 || delay > PROVIDER_IMPORT_POLICY.maximumStartupBackoffMs) throw error;
+      if (!attempt) progress({ phase: "connecting", detail: "Waiting for design data" });
+      await new Promise(resolve => {
+        const timer = setTimeout(done, delay);
+        function done() {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        }
+        signal?.addEventListener("abort", done, { once: true });
+      });
+      check();
+    }
+  }
+}
 
 function accountSnapshot(value, budget) {
   if (++budget.values > PROVIDER_IMPORT_POLICY.maximumValues) throw new ProviderDtoError("$.modules", "initial Provider value budget exceeded");
@@ -21,7 +47,7 @@ function accountSnapshot(value, budget) {
 
 // Transport and domain conversion are injected. This initial bounded snapshot
 // loader never installs partial results or changes the displayed document.
-export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true, onProgress, refreshView }) {
+export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true, onProgress, refreshView, startup = false }) {
   const options = { signal, context, isCurrent };
   const check = () => {
     if (signal?.aborted || !isCurrent()) throw Object.assign(new Error("Provider import cancelled"), { name: "AbortError", code: "CANCELLED" });
@@ -31,8 +57,8 @@ export async function loadProviderDocument({ client, toDocument, signal, context
     try { onProgress?.(value); } catch { /* Observers cannot change a provider request. */ }
     check();
   };
-  progress({ phase: "connecting", detail: "Connecting to provider" });
-  const capabilities = await client.request("provider.getCapabilities", {}, options);
+  progress({ phase: "connecting", detail: "Waiting for provider data" });
+  const capabilities = await connect(client, options, progress, startup, check);
   progress({ phase: "fetching", detail: "Fetching design information from provider" });
   const info = await client.request("design.getInfo", {}, options);
   check();

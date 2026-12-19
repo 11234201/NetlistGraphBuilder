@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { providerModuleToIr } from "../../src/domains/netlist/provider_ir_adapter.js";
+import { providerModuleToIr, providerModuleStub } from "../../src/domains/netlist/provider_ir_adapter.js";
+import { createProviderModuleCache } from "../../src/domains/netlist/provider_module_cache.js";
+import { parseTimingLog } from "../../src/timing/timingParser.js";
+import { createTimingMatchReporter } from "../../src/app/timing_match_log.js";
+import { createProcessLog } from "../../src/app/processLog.js";
 import { registerProviderModuleSource, getProviderModuleSource } from "../../src/domains/netlist/provider_source_registry.js";
 import { providerFocusedObjectRef, validateProviderTraceSourceRefs, createProviderSourceLookup } from "../../src/domains/netlist/provider_focused_roots.js";
 import { graphNodeToObjectRef, objectRefToNodeId } from "../../src/domains/netlist/graph_object_refs.js";
@@ -50,6 +54,70 @@ function workerRuntime(t, messages = []) {
   t.after(() => compute.dispose());
   return compute;
 }
+
+test("lazy timing resolves verified ancestor paths in the Worker without loading parent graphs or leaking peer records", async t => {
+  const f = fixture(), messages = [], requests = [], compute = workerRuntime(t, messages);
+  const root = providerModuleStub(f.module.providerBinding, "chip_top");
+  const current = providerModuleStub(f.module.providerBinding, "top");
+  const input = { ...f.options, module: current, moduleLibrary: [root, current],
+    viewMode: "whole", layoutProvider: getLayoutProvider() };
+  const lazy = { cache: createProviderModuleCache(), root: "chip_top", limits: { maxNodes: 500, maxDepth: 64 },
+    moduleAt: (root, path) => root === "chip_top" && path.length === 1 && path[0] === "branch" ? "parent" : undefined };
+  t.after(source({ module: current }, async (method, params) => {
+    requests.push(method);
+    const module = { ...f.dto, occurrencePath: params.occurrencePath };
+    if (method === "design.traceSubgraph") return { ...f.result(), module };
+    assert.equal(method, "design.getModuleGraph");
+    assert.equal(params.moduleName, "top");
+    return module;
+  }, { lazy }));
+  const timing = parseTimingLog(["@unit ns", "@module chip_top", "point slack", "branch/u0/u1/A -0.5",
+    "branch/u1/u1/A 0.125", "@module parent", "point slack", "u0/u1/Y -0.4", "u1/u1/Y 0.25"].join("\n"));
+  const original = JSON.stringify(timing);
+  for (const [instance, a, y] of [["u0", -0.5, -0.4], ["u1", 0.125, 0.25], ["u0", -0.5, -0.4]]) {
+    const { fullGraph } = await compute.build({ ...input, timing, occurrencePath: ["branch", instance] });
+    const node = fullGraph.nodes.find(n => n.id === "cell:u1");
+    assert.equal(node.timing.pins.A.slack, a);
+    assert.equal(node.timing.pins.Y.slack, y);
+    assert.equal(fullGraph.timingSummary.matchedRecordCount, 2);
+    assert.equal(fullGraph.timingSummary.diagnostics.excludedReasons["occurrence-path-mismatch"], 2);
+  }
+  const escaped = parseTimingLog("@module parent\npoint slack\nu\\/v/u1/Y -0.3\nu/v/u1/Y -0.9\n");
+  const roi = await compute.build({ ...input, viewMode: "focused", timing: escaped, occurrencePath: ["branch", "u/v"] });
+  assert.equal(roi.graph.nodes.find(n => n.id === "cell:u1").timing.pins.Y.slack, -0.3);
+  assert.equal(roi.fullGraph.timingSummary.matchedRecordCount, 1);
+  const deep = { ...input, timing, occurrencePath: ["other", "p", "u0"] };
+  const missing = await compute.build(deep);
+  const log = createProcessLog(), reporter = createTimingMatchReporter();
+  for (let requestId = 1; requestId <= 2; requestId++)
+    reporter((level, phase, message, details) => log.append({ level, phase, message, details }),
+      missing.fullGraph, timing, { document: input.artifactIdentity, side: "right", requestId });
+  const records = log.toJsonLines().trim().split("\n").map(JSON.parse);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].level, "info");
+  assert.equal(records[0].details.code, "timing.no-applicable-records");
+  assert.equal(records[0].details.side, "right");
+  assert.equal(records[0].details.occurrencePath, "other/p/u0");
+  assert.equal(records[0].details.matchedRecordCount, 0);
+  assert.deepEqual(requests, ["design.getModuleGraph", "design.getModuleGraph", "design.traceSubgraph", "design.getModuleGraph"]);
+  // Double-clicking down the canvas can bypass the directory entirely.
+  // Only a validated parent graph establishes the local report scope.
+  const parent = providerModuleStub(f.module.providerBinding, "parent");
+  t.after(source({ module: parent }, async (method, params) => {
+    assert.equal(method, "design.getModuleGraph");
+    assert.equal(params.moduleName, "parent");
+    return { ...f.dto, ...id("parent"), occurrencePath: params.occurrencePath };
+  }, { lazy }));
+  await compute.build({ ...input, module: parent, moduleLibrary: [root, parent], occurrencePath: ["other", "p"] });
+  lazy.cache.clear();
+  const revisited = await compute.build(deep);
+  assert.equal(revisited.fullGraph.nodes.find(n => n.id === "cell:u1").timing.pins.Y.slack, -0.4);
+  assert.equal(revisited.fullGraph.timingSummary.matchedRecordCount, 1);
+  const neighbor = await compute.build({ ...deep, occurrencePath: ["unvisited", "p", "u0"] });
+  assert.equal(neighbor.fullGraph.timingSummary.matchedRecordCount, 0);
+  assert.equal(JSON.stringify(timing), original);
+  assert.equal(root.cells.length, 0);
+});
 
 test("live workspace resolves canonical references in a Worker and resumes there with the validated ROI", async t => {
   const f = fixture(), messages = [], phases = [], requests = [];

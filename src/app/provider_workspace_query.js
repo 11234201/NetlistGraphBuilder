@@ -189,6 +189,37 @@ export function prepareProviderTraceRequest({ module, fullGraph, options }) {
 const leases = new WeakMap();
 let nextLease = 0;
 const libraries = new WeakMap();
+
+// Canvas drill-down can visit a verified parent without ever expanding it
+// in the directory. Retain only path identities, separately for each live
+// source, with room for two deep branches even after graph cache eviction.
+const visitedModules = new WeakMap();
+const occurrenceKey = (root, path) => JSON.stringify([root, path]);
+function rememberModule(lazy, module) {
+  const { providerRootModuleName: root, occurrencePath: path, name } = module;
+  if (!root || !path?.length) return;
+  if (!visitedModules.has(lazy)) visitedModules.set(lazy, { entries: new Map(), characters: 0 });
+  const recent = visitedModules.get(lazy), key = occurrenceKey(root, path);
+  if (recent.entries.has(key)) recent.characters -= key.length + recent.entries.get(key).length;
+  recent.entries.delete(key);
+  recent.entries.set(key, name);
+  recent.characters += key.length + name.length;
+  while (recent.entries.size > 2 * PROVIDER_LIMITS.maxOccurrenceDepth || recent.characters > PROVIDER_LIMITS.maxTotalCharacters) {
+    const [old, value] = recent.entries.entries().next().value;
+    recent.entries.delete(old);
+    recent.characters -= old.length + value.length;
+  }
+}
+
+function timingAncestors(lazy, { rootModuleName, occurrencePath }) {
+  const visited = visitedModules.get(lazy)?.entries;
+  return occurrencePath.map((_, depth) => {
+    if (!depth) return rootModuleName;
+    const path = occurrencePath.slice(0, depth);
+    return lazy.moduleAt?.(rootModuleName, path) || visited?.get(occurrenceKey(rootModuleName, path)) || null;
+  });
+}
+
 function withProjection(options, module) {
   const previous = libraries.get(module);
   if (!previous || previous.base !== options.moduleLibrary) {
@@ -212,6 +243,11 @@ export async function buildLiveWorkspace(input, source, build, controller) {
     leaseId: leases.get(source), availableRevision: currentProviderWorkspaceRevision(module) };
   let options = { ...input, signal: controller.signal, providerSource };
   const context = requestContext(module, source, options);
+  if (source.lazy && input.timing && !input.timing.providerBinding && context.occurrencePath.length) {
+    // Send only the selected branch to the timing matcher. Directory stubs
+    // remain structural source data, without fabricated cells or ports.
+    providerSource.timingAncestors = timingAncestors(source.lazy, context);
+  }
   const checkRevision = () => {
     check(source, controller.signal);
     if (currentProviderWorkspaceRevision(module) !== providerSource.availableRevision) throw cancelled();
@@ -235,6 +271,7 @@ export async function buildLiveWorkspace(input, source, build, controller) {
           const result = await build({ ...withProjection(options, projection),
             providerTrace: { dto: { boundaries, truncated }, params, direct: true } });
           checkRevision();
+          rememberModule(source.lazy, projection);
           rememberProviderProjection(result.fullGraph, projection);
           rememberProviderProjection(result.graph, projection);
           return result;
@@ -264,7 +301,10 @@ export async function buildLiveWorkspace(input, source, build, controller) {
         } });
       checkRevision();
     }
-    if (source.lazy && options.module !== module) rememberProviderProjection(result.fullGraph, options.module);
+    if (source.lazy && options.module !== module) {
+      rememberModule(source.lazy, options.module);
+      rememberProviderProjection(result.fullGraph, options.module);
+    }
     return result;
   } catch (error) {
     checkRevision();

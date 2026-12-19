@@ -264,8 +264,7 @@ const processLogController = createWorkbenchProcessLog({ activity, elements, win
 const remoteContext = createRemoteNetlistContext(state, viewSessions, { ...providerCommands, logProcess,
   refreshHierarchy: () => renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex), query) });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
-  elements, selectModule, readHierarchy: remoteContext.readHierarchy, reportHierarchyFailure: remoteContext.reportHierarchyFailure,
-  readCurrentModule: () => state.currentModule?.name, readOccurrence: () => state.occurrenceContext,
+  elements, selectModule, applyCompareSelection, ...remoteContext.hierarchyControls,
   handleSingleNodeSelection, handleSingleNetSelection, readSpacing: () => state.layoutPolicy.spacing,
   commitLayoutSpacing, readTimingPolicy: () => state.timingDisplayPolicy, commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory
 });

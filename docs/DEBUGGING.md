@@ -36,7 +36,7 @@
 | --- | --- |
 | 旧活动的进度跳到新操作，或取消影响了别的任务 | `src/application/workbench_activity.js` 按活动 ID 更新与结束。前景和导出各保留一个当前任务，后台任务可并存。检查旧回调是否仍引用自己的句柄，订阅是否已释放 |
 | 一次操作刚开始就取消自己 | `src/app/workspace_activity.js` 的 `trackWorkspace` 用 `forSignal` 查找父任务。导入、备用布局和嵌套刷新须转发原信号，只有创建者调用 `finish()`。远程 Cell Config 特别检查 `remote_file_import.js → remote_cell_config.js → library_workspace_refresh.js` |
-| 看不到进度或 Esc 无效 | `src/ui/activity_indicator_controller.js` 管理 `#workspaceActivities` 和 `#activityStatus`。后台操作仅在状态栏提示。先关闭正在处理按键的菜单、搜索结果或对话框。工作台优先取消前景，其次取消导出。Compare 按 `left/right` 区分 A/B，双侧或未知总量采用不定进度 |
+| 看不到进度或 Esc 无效 | `src/ui/activity_indicator_controller.js` 管理 `#workspaceActivities` 和 `#activityStatus`。实时数据等待通过 `showWhenIdle` 复用空闲浮条，其他后台操作仅在状态栏提示。先关闭正在处理按键的菜单、搜索结果或对话框。工作台优先取消前景，其次取消导出。Compare 按 `left/right` 区分 A/B，双侧或未知总量采用不定进度 |
 | 取消后菜单值、历史位置或原图改变 | 检查 `createViewTransition` 发布前的信号、请求身份和候选状态，再查[绘制提交](#render-generation)与[历史恢复](#history-restore)。拖动、缩放与选择继续作用于已提交视图，不应提交待处理的候选 |
 | 重收敛或 AIG 结构分析抢占了前景操作 | `src/application/workspace_analysis.js` 对自动分析与面板操作使用后台活动，远程显式运行或请求详情使用前景活动。核对文档、会话与分析范围，区分取消、`reconvergence.run.partial` 预算截断和真实失败 |
 
@@ -87,6 +87,8 @@ node tests/e2e/multibit_show_path_e2e.mjs
 内部工具首次接入请从[开发教程](design/internal_ngb_plugin_tutorial.md)开始。用小宿主把协议、代理和工作台与真实 DB 提取分开验证，再按[内部 AI 实施计划](plans/internal_ngb_plugin_ai_implementation.md)核对宿主 API、发布事务、失败注入与签收证据。
 
 打开或刷新实时设计时，从 `live_provider_input.js` 的导入请求追踪连接、获取设计信息和模块、准备文档、索引与绘制。Focused 或 Show Path 在 `buildLiveWorkspace` 中可分两次进入 Worker，先从完整图解析引用，再由客户端取回追踪结果交给 Worker 投影。两次消息之间也要响应取消。核对来源、已显示版本和可用版本，检查 `provider_client.js` 是否为已发出的请求发送相应的 `design.cancelRequest`。
+
+首次打开 `?provider=1` 且没有会话或启动清单时，`input_controller.js` 跳过内置示例。桌面新会话先检查 `hierarchy-provider` 的 `hierarchy.listening` 和 `hierarchy.directory`。浏览器此时应显示等候数据的导入活动。目录可用后检查 `provider.state` 中的 `hierarchy.index`、`hierarchy.timing` 及 `live_provider_session.js` 持有的 `provider.background` 活动。约 2 秒后后台浮条改为计时，前景操作优先。SSH 无界面和替换会话先核验目录。
 
 手动刷新实时 Timing 使用前景活动。自动刷新可在后台获取数据，展示前由 `live_provider_session.js` 等待前景操作结束并核对当前视图。层次子项请求也在后台运行。快照列表和双侧比较分别查 `compare.snapshot.list` 与 `compare.snapshot.open`，提交前取消时保留原配对。检查 Provider 请求已有的 `provider.request` 记录，区分真实失败、可恢复的缺失映射或时序告警，以及正常取消。日志中不得附加访问令牌或完整设计数据。
 

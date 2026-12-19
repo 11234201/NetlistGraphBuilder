@@ -51,6 +51,7 @@ export function buildWorkspaceGraph(module, options = {}) {
     badgeChoices: options.timingBadgeChoices || {},
     badgePositions: options.timingBadgePositions || {},
     moduleLibrary: options.moduleLibrary || [],
+    timingAncestors: options.timingAncestors,
     occurrenceRootModuleName: options.occurrenceRootModuleName || null,
     occurrencePath: options.occurrencePath || null
   });

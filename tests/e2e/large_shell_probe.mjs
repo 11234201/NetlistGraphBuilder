@@ -20,6 +20,39 @@ export function p95(samples) {
   return [...samples].sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1];
 }
 
+export const afterPaint = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+// Keep idle waits (e.g. waiting for the new index) out of frame quantiles.
+export async function startFrameProbe(page) {
+  await page.evaluate(() => {
+    const gaps = [], longTasks = [];
+    const observer = new PerformanceObserver(list => longTasks.push(...list.getEntries().map(t => t.duration)));
+    observer.observe({ type: "longtask" });
+    let last, handle;
+    function sample(now) {
+      if (last !== undefined && now > last) gaps.push(now - last);
+      last = now;
+      handle = requestAnimationFrame(sample);
+    }
+    handle = requestAnimationFrame(sample);
+    window.largeProbe.stopFrames = () => {
+      cancelAnimationFrame(handle);
+      longTasks.push(...observer.takeRecords().map(t => t.duration));
+      observer.disconnect();
+      delete window.largeProbe.stopFrames;
+      return { gaps, longTasks };
+    };
+  });
+}
+
+export async function finishFrameProbe({ page, report }) {
+  const { gaps, longTasks } = await page.evaluate(() => window.largeProbe.stopFrames());
+  const samples = report.interaction ??= { gaps: [], longTasks: [] };
+  samples.gaps.push(...gaps);
+  samples.longTasks.push(...longTasks);
+}
+
 export function verifyDiagnostics(diagnostics, expectedFailure) {
   const errors = diagnostics.filter(entry => entry.level === "error");
   if (expectedFailure) {
@@ -168,8 +201,8 @@ async function instrumentation(page, paints, diagnostics) {
   });
 }
 
-export async function scenario(name, fixture, execute, { source, mock = {}, baseline = false, expectedFailure, createProvider, revision = 1 } = {}) {
-  const outputBase = join(root, "dc_runs", baseline ? "large_shell_baseline" : "large_shell");
+export async function scenario(name, fixture, execute, { source, yosysSource, hierarchy, mock = {}, baseline = false, expectedFailure, createProvider, revision = 1 } = {}) {
+  const outputBase = process.env.NGB_LARGE_EVIDENCE || join(root, "dc_runs", baseline ? "large_shell_baseline" : "large_shell");
   await mkdir(outputBase, { recursive: true });
   const output = await mkdtemp(join(outputBase, name + "-" + fixture + "-"));
   const secret = randomBytes(32).toString("hex");
@@ -197,30 +230,48 @@ export async function scenario(name, fixture, execute, { source, mock = {}, base
       server = createMock1mProvider({ token: secret, ...mock });
     }
     if (server) env.NGB_PROVIDER_URL = "http://127.0.0.1:" + (await server.listen()).port;
-    if (source) await writeFile(join(output, "synthetic.v"), source);
+    if (yosysSource) assert.ok(fixture === "yosys" && !source, "Choose a single Yosys input");
+    if (source || yosysSource) await writeFile(join(output, "synthetic.v"), source || yosysSource);
     if (fixture === "yosys") {
       const binary = process.env.NGB_YOSYS_BINARY || "yosys";
       env.NGB_QA_YOSYS = execFileSync("which", [binary], { encoding: "utf8" }).trim();
       report.yosys = execFileSync(binary, ["-V"], { encoding: "utf8" }).trim();
     }
     if (source || fixture === "yosys") {
-      report.sha256 = createHash("sha256").update(source || await readFile(rtl)).digest("hex");
+      report.sha256 = createHash("sha256").update(source || yosysSource || await readFile(rtl)).digest("hex");
     }
+    const shellStart = report.shellStarted = performance.now();
     shell = createShell(output, env);
     const { run } = shell;
     report.tcl = await run("info patchlevel");
+    report.shellStartMs = performance.now() - shellStart;
+    const launchStart = performance.now();
     if (fixture === "yosys") {
-      pair = await run("source examples/yosys_adapter/qa_scenario/run_qa_commands.tcl\nqa_init $::env(NGB_QA_YOSYS) $::env(NGB_QA_BINARY) $::env(NGB_QA_RTL)");
+      const input = yosysSource ? "[file join $::env(NGB_PROBE_DIR) synthetic.v]" : "$::env(NGB_QA_RTL)";
+      pair = await run("source examples/yosys_adapter/qa_scenario/run_qa_commands.tcl\nqa_init $::env(NGB_QA_YOSYS) $::env(NGB_QA_BINARY) " + input);
+      report.launchMs = performance.now() - launchStart;
+      report.passMs = {};
       report.revisions = [];
       for (const stage of ["hierarchy", "proc", "opt", "techmap", "abc_clean"]) {
+        const started = performance.now();
         report.revisions.push(Number(await run("dict get [qa_pass " + stage + "] result sourceRevision")));
+        report.passMs[stage] = performance.now() - started;
       }
       assert.deepEqual(report.revisions, [2, 3, 4, 5, 6]);
+    } else if (hierarchy) {
+      const { netlist, top, liberty, sdc, sta } = hierarchy;
+      assert.ok(!server && !source && !yosysSource && liberty.length && sdc && sta);
+      pair = await run("source tools/eda/ngb.tcl\n::ngb::ExportShellCommands\n" +
+        "gui_start -headless 1 -binary $::env(NGB_QA_BINARY) -hierarchy " + literal(netlist) +
+        " -module " + literal(top) + " -liberty [list " + liberty.map(literal).join(" ") +
+        "] -sdc " + literal(sdc) + " -sta " + literal(sta));
+      report.launchMs = performance.now() - launchStart;
     } else {
       pair = await run("source tools/eda/ngb.tcl\n::ngb::ExportShellCommands\n" +
         "gui_start -headless 1 -binary " + (source ? "$::env(NGB_QA_BINARY) -netlist [file join $::env(NGB_PROBE_DIR) synthetic.v]" :
           process.env.NGB_LARGE_LAUNCHER ? "$::env(NGB_QA_BINARY) -provider $::env(NGB_PROVIDER_URL)" :
             "examples/yosys_adapter/start_provider_gui.sh"));
+      report.launchMs = performance.now() - launchStart;
     }
     await run("::ngb::OnSelection [::ngb::CurrentState] ProbeSelection");
     if (!baseline) await run("::ngb::OnPage [::ngb::CurrentState] ProbeControl\n::ngb::OnJob [::ngb::CurrentState] ProbeControl");
@@ -254,7 +305,7 @@ export async function scenario(name, fixture, execute, { source, mock = {}, base
         await page.keyboard.press("Escape");
       }
       assert.equal(await picker.inputValue(), provider);
-      if (fixture === "yosys") {
+      if (fixture === "yosys" && !yosysSource) {
         assert.match(await run("dict get [qa_open_core] moduleName"), /core_pipe_large/);
         report.rawCells = Number(await run("dict get [qa_large_preflight] cellCount"));
         assert.ok(report.rawCells > 2000);
@@ -262,7 +313,7 @@ export async function scenario(name, fixture, execute, { source, mock = {}, base
       return start;
     }
     pairToken = new URLSearchParams(new URL(pair).hash.slice(1)).get("ngb");
-    await execute({ open, report, shell, run, page, server, paints, secret, pairToken });
+    await execute({ open, report, shell, run, page, server, paints, secret, pairToken, output });
     report.peakHeapMiB = await page.evaluate(() => window.largeProbe.peak / 2 ** 20);
     assert.ok(report.peakHeapMiB > 0);
     verifyPage();

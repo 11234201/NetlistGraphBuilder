@@ -102,6 +102,35 @@ test("Compare progress, export cancellation, Escape ownership, status and timer 
   f.activity.dispose();
 });
 
+test("provider waits borrow the original pill without taking focus, cancellation or export ownership", () => {
+  const f = fixture();
+  const wait = f.activity.begin({ channel: "background", title: "Shell", operation: "provider.background",
+    detail: "Indexing hierarchy", showWhenIdle: true });
+  const caption = f.primary.querySelector(".activity-caption"), button = f.primary.querySelector("button");
+  assert.equal(caption.textContent, "Shell · Indexing hierarchy");
+  assert.ok(f.primary.classList.has("is-background") && button.hidden && !f.root.hidden);
+  button.dispatchEvent(new Event("click"));
+  assert.equal(f.escape(), false);
+  assert.ok(wait.isCurrent());
+  const analysis = f.activity.begin({ channel: "background", operation: "analysis", title: "Analysis" });
+  assert.equal(caption.textContent, "Shell · Indexing hierarchy");
+  const foreground = f.activity.begin({ title: "Drawing", operation: "view.single" });
+  assert.ok(!button.hidden && !f.primary.classList.has("is-background"));
+  wait.update({ detail: "Preparing timing" });
+  f.advance(3200);
+  assert.equal(caption.textContent, "Drawing · Preparing");
+  const output = f.activity.begin({ title: "SVG", channel: "export", operation: "export.svg" });
+  assert.ok(f.escape() && foreground.signal.aborted && f.primary.hidden && !f.secondary.hidden);
+  assert.ok(f.escape() && output.signal.aborted);
+  assert.equal(caption.textContent, "Shell · Preparing timing");
+  assert.equal(f.primary.querySelector(".activity-elapsed").textContent, "3s");
+  wait.finish();
+  assert.ok(f.root.hidden && !f.timer() && analysis.isCurrent());
+  assert.equal(f.get("activityStatus").textContent, "Analysis · Preparing");
+  f.controller.dispose();
+  f.activity.dispose();
+});
+
 test("large Whole hints track committed Single, Compare and domain counts and clear on a smaller module", () => {
   const state = { fullGraph: { nodes: { length: 14213 } }, compare: { graphs: {}, active: false } };
   let domain = {};

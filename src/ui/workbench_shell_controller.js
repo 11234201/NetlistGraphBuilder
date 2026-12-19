@@ -151,6 +151,15 @@ export function createWorkbenchShell({
     });
   }
   listen(selectionButton, "click", () => setPanelOpen("inspector", true));
+  listen(hierarchyDisclosure, "click", event => {
+    if (drawerPanel !== "navigator" ||
+        !event.target.closest?.('[data-hierarchy-compare="apply"]:enabled')) return;
+    // Keep both side pickers available while choosing. Once applied, expose
+    // the left canvas without changing the saved docked panel preference.
+    drawerPanel = null;
+    render();
+    elements.navigator.toggle?.focus();
+  });
   for (const button of document.querySelectorAll("[data-close-panel]")) {
     listen(button, "click", () => setPanelOpen(button.getAttribute("data-close-panel"), false));
   }

@@ -20,6 +20,9 @@ tools/verify_ngb_handoff.py tools/launcher-options.mjs tools/launcher-state.mjs 
 tools/serve.mjs tools/http_responses.mjs tools/log_retention.mjs tools/provider_proxy.mjs tools/terminal_log.mjs
 tools/serve.py tools/http_responses.py tools/log_retention.py tools/provider_proxy.py tools/terminal_log.py
 tools/workbench_*.mjs tools/workbench_*.py tools/mock_*.mjs
+tools/hierarchy_provider.mjs tools/hierarchy_http.mjs tools/hierarchy_index.mjs tools/large_corpus_provider.mjs
+tools/index_hierarchy.py tools/index_large_corpus.py tools/hierarchy_timing.mjs tools/hierarchy_timing.tcl
+tests/unit/hierarchy_provider.test.js tests/unit/hierarchy_timing.test.js tests/unit/hierarchy_instance_compare.test.js
 tests/e2e/acceptance_diagnostics.mjs tests/e2e/acceptance_diagnostics.py tests/e2e/browser_test_session.mjs
 tests/e2e/native_cmake_e2e.py tests/e2e/native_launcher_e2e.py tests/e2e/native_launcher_tcl.test.tcl
 tests/e2e/ngb_tcl_shell_browser_e2e.mjs tests/e2e/ngb_tcl_shell_e2e.py tests/e2e/selection_events_tcl_e2e.py

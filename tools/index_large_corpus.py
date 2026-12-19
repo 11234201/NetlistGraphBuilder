@@ -67,13 +67,13 @@ def library(paths):
     return directions
 
 
-def index_netlist(db, entry, libs):
+def index_netlist(db, entry, libs, *, directory=False):
     path = Path(entry["path"])
     if digest(path) != entry["sha256"]:
         raise ValueError("Netlist hash mismatch")
-    directions = library(libs)
+    directions = {} if directory else library(libs)
     flat = entry["name"] == "netcard"
-    if not flat and not directions:
+    if not flat and not directory and not directions:
         raise ValueError("Specify the matching Nangate Liberty files with --lib")
     db.executescript("""
         CREATE TABLE modules(name TEXT PRIMARY KEY, leaf_count INTEGER, child_count INTEGER);
@@ -88,6 +88,8 @@ def index_netlist(db, entry, libs):
     owner = None
     with path.open(encoding="utf-8") as stream:
         for line in stream:
+            if not line.lstrip().startswith(("module", "endmodule", "input", "output", "inout")):
+                continue
             match = re.match(r"\s*module\s+([^\s(]+)", line)
             if match:
                 owner = match[1].lstrip("\\")
@@ -133,6 +135,10 @@ def index_netlist(db, entry, libs):
             continue
         elif keyword == "assign":
             skipped["assigns"] += 1
+        elif directory and module and keyword.lstrip("\\") not in names:
+            # Only publish hierarchy cells here. The full pass parses every
+            # leaf and validates its terminals before enabling gate queries.
+            leaves[module] += 1
         else:
             match = instance.fullmatch(stmt)
             if not match or not module:

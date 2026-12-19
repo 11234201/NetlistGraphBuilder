@@ -69,6 +69,13 @@ set before [::ngb::Status $bin $state]
 if {[gui_start] ne $url || [::ngb::Status $bin $state] ne $before} {
     error "Second start did not reuse the original session"
 }
+if {![catch {gui_start -hierarchy other.v -module chip -liberty other.lib} diagnostic options] ||
+    [dict get $options -errorcode] ne {NGB SESSION_RUNNING} ||
+    [dict get $options -ngbdetails operation] ne "shell.hierarchy.start" ||
+    [dict get $options -ngbdetails error message] ne $diagnostic ||
+    [::ngb::Status $bin $state] ne $before} {
+    error "A new input must never silently open the previous hierarchy"
+}
 if {![catch {gui_start -replace 1 -netlist {missing netlist.v}} diagnostic options] ||
     [lindex [dict get $options -errorcode] 0] ne "CHILDSTATUS" ||
     [dict get $options -ngbdetails operation] ne "shell.start" ||
@@ -89,6 +96,75 @@ puts "TCL_VERSION [info patchlevel]"
         self.assertEqual(urls[0], urls[1])
         self.assertNotEqual(urls[1], urls[2])
         self.assertIn("TCL_VERSION ", output)
+
+    def test_desktop_hierarchy_opens_before_directory_and_rolls_back_on_failure(self):
+        # The only opener on PATH is a private stub. The indexer cannot finish
+        # the first scan until it receives this opener's signal through a FIFO.
+        (self.root / "node").symlink_to(shutil.which("node"))
+        os.mkfifo(self.root / "open.pipe")
+        for name in ("xdg-open", "wait_for_open"):
+            script = self.root / name
+            script.write_text("#!" + sys.executable + "\n" + r"""
+import os, signal, sys
+signal.alarm(4)
+pipe = os.path.join(os.environ["TMPDIR"], "open.pipe")
+if os.path.basename(sys.argv[0]) == "xdg-open":
+    assert "NGB_PROVIDER_TOKEN" not in os.environ
+    with open(os.path.join(os.environ["TMPDIR"], "opened"), "a") as log:
+        log.write("opened\n")
+    if "NGB_EXPECT_OPEN" in os.environ:
+        with open(pipe, "w") as channel:
+            channel.write("ready")
+else:
+    if "NGB_EXPECT_OPEN" in os.environ:
+        with open(pipe) as channel:
+            assert channel.read() == "ready"
+    signal.alarm(0)
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""", encoding="utf-8")
+            script.chmod(0o700)
+        self.env.update(PATH=str(self.root), NGB_PYTHON=str(self.root / "wait_for_open"))
+        (self.root / "chip.v").write_text(
+            "module chip();\npart u (.A(a), .Y(z));\nendmodule\n"
+            "module part(A, Y);\ninput A;\noutput Y;\nBUF b (.A(A), .Z(Y));\nendmodule\n", encoding="utf-8")
+        (self.root / "cells.lib").write_text(
+            "cell(BUF) { pin(A) { direction : input; } pin(Z) { direction : output; } }", encoding="utf-8")
+        output = self.run_tcl(r"""
+set bin $::env(NGB_TEST_BINARY)
+set state [file join $::env(TMPDIR) desktop.state]
+set args [list -binary $bin -state $state -headless 0 -module chip -liberty cells.lib]
+set ::env(NGB_EXPECT_OPEN) 1
+if {![catch {::ngb::gui_start {*}$args -hierarchy missing.v} message options] ||
+    [dict get $options -errorcode] ne {NGB hierarchy.index-failed} ||
+    [dict get $options -ngbdetails operation] ne "shell.hierarchy.start" ||
+    [dict get $options -ngbdetails error message] ne $message ||
+    [file exists $state] || [dict size $::ngb::sessions] || [dict size $::ngb::channels] ||
+    [dict size $::ngb::hierarchyOwners] || [dict size $::ngb::hierarchyTokens]} {
+    error "Initial failure left an invalid owner or lost its diagnostics"
+}
+::ngb::gui_start {*}$args -hierarchy chip.v
+if {[dict get [::ngb::HierarchyStatus] phase] ni {directory indexed ready}} {
+    error "gui_start returned before the directory was validated"
+}
+unset ::env(NGB_EXPECT_OPEN)
+set before [::ngb::Status $bin $state]
+if {![catch {::ngb::gui_start {*}$args -replace 1 -hierarchy missing.v} message options] ||
+    [dict get $options -errorcode] ne {NGB hierarchy.index-failed} ||
+    [::ngb::Status $bin $state] ne $before} {
+    error "Invalid replacement displaced the current hierarchy"
+}
+::ngb::gui_stop
+if {[file exists $state]} {error "State remains after gui_stop"}
+""")
+        self.assertEqual(output.count("Open workbench: "), 1)
+        self.assertEqual((self.root / "opened").read_text().splitlines(), ["opened", "opened"])
+        failures = [json.loads(line) for path in (self.root / "logs").glob("hierarchy-provider-*.error.jsonl")
+                    for line in path.read_text().splitlines()]
+        self.assertEqual(len(failures), 2)
+        for failure in failures:
+            self.assertEqual(failure["details"]["operation"], "hierarchy.start")
+            self.assertEqual(failure["details"]["error"]["cause"]["name"], "FileNotFoundError")
+        self.assertFalse(list(self.root.glob("ngb-hierarchy-*")))
 
     def test_tcl_sigkill_cleans_up_native_service(self):
         state = self.root / "abrupt.state"

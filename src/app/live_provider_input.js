@@ -48,7 +48,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       setStatus("Loading live design…");
       const refreshView = refresh ? providerPort?.readRefreshView() : undefined;
       const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal, refreshView,
-        onProgress: ticket.update,
+        onProgress: ticket.update, startup: !refresh,
         context: { documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page,
           sessionId: scope.sessionId || "single:primary", moduleName: scope.moduleName, side: scope.activeSide }, isCurrent: current });
       if (!current()) return;
@@ -56,7 +56,9 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       if (refresh && active && result.info.designId === active.designId && result.info.sourceRevision < active.session.availableRevision())
         throw Object.assign(new Error("The Provider has not made the announced revision available"), { code: "provider.stale-revision" });
       const sameSource = previousDocument?.documentId === result.document.documentId && previousDocument.sourceRevision === result.document.sourceRevision;
+      let session;
       const lazy = result.skeleton && { root: result.info.topModules[0], limits: result.capabilities.limits,
+        moduleAt: (root, path) => session?.hierarchy.moduleAt(root, path),
         cache: createProviderModuleCache(), currentModule: providerPort?.readProviderProjection, logProcess };
       // A refresh computes its candidate before the new source is installed.
       // Give only that unpublished document a temporary, cancellable lease.
@@ -70,7 +72,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       if (sourceDocument?.documentId !== result.document.documentId || sourceDocument.sourceRevision !== result.document.sourceRevision)
         throw Object.assign(new Error("Live design installation was superseded"), { name: "AbortError" });
       const controller = new AbortController(), releases = [];
-      let session, status, removeSource, stopped = false, statusModel = {};
+      let status, removeSource, stopped = false, statusModel = {};
       candidate = { documentId: sourceDocument.documentId, sourceRevision: sourceDocument.sourceRevision, designId: result.info.designId,
         get session() { return session; }, get hierarchy() { return session?.hierarchy; },
         setLoading(loading) { status?.render({ ...statusModel, loading }); },

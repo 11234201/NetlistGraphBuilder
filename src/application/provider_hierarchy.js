@@ -90,7 +90,7 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
         let task;
         try {
           task=activity?.begin({
-            channel:"background",operation:"provider.hierarchy",title:"Hierarchy",phase:"fetching",detail:"Fetching children",
+            channel:"background",showWhenIdle:true,operation:"provider.hierarchy",title:"Hierarchy",phase:"fetching",detail:"Loading child instances",
             signal:controller.signal,context:{...ownerContext,documentRevision:revision,rootModuleName:root}
           });
           task?.signal.addEventListener("abort",abort,{once:true});
@@ -146,5 +146,10 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
       return job.promise;
     }catch(error){if(!disposed&&!cancelled(error))report(error,typeof root==="string"?root:"",Array.isArray(path)?path.filter(part=>typeof part==="string").slice(0,64):[]);return Promise.resolve({status:"failed",error});}
   }
-  return Object.freeze({kind:"provider-hierarchy",read,loadChildren,dispose});
+  // Consult only the authenticated directory of this source. In particular
+  // a display label cannot stand in for the owning definition of a path.
+  function moduleAt(root, path) {
+    return current() ? metadata.get(keyFor(revision, root, path))?.moduleName : undefined;
+  }
+  return Object.freeze({kind:"provider-hierarchy",read,loadChildren,moduleAt,dispose});
 }

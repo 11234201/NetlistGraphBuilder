@@ -155,6 +155,8 @@ Provider 错误：    {code:<下表数字>,message:string≤4096,
 
 参数 `{}`。
 
+首次桌面启动 `gui_start -hierarchy` 时，浏览器可先于目录就绪连接。受管服务等待目录 10 秒仍未就绪时返回 `PROVIDER_BUSY` 和 `retryAfterMs:250`，避免单次 RPC 超过 15 秒。仅在初次打开的能力协商中，客户端按 1 至 1000 ms 的有效退避提示最多重试两次，复用导入活动及其取消信号。每次 busy 保留独立请求编号和警告。显式刷新和其他查询不自动重试。
+
 结果 `{protocol:"ngb-provider/1.0",protocolVersion:"1.0",providerName:string≤256,
 capabilities:string≤256[],readOnly:true,limits:{maxNodes:positiveInteger≤100000,
 maxDepth:positiveInteger≤64,maxResponseBytes:positiveInteger≤33554432}}`。
@@ -311,6 +313,13 @@ slew:finiteNumber?,capacitance:finiteNumber?}`，至少有一个 metric。
 revision 不匹配的旧 overlay 不能静默显示为当前时序：后续 freshness 边界标示 Stale、禁用误导性高亮，
 记录 warning，直到取得同版本快照。
 
+层次网表的后台分析依赖 `providerStateEvents`。分析期间，合法范围的请求返回
+`staRunId="pending"`、空 `records` 和空 `paths`，保留请求的设计、版本、根模块、实例路径与分析上下文。
+此标识保留给等待状态。客户端保留当前视图，收到 `hierarchy.timing` 的 `idle` 后仅重取仍在等待且
+仍可见的范围。就绪事件早于等待响应时补取一次。分析完成后使用真实运行标识，即使请求范围内没有
+受约束的引脚。未绑定实际实例的子模块定义无法代表某次实例化的时序，须沿顶层实例路径查询。
+分析失败后，时序请求返回 `PROVIDER_UNREACHABLE`。
+
 ### 5.7 `design.cancelRequest`
 
 参数 `{requestId:RequestId}`，结果 `{cancelled:boolean}`。同一请求重复取消是安全操作；
@@ -343,8 +352,15 @@ changeSummary 只允许有界计数/类别说明，不能含网表原文或完�
 ```
 
 两类事件共用单调递增的 eventId。状态事件不改变版本，不能清除已见 revision。
-忙态提示只写状态栏。写锁期间无法查询时立即返回 `PROVIDER_BUSY`，保留原画布、时序与选区。
+普通综合 pass 的忙态提示只写状态栏。写锁期间无法查询时立即返回 `PROVIDER_BUSY`，保留原画布、时序与选区。
 支持旧快照读取的来源仍可交付请求版本。提交新版本时单独发送 `revision.changed`，结束后发送 `idle`。
+
+从原始层次网表启动的只读 Provider 在同一版本上分别发送 `operation="hierarchy.index"` 和
+`operation="hierarchy.timing"` 的 `busy` 与 `idle`。两项任务并行执行，未配置约束时仅发送索引状态。
+这些状态仅作用于对应任务，层次目录与 Overview 可以在完整索引和时序就绪前读取。工作台在空闲时借用画布加载框显示后台等待，先显示索引，再显示仍在进行的时序准备。断流、失败、切换版本或释放来源时停止该提示。断流后保留等待中的作用域，以便重连收到就绪事件时重新核对。
+订阅或重连时按事件编号重放各任务当前状态。失败以 `state="idle"` 和带 `.failed` 后缀的操作名
+（`hierarchy.index.failed` 或 `hierarchy.timing.failed`）结束。索引失败会同时阻止依赖它的时序查询，
+时序失败仍可查询已完成的网表索引。客户端记录对应的后台错误并保留可用视图。
 
 ### 5.9 `design.searchObjects`（可选）
 

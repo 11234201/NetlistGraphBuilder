@@ -202,10 +202,19 @@ export function saveCompareWorkspace(state, { pinned = false } = {}) {
 
 export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, restoreNavigation = (value) => {
   Object.assign(state.compare, value);
-}) {
-  const saved = state.compareWorkspaces.get(compareWorkspaceKey(leftModuleName, rightModuleName));
+}, occurrences = null) {
+  // Saved keys identify definitions only. A new explicit instance pair
+  // cannot safely restore another pair's focus, overrides or live timing.
+  const saved = !occurrences && state.compareWorkspaces.get(compareWorkspaceKey(leftModuleName, rightModuleName));
   const fresh = saved || createCompareState(state.compare);
-  state.compare.occurrenceContexts = { ...fresh.occurrenceContexts };
+  state.compare.occurrenceContexts = { ...(occurrences || fresh.occurrenceContexts) };
+  if (occurrences) {
+    for (const side of ["left", "right"]) {
+      if (!state.compare.sideTiming[side]?.providerBinding) continue;
+      state.compare.sideTiming[side] = null;
+      state.compare.sideTimingLabels[side] = null;
+    }
+  }
   state.compare.outputName = fresh.outputName || null;
   state.compare.wholeRequested = fresh.wholeRequested === true;
   state.compare.timingBadgeChoices = {

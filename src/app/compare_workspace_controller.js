@@ -39,7 +39,8 @@ export function createCompareWorkspaceController({ state, elements, services, ac
     createCompareViewActions({
       elements, readCompareSource, renderCompareModuleOptions, renderCompareGraphs, commitSelection, commitExit,
       readCompare: () => state.compare, readModule: () => state.currentModule,
-      readPair: (left, right) => preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace }),
+      readPair: (left, right, occurrencePair) => preparePairCandidate(state, left, right,
+        { createCompareState, restoreCompareWorkspace, occurrencePair }),
       readSingle: () => services.singleViewSession.readState(),
       dispatchSingle: command => services.singleViewSession.dispatch(command),
       dispatchSide: (side, command) => services.compareViewSessions.dispatch(side, command),
@@ -48,7 +49,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
       renderSingle: options => services.renderCurrentModuleGraph(options)
     });
 
-  function commitSelection(left, right) {
+  function commitSelection(left, right, occurrences) {
     cancelCanvasGestures(elements.mount);
     services.workspaceJobs.cancelSession("single:primary");
     // Compare also supersedes a progressive Single DOM render after its job has
@@ -62,8 +63,9 @@ export function createCompareWorkspaceController({ state, elements, services, ac
     state.compare.leftModuleName = left.name;
     state.compare.rightModuleName = right.name;
     for (const side of ["left", "right"]) services.compareViewSessions.ensure(side);
-    if (pairChanged) {
-      restoreCompareWorkspace(state, left.name, right.name, value => services.compareViewSessions.importNavigation(value));
+    if (pairChanged || occurrences) {
+      restoreCompareWorkspace(state, left.name, right.name,
+        value => services.compareViewSessions.importNavigation(value), occurrences);
     }
     services.clearCompareSelection();
     services.updateFocusSelectedControl();

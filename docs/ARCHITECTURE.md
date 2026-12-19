@@ -281,7 +281,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 - **入口与执行** `src/app/main.js` 负责浏览器依赖组装与顶层事件绑定，入口和单职责模块的行数受[架构测试](../tests/unit/architecture-boundaries.test.js)约束。`app/workspace_inputs.js` 组合会话查询与兼容投影，Single 与 Compare 通过 [WorkspaceExecution](../src/application/workspace_execution.js) 调用共享作业调度和展示回调。
 - **活动与取消** [Workbench Activity](../src/application/workbench_activity.js) 管理活动身份、进度和取消信号。前景与导出各自只保留最新操作，两者可以并行。后台分析与层级分页按作用域并行。导入、布局重试及展示可按信号复用上层活动，由创建者结束。Compare 按 A/B 聚合阶段，已结束活动忽略迟到进度。
-- **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作仅在状态栏提示，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。
+- **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作默认在状态栏提示。实时数据等待可用 `showWhenIdle` 在两条均不可见时借用前景浮条，沿用原任务身份和计时，允许指针穿透，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。
 - **候选提交** [ViewTransition](../src/application/view_transition.js) 管理待提交操作。查询预演复用会话命令，不通知会话监听器。视图切换、模块导航、历史恢复和重计算设置在候选图与展示就绪后发布。安装前复核信号、会话修订和请求身份，取消或准备失败时丢弃候选。用户可继续操作已提交画布，历史指针在恢复成功后移动。
 - **解析与计算** Netlist 和 AIG 各有独立解析 Worker，处理 Verilog、Timing、Golden 或 DOT、BLIF、Level 输入，按需构建搜索索引。[工作区运行时](../src/domains/netlist/workspace_compute_runtime.js)为 Single、Compare A/B 分开复用 Worker。各自按文档和源修订复用 IR 与有界缓存，完成图提取、投影、测量、布局、路由与 Scene 数据编译。取消在途计算或发生错误会释放对应 Worker。主线程分批保护返回的快照，恢复 Scene 接口并负责 DOM 与交互。
 - **工作区结果回传** [计算 Worker](../src/domains/netlist/workspace_compute_worker.js) 根据边和导线标识符的文本量选择整包或[分批传输](../src/foundation/worker_reply_chunks.js)。小结果遇到 `DataCloneError` 时也可转为分批。每个请求独立维护对象引用和字符串表，仅转移本次 Scene 独占的空间索引缓冲区。主线程按请求 ID 和序号逐批接收，处理完一批再索取下一批。完整重组后才保护快照并恢复 Scene，取消或失败时丢弃未完成的结果。

@@ -5,7 +5,7 @@ import { createModuleHierarchyController } from "../ui/module_hierarchy_controll
 
 import { createSchematicSelectionController } from "../ui/schematic_selection_controller.js";
 
-export function createCanvasControls({ elements, readHierarchy, readCurrentModule, readOccurrence, selectModule,
+export function createCanvasControls({ elements, readHierarchy, readCurrentModule, readOccurrence, selectModule, applyCompareSelection,
   handleSingleNodeSelection, handleSingleNetSelection, readSpacing, commitLayoutSpacing, readTimingPolicy,
   commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory, reportHierarchyFailure }) {
   const moduleHierarchyController = createModuleHierarchyController({
@@ -15,7 +15,8 @@ export function createCanvasControls({ elements, readHierarchy, readCurrentModul
     getHierarchy: readHierarchy,
     getCurrentModuleName: readCurrentModule,
     getCurrentOccurrenceContext: readOccurrence,
-    navigate: selectModule, reportFailure: reportHierarchyFailure
+    navigate: selectModule, reportFailure: reportHierarchyFailure,
+    compareInstances: occurrencePair => applyCompareSelection({ occurrencePair })
   });
   const schematicSelectionController = createSchematicSelectionController({
     container: elements.mount,

@@ -19,7 +19,10 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
     const timingLabel = source.pinned ? `rev ${source.scope.sourceRevision}${compare.sideTiming?.[side] ? " timing" : " · no timing"}` : compare.sideTiming?.[side]
       ? (compare.sideTimingLabels?.[side] || "timing override")
       : null;
-    const base = `${side === "left" ? "A" : "B"} · ${module?.displayName || module?.name || side}`;
+    const occurrence = compare.occurrenceContexts?.[side];
+    const location = occurrence?.occurrencePath?.length
+      ? " @ " + [occurrence.rootModuleName, ...occurrence.occurrencePath].join(" / ") : "";
+    const base = `${side === "left" ? "A" : "B"} · ${module?.displayName || module?.name || side}${location}`;
     const label = timingLabel ? `${base} · ${timingLabel}` : base;
     const rawDetail = module?.name && module.name !== module.displayName ? `${base}\n${module.name}` : base;
     header.title = timingLabel ? `${rawDetail}\nTiming (${side === "left" ? "A" : "B"}): ${timingLabel}` : rawDetail;
