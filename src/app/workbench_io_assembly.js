@@ -1,5 +1,7 @@
 import { comparePathSnapshot } from "./sessionState.js";
+import { restoreSessionSelection } from "./session_view_restore.js";
 import { canPersistCanvasView } from "../ui/canvas_gesture_lifecycle.js";
+import { showSessionSaveNotice } from "../ui/session_save_notice.js";
 import { writeTimingLog } from "./timing_match_log.js";
 import { createProviderTimingCommands } from "./provider_timing_commands.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
@@ -20,6 +22,10 @@ export function createIoAssembly({ state, services, actions, getElements, routeA
   };
   const capabilities = {
     "input": { validateSavedPath, activity,
+      restoreSelection: (saved, graph) => restoreSessionSelection(saved, {
+        graph, document: state.document, sourceIdentity: state.sourceIdentity, occurrence: state.occurrenceContext,
+        setSelectedNode: actions.setSelectedNode, setSelectedNet: actions.setSelectedNet, logProcess: services.logProcess
+      }),
       readPair: (left, right) => preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace }),
       compareSideActions: {
         setCompareSideTiming: (side, timing, label, opts) => actions.setCompareSideTiming(side, timing, label, opts),
@@ -43,7 +49,8 @@ export function createIoAssembly({ state, services, actions, getElements, routeA
       }
       return actions.restoreViewHistoryEntry({ ...entry, compare: { ...compare, showPath } }, undefined, { archive: true });
     } },
-    "session-persistence": { readComparePath: () => comparePathSnapshot(state),
+    "session-persistence": { readComparePath: () => comparePathSnapshot(state), readSingleSelection: () => readSelection(),
+      showSaveNotice: (failure, retry) => showSessionSaveNotice(getElements().status?.ownerDocument, failure, retry),
       canPersist: () => canPersistCanvasView(getElements().canvas)
     },
     "cell-config": {

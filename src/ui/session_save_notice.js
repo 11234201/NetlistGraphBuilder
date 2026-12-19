@@ -1,0 +1,23 @@
+// Keep this warning separate from transient navigation and render messages.
+export function showSessionSaveNotice(document, failure, retry) {
+  const notice = document?.getElementById("sessionSaveNotice");
+  if (!notice) return;
+  notice.hidden = !failure;
+  notice.querySelector("button").onclick = failure ? retry : null;
+  if (!failure) return;
+  const warning = failure.marked ? "Refreshing will lose the latest changes." : "Refreshing may reopen an older design.";
+  notice.querySelector("span").textContent = `Unsaved · ${(failure.name || "Netlist").slice(0, 120)}. ${warning}`;
+}
+
+export function choosePreviousSession(document, unsavedName, previousName) {
+  const dialog = document?.getElementById("sessionRecovery");
+  if (!dialog) return false;
+  document.getElementById("sessionUnsavedName").textContent = unsavedName
+    ? `This tab could not save the latest changes to ${unsavedName}.`
+    : "This tab could not save the latest changes.";
+  document.getElementById("sessionPreviousName").textContent = `Last saved copy · ${previousName || "Netlist"}`;
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "previous"), { once: true });
+    dialog.showModal();
+  });
+}

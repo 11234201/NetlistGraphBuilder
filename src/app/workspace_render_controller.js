@@ -77,10 +77,16 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     workspaceOptions.onSceneFailure = error => sceneFailures.add(error);
     let navigationCommitted = false;
     let camera, committed = false;
+    const cameraOwner = view || (navigation?.viewportData && navigation);
+    // Pin navigation changes the session during commit. Publish its new frame
+    // after selectModule resets the previous camera and before centering a pin.
+    const commitCamera = () => {
+      if (camera) services.singleViewSession.dispatch({ type: "viewport.set", ...camera, recordHistory: false });
+    };
     const transition = view && createViewTransition({ signal: options.signal, isCurrent: view.isCurrent,
       commit(value) {
         view.commit(value);
-        if (camera) services.singleViewSession.dispatch({ type: "viewport.set", ...camera, recordHistory: false });
+        commitCamera();
         committed = true;
       } });
     const isCurrentSingleRequest = () => request.isCurrent() &&
@@ -92,17 +98,19 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       provider: layoutProvider,
       onProgress: options.onProgress,
       signal: options.signal,
-      preparePresentation: (staged || presentation) && (([result]) => (presentation?.stage || prepareWorkspaceCandidate)(
-        [{ target: elements.mount, workspace: result.artifact.value,
-          // A Fit or restored camera has no document identity. Use the job's
-          // target session and the module actually queried, even across a pin.
-          context: { view: "single", unitId, sessionId: result.context?.sessionId,
-            documentId: result.context?.documentId, documentRevision: result.context?.sourceRevision },
-          ...(view && { viewportData: view.viewportData, viewportRect: view.viewportRect,
-            onViewport: (viewport, viewportFrame) => { camera = { viewport, viewportFrame }; } }) }],
-        () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
-        { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress,
-          context: { requestId, jobId: jobContext?.jobId } })),
+      preparePresentation: (staged || presentation) && (([result]) => {
+        return (presentation?.stage || prepareWorkspaceCandidate)(
+          [{ target: elements.mount, workspace: result.artifact.value,
+            // A Fit or restored camera has no document identity. Use the job's
+            // target session and the module actually queried, even across a pin.
+            context: { view: "single", unitId, sessionId: result.context?.sessionId,
+              documentId: result.context?.documentId, documentRevision: result.context?.sourceRevision },
+            ...(cameraOwner && { viewportData: cameraOwner.viewportData, viewportRect: cameraOwner.viewportRect,
+              onViewport: (viewport, viewportFrame) => { camera = { viewport, viewportFrame }; } }) }],
+          () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
+          { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress,
+            context: { requestId, jobId: jobContext?.jobId } });
+      }),
       tasks: [{
         beginComputation: () => view?.importSession?.("single") || services.singleViewSession.beginComputation(),
         kind: "single-workspace",
@@ -133,6 +141,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         candidate?.commit();
         if (navigation) {
           navigation.commit(value);
+          if (!view) commitCamera();
           navigationCommitted = true;
         }
         options.onWorkspaceCommit?.(value, { requestId, jobId: result.context?.jobId, sessionId: result.context?.sessionId });

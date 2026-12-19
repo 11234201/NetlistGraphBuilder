@@ -12,9 +12,8 @@ import { createWorkbenchUi, createWorkbenchProcessLog } from "./workbench_ui_boo
 import { createCanvasControls } from "./workbench_canvas_controls.js";
 
 import { createBrowserDownload } from "../platform/browser_download.js";
-import { createAppState, hasLoadedDesignSource } from "./appState.js";
+import { createAppState } from "./appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../layout/layoutPolicy.js";
-import { createSessionSnapshot } from "./sessionState.js";
 import { initializeWorkbench } from "./workbench_startup.js";
 import { createDomainWorkbench } from "./domain_workbench.js";
 
@@ -108,7 +107,7 @@ const workbenchUi = createWorkbenchUi({
 initializeWorkbench({
   windowTarget: window, logProcess,
   setCellConfig: (bundle) => { state.cellConfig = bundle; },
-  getSessionSnapshot: () => hasLoadedDesignSource(state) ? createSessionSnapshot(state) : null,
+  getSessionSnapshot: actions.getSessionSnapshot,
   applySessionPreferences: actions.applySessionPreferences,
   renderLayoutProviderOptions: actions.renderLayoutProviderOptions,
   initializeDomain: domainWorkbench.initialize,

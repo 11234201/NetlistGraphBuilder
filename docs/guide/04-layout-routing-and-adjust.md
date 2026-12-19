@@ -132,13 +132,17 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 
 | 数据类型 | 存储位置 | 刷新标签页 | 关闭标签页 | 说明 |
 | --- | --- | --- | --- | --- |
-| 网表会话（网表、模块、Focused roots/深度、布局引擎/间距/符号、连接模式、视口、不布线 net） | `sessionStorage` | 自动恢复 | 自动清理 | 仅限当前标签页、当前站点地址；Single 与 Compare 的连接模式分别保存 |
+| 网表会话（网表、模块、Focused roots/深度、布局引擎/间距/符号、连接模式、视口、Single 选区、不布线 net） | `sessionStorage` | 自动恢复 | 自动清理 | 仅限当前标签页、当前站点地址；Single 与 Compare 的连接模式分别保存 |
 | AIG 会话（同页多份 AIG、各图 Level 附件、活动图、Focused、高亮开关、视口） | `sessionStorage` | 自动恢复 | 自动清理 | 超出配额时清除旧存档防止误恢复 |
 | `Cell Config` 类型定义 | `localStorage` | 保留 | 保留 | 跨网表生效，可 JSON 导入导出 |
 | 工作台界面偏好（面板开关、宽度、最近页签） | `localStorage` | 保留 | 保留 | 按浏览器与站点地址（含端口）保存 |
 | Liberty `.lib` 库 | 页面内存 | **需重新加载** | 清除 | 不写入 `sessionStorage` 或 Golden |
 
 刷新通常先恢复 Single 画布；重新进入 Compare 时继续使用保存的 Compare 连接模式。需要跨标签页或跨机器保留手工位置、尺寸与实例覆盖时，使用 `Save Golden` 导出文件。
+
+刷新后，Single 会在原视口恢复选中的单元、端口、引脚、线网或总线位段。若原对象已不在当前视图中，画布保留原视口并清空选区。可在 Log 查看 `Saved selection could not be restored` 警告。
+
+**状态栏出现 Unsaved 时，请先保留当前标签页和原始网表。** 可点击 `Retry save` 重试，保存成功后提示消失。如果刷新时浏览器仍有上次成功的副本和本次失败标记，工作台会列出存档名称。选择 `Restore older copy` 打开旧副本，或选择 `Start empty` 后自行打开原文件。即使新旧文件同名，旧副本也可能缺少最新修改。若浏览器连失败标记都无法写入，状态栏会提示刷新可能打开旧设计。
 
 新会话同样明确保存实际 topPadding，避免旧工作区的 160/800 在刷新后被新默认 0 覆盖。新设计替换后的会话保存 0；追加、Reset 或 Focused/Compare 操作后保存仍在使用的值。旧留白兼容不改变 Debug 门禁，也不授予编辑能力。
 

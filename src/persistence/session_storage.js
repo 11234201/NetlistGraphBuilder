@@ -2,26 +2,48 @@ import { decodeSessionSnapshot, encodeSessionSnapshot } from "./session_codec.js
 
 export const SESSION_STATE_KEY = "netlistGraphBuilder.session.v2";
 export const LEGACY_SESSION_STATE_KEY = "netlistGraphBuilder.session.v1";
+export const UNSAVED_SESSION_KEY = "netlistGraphBuilder.session.unsaved";
+
+// The last good snapshot stays intact. Even a same-name replacement must not
+// make either that snapshot or a v1 fallback look like the latest session.
+export function markSessionUnsaved(error, fileName, storage) {
+  try {
+    const target = arguments.length > 2 ? storage : globalThis.sessionStorage;
+    const name = typeof fileName === "string" ? fileName.slice(0, 120) : "";
+    try { target.setItem(UNSAVED_SESSION_KEY, "!" + name); }
+    catch { target.setItem(UNSAVED_SESSION_KEY, "!"); }
+    return { ok: false, error, marked: true };
+  } catch {
+    // Storage can be completely disabled. Keep the original failure for Log.
+    return { ok: false, error, marked: false };
+  }
+}
 
 export function loadSessionStateResult(storage) {
   try {
     const target = arguments.length > 0 ? storage : globalThis.sessionStorage;
     if (!target || typeof target.getItem !== "function") throw new Error("Session storage is unavailable");
     const encoded = target.getItem(SESSION_STATE_KEY) || target.getItem(LEGACY_SESSION_STATE_KEY);
-    return { ok: true, value: encoded ? decodeSessionSnapshot(encoded) : null };
+    const value = encoded ? decodeSessionSnapshot(encoded) : null;
+    const marker = value && target.getItem(UNSAVED_SESSION_KEY);
+    if (marker?.startsWith("!")) return { ok: true, value: null, previous: value, unsavedName: marker.slice(1) };
+    return { ok: true, value };
   } catch (error) {
     return { ok: false, value: null, error };
   }
 }
 
 export function saveSessionStateResult(snapshot, storage) {
+  let target;
   try {
-    const target = arguments.length > 1 ? storage : globalThis.sessionStorage;
+    target = arguments.length > 1 ? storage : globalThis.sessionStorage;
     if (!target || typeof target.setItem !== "function") throw new Error("Session storage is unavailable");
     target.setItem(SESSION_STATE_KEY, encodeSessionSnapshot(snapshot));
+    if (target.removeItem) target.removeItem(UNSAVED_SESSION_KEY);
+    else if (target.getItem?.(UNSAVED_SESSION_KEY)?.startsWith("!")) target.setItem(UNSAVED_SESSION_KEY, "");
     return { ok: true };
   } catch (error) {
-    return { ok: false, error };
+    return markSessionUnsaved(error, snapshot?.sourceLabel, target);
   }
 }
 

@@ -2336,8 +2336,12 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #statusBar { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-bar button { border: 0; background: transparent; color: var(--ui-muted); height: 24px; padding: 0 5px; white-space: nowrap; cursor: pointer; font-size: 11px; }
 .status-bar button[aria-expanded=true] { color: var(--ui-accent); background: var(--ui-accent-soft); }
-.app-shell:has(.live-provider-status:not([hidden])) { --status-row-height: minmax(24px, auto); }
-.status-bar:has(.live-provider-status:not([hidden])) { flex-wrap: wrap; }
+.app-shell:has(:is(.live-provider-status, #sessionSaveNotice):not([hidden])) { --status-row-height: minmax(24px, auto); }
+.status-bar:has(:is(.live-provider-status, #sessionSaveNotice):not([hidden])) { flex-wrap: wrap; }
+.status-bar:has(#sessionSaveNotice:not([hidden])) { row-gap: 0; }
+#sessionSaveNotice { flex: 1 0 100%; min-width: 0; color: #92400e; background: #fffbeb; }
+#sessionSaveNotice button { color: inherit; text-decoration: underline; font-weight: 600; }
+#sessionSaveNotice, #sessionRecoveryDetails { overflow-wrap: anywhere; }
 .live-provider-status { order: 1; flex: 1 0 100%; min-width: 0; padding-block: 4px; line-height: 18px; border-top: 1px solid var(--ui-border); }
 .live-provider-timing, .live-provider-error { color: #92400e; overflow-wrap: anywhere; }
 .provider-snapshot-panel { width: min(610px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); color: var(--text); box-shadow: 0 16px 60px #14233440; }

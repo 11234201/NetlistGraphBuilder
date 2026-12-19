@@ -21,7 +21,8 @@ import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, 
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createInputController({ state, elements, services, activity, readPair, restoreComparePath, validateSavedPath, compareSideActions = null }) {
+export function createInputController({ state, elements, services, activity, readPair, restoreComparePath, restoreSelection,
+  validateSavedPath, compareSideActions = null }) {
   async function initializeApplication(session) {
     const request = services.importRequests.begin({ operation: "import.startup", title: "Opening workspace" });
     let restoringSession = false;
@@ -283,6 +284,7 @@ export function createInputController({ state, elements, services, activity, rea
           signal, viewCandidate,
           readyMessage,
           onRendered: (graph) => {
+            if (archiveRestore && restore?.selectedObjectRef) restoreSelection?.(restore, graph);
             services.recordViewHistory({ label: "Open document" });
             restore?.onRendered?.(graph);
             resolve(graph);

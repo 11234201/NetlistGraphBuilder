@@ -43,6 +43,28 @@ test("persistence reports a failure once, recovers, then reports a later failure
   assert.deepEqual(events, [failure, "recovered", failure]);
 });
 
+test("persistence coalesces repeated failures only within the current scope", () => {
+  const events = [], failure = new Error("quota");
+  let scope = "first", failing = true;
+  const persistence = createDebouncedPersistence({
+    readSnapshot: () => ({}),
+    save: () => failing ? { ok: false, error: failure } : { ok: true },
+    readFailureScope() {
+      if (!scope) throw new Error("missing scope");
+      return scope;
+    },
+    onFailure(error) { assert.strictEqual(error, failure); events.push(scope); },
+    onRecovered: () => events.push("recovered")
+  });
+  for (scope of ["first", "first", "second", "second", null, null]) {
+    assert.strictEqual(persistence.flush().error, failure);
+  }
+  failing = false;
+  persistence.flush();
+  persistence.flush();
+  assert.deepEqual(events, ["first", "second", null, "recovered"]);
+});
+
 test("a pending save waits across a following gesture without reading its preview", () => {
   const pending = new Map(), saved = [];
   let next = 0, busy = false, revision = 1, reads = 0;

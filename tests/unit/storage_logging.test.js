@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadSessionStateResult, saveSessionStateResult } from "../../src/persistence/session_storage.js";
+import { loadSessionStateResult, saveSessionStateResult, SESSION_STATE_KEY, LEGACY_SESSION_STATE_KEY,
+  UNSAVED_SESSION_KEY } from "../../src/persistence/session_storage.js";
 import { loadStoredCellConfigResult, saveStoredCellConfig } from "../../src/persistence/cell_config_storage.js";
 import { createEmptyCellConfig } from "../../src/infer/cellConfig.js";
 import { restoreWorkbenchStorage } from "../../src/app/workbench_storage.js";
+import { initializeWorkbench } from "../../src/app/workbench_startup.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
 function installGlobal(t, name, descriptor) {
@@ -74,6 +76,103 @@ function boot(t, { sessionStorage, localStorage, snapshot = null }) {
   });
   return { log, restored, cellConfig, unload: () => listeners.get("beforeunload")() };
 }
+
+function tabStorage() {
+  const records = new Map([["other", "unrelated preferences"]]);
+  const quota = new DOMException("Full", "QuotaExceededError");
+  return { quota, records, full: false, markerBudget: Infinity,
+    getItem: key => records.get(key) ?? null,
+    setItem(key, value) {
+      if (this.full && key === SESSION_STATE_KEY || key === UNSAVED_SESSION_KEY && value.length > this.markerBudget) throw quota;
+      records.set(key, value);
+    },
+    removeItem: key => records.delete(key)
+  };
+}
+
+test("failed saves block both v2 and legacy automatic restore until a successful write, even for same-name replacements", () => {
+  for (const legacy of [false, true]) {
+    const tab = tabStorage();
+    const first = { sourceLabel: "same.v", moduleName: "before", source: "module before; endmodule" };
+    const next = { sourceLabel: "same.v", moduleName: "after", source: "module after; endmodule" };
+    tab.setItem(LEGACY_SESSION_STATE_KEY, JSON.stringify({ version: 1, ...first }));
+    if (!legacy) assert.ok(saveSessionStateResult(first, tab).ok);
+    tab.full = true;
+    const failed = saveSessionStateResult(next, tab);
+    assert.equal(failed.marked, true);
+    assert.strictEqual(failed.error, tab.quota);
+    const result = loadSessionStateResult(tab);
+    assert.equal(result.value, null);
+    assert.equal(result.previous.moduleName, "before");
+    assert.equal(result.unsavedName, "same.v");
+    tab.full = false;
+    assert.ok(saveSessionStateResult(next, tab).ok);
+    assert.equal(loadSessionStateResult(tab).value.moduleName, "after");
+    assert.equal(tab.getItem(UNSAVED_SESSION_KEY), null);
+    assert.equal(tab.getItem("other"), "unrelated preferences");
+  }
+});
+
+test("a tiny marker works when a file name will not fit and a completely blocked marker keeps the original exception", () => {
+  const tab = tabStorage();
+  saveSessionStateResult({ sourceLabel: "small.v" }, tab);
+  tab.full = true;
+  tab.markerBudget = 1;
+  assert.ok(saveSessionStateResult({ sourceLabel: "large.v" }, tab).marked);
+  assert.equal(loadSessionStateResult(tab).unsavedName, "");
+  assert.equal(loadSessionStateResult(tab).value, null);
+  tab.markerBudget = 0;
+  tab.removeItem(UNSAVED_SESSION_KEY);
+  const result = saveSessionStateResult({ sourceLabel: "large.v" }, tab);
+  assert.equal(result.marked, false);
+  assert.strictEqual(result.error, tab.quota);
+  assert.equal(loadSessionStateResult(tab).value.sourceLabel, "small.v");
+});
+
+test("unload retry clears an earlier failure and a broken snapshot blocks stale restore without leaking its data", t => {
+  const tab = tabStorage();
+  saveSessionStateResult({ sourceLabel: "small.v" }, tab);
+  tab.full = true;
+  saveSessionStateResult({ sourceLabel: "large.v" }, tab);
+  const original = new Error("snapshot error");
+  let broken = false;
+  const { restored, unload, log } = boot(t, { sessionStorage: tab, localStorage: { getItem: () => null },
+    snapshot() {
+      if (broken) throw original;
+      return { sourceLabel: "large.v", source: "not-for-log" };
+    } });
+  assert.equal(restored, null);
+  tab.full = false;
+  unload();
+  assert.equal(loadSessionStateResult(tab).value.sourceLabel, "large.v");
+  broken = true;
+  unload();
+  assert.equal(loadSessionStateResult(tab).value, null);
+  assert.equal(log.entries()[0].details.error.stack, original.stack);
+  assert.doesNotMatch(log.toJsonLines(), /not-for-log/);
+});
+
+test("a previous session never supplies preferences or a netlist to explicit startup, Provider or AIG", async t => {
+  const tab = tabStorage();
+  saveSessionStateResult({ sourceLabel: "old.v" }, tab);
+  tab.full = true;
+  saveSessionStateResult({ sourceLabel: "new.v" }, tab);
+  installGlobal(t, "sessionStorage", { value: tab });
+  installGlobal(t, "localStorage", { value: { getItem: () => null } });
+  for (const search of ["?provider=1", "?startup=1", ""]) {
+    const started = [], preferences = [];
+    await initializeWorkbench({
+      windowTarget: { location: { search }, addEventListener() {} }, setCellConfig() {},
+      applySessionPreferences: value => preferences.push(value),
+      initializeDomain: fallback => search ? fallback() : started.push("aig"),
+      initializeApplication: session => started.push(session),
+      renderLayoutProviderOptions() {}, updateCalibrationControls() {}
+    });
+    assert.deepEqual(preferences, [null]);
+    assert.deepEqual(started, search ? [null] : ["aig"]);
+    assert.equal(loadSessionStateResult(tab).previous.sourceLabel, "old.v");
+  }
+});
 
 test("bootstrap logs corrupt stored data and still starts with safe defaults", (t) => {
   let writes = 0;

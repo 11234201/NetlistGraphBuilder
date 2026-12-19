@@ -177,6 +177,8 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。Hub 保持旧布局 ID，另以驱动节点与布线组派生稳定 `ref.localId`，并继承来源 occurrence；ObjectRef 与 Compare 查询使用该身份区分同网多驱动，Single 从显示图投影选区。共享导航边界在投影消失时清除选区，避免布局 ID 被其它 hub 复用后误选。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
+- 网表 Session v2 的可选 `selectedObjectRef` 保存 Single 的逻辑选区。自动保存和离开页面共用快照入口。`session_view_restore.js` 在画布安装后校验来源指纹、文档、模块、实例路径和实际对象，再通过现有选区命令同步高亮和 Inspector。恢复沿用已有相机，不追加视图历史。失效引用记录 `session.selection-unavailable` 警告，其余内容继续恢复。
+- `src/persistence/session_storage.js` 在保存失败时尽量写入轻量标记，保留旧 v2 或 v1 快照。带标记的副本不会自动恢复，常规网表启动时由用户明确选择是否打开。后续保存成功才解除标记。若浏览器禁止写入标记，当前页会持续提示误恢复风险。
 
 #### AnchorLayered 产品路径（2026-10-15）
 

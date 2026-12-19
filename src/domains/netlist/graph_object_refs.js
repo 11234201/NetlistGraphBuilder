@@ -151,17 +151,25 @@ function lookupNodes(graph, kind, name, occurrencePath) {
     return byId.length ? byId : hubs.filter(node => !node.ref?.localId && node.ref?.name === name);
   }
   const accepts = nodeKind => kind === "port" ? ["input", "output"].includes(nodeKind) : nodeKind === kind;
-  const exact = graph.nodes.filter(node => accepts(node.kind) && (
-    ((node.ref?.instance || node.ref?.name || node.ref?.localId || node.label || node.id) === name || node.id === name) &&
-      occurrenceMatches(node.ref?.occurrencePath, occurrencePath) ||
-    (node.logicalPorts || []).some(member => accepts(member.kind) && member.name === name &&
-      occurrenceMatches(member.occurrencePath, occurrencePath))
-  ));
-  if (exact.length || !["port", "input", "output"].includes(kind)) return exact;
+  // An escaped declaration can spell another node's display ID. Keep
+  // legacy ID lookup as a fallback, never as another selected declaration.
+  const legacy = [];
+  const exact = graph.nodes.filter(node => {
+    if (!accepts(node.kind)) return false;
+    if (occurrenceMatches(node.ref?.occurrencePath, occurrencePath)) {
+      if ((node.ref?.instance || node.ref?.name || node.ref?.localId || node.label || node.id) === name) return true;
+      if (node.id === name) legacy.push(node);
+    }
+    return (node.logicalPorts || []).some(member => accepts(member.kind) && member.name === name &&
+      occurrenceMatches(member.occurrencePath, occurrencePath));
+  });
+  if (exact.length) return exact;
+  if (!["port", "input", "output"].includes(kind)) return legacy;
   // A declaration is represented by several real bit ports in bits mode.
   // The parentName field is source evidence, never a parsed display label.
-  return graph.nodes.filter(node => accepts(node.kind) && node.ref?.parentName === name &&
+  const bits = graph.nodes.filter(node => accepts(node.kind) && node.ref?.parentName === name &&
     occurrenceMatches(node.ref?.occurrencePath, occurrencePath)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return bits.length ? bits : legacy;
 }
 
 function providerNodeMatches(node, kind, name, occurrencePath, unitId) {

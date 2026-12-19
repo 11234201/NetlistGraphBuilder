@@ -2,10 +2,11 @@
 // readSnapshot runs at flush time so a burst saves the latest committed view.
 export function createDebouncedPersistence({
   readSnapshot, save, onFailure = () => {}, onRecovered = () => {},
+  readFailureScope = () => null,
   delayMs = 150, schedule = setTimeout, cancel = clearTimeout, canFlush = () => true
 }) {
   let timer = null;
-  let failed = false;
+  let lastFailure = null;
 
   function flushWhenIdle() {
     timer = null;
@@ -22,11 +23,15 @@ export function createDebouncedPersistence({
     try { result = save(readSnapshot()); }
     catch (error) { result = { ok: false, error }; }
     if (result.ok) {
-      const recovered = failed;
-      failed = false;
+      const recovered = lastFailure !== null;
+      lastFailure = null;
       if (recovered) onRecovered();
-    } else if (!failed) {
-      failed = true;
+    } else {
+      let scope;
+      try { scope = readFailureScope(); }
+      catch { /* Missing diagnostic context must not mask the save error. */ }
+      if (lastFailure && lastFailure.scope === scope) return result;
+      lastFailure = { scope };
       onFailure(result.error);
     }
     return result;

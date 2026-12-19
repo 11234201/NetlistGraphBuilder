@@ -1,6 +1,7 @@
 import { chooseOccurrence } from "../ui/occurrence_choice_panel.js";
 import { createPinHierarchyNavigation } from "./pin_hierarchy_navigation.js";
 import { confirmPinHierarchyWorkspace, selectPinHierarchyTarget } from "./pin_hierarchy_workspace.js";
+import { fitViewport } from "./view_query_candidate.js";
 
 export function attachPinHierarchyNavigation({ readContext, readDestination, readDocumentElement, services, actions }) {
   function openTarget(target, side, isCurrent, label, captureJob) {
@@ -37,7 +38,7 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
         ...callbacks, onRendered: complete,
         prepareWorkspace: value => confirmPinHierarchyWorkspace(value, target),
         navigationCandidate: {
-          isCurrent,
+          isCurrent, viewportData: fitViewport,
           prepareInput(previous) {
             return { ...previous, ...workspace, module,
               occurrenceRootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath,

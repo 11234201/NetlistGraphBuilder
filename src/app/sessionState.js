@@ -3,7 +3,7 @@ import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { normalizeFocusedRootNodeIds as normalizePolicyRoots } from "./focusedViewPolicy.js";
 export { SESSION_STATE_KEY, LEGACY_SESSION_STATE_KEY, loadSessionState, saveSessionState } from "../persistence/session_storage.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
-import { isObjectRef } from "../contracts/object_ref.js";
+import { createObjectRef, isObjectRef } from "../contracts/object_ref.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../layout/providerDefaults.js";
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
@@ -49,7 +49,7 @@ export function comparePathSnapshot(state) {
   return archiveComparePathCameraFrames(createViewHistoryEntry(state, { kind: "compare" }));
 }
 
-export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(state)) {
+export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(state), selectedObjectRef = null) {
   const focusedRootNodeIds = normalizeFocusedRootNodeIds(
     state.focusedRootNodeIds,
     state.coneRootNodeId
@@ -66,6 +66,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     sourceLabel: state.currentSourceLabel,
     ...(state.sourceFiles?.length > 1 ? { sourceFiles: state.sourceFiles.map(({ name, text }) => ({ name, text })) } : {}),
     moduleName: state.currentModule?.name || null,
+    ...(selectedObjectRef && { selectedObjectRef: createObjectRef(selectedObjectRef) }),
     compareSync: normalizeCompareSyncSettings(state.compare),
     ...(compareEntry ? { comparePathView: archiveComparePathCameraFrames(compareEntry) } : {}),
     showPath: state.showPath, occurrenceContext: state.occurrenceContext,

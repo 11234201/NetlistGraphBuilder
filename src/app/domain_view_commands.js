@@ -6,7 +6,8 @@ import { aigSearchWindow } from "../domains/aig/aig_query.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
 import { isSearchTargetInPath } from "./searchLocatePolicy.js";
 
-const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "round", "signed", "isPromise", "getCurrentLayoutProvider"]);
+const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "round", "signed", "isPromise",
+  "getCurrentLayoutProvider", "getSessionSnapshot"]);
 
 export function createDomainViewCommands({ readWorkspace, readRequest, readAnalysisSelection, netlistSearchGraph,
   canvas, mount, sessions, session, persist, collection, leave, focused, select, focusSelection,
