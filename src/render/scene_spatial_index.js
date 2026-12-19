@@ -8,6 +8,8 @@ const HIT_PRIORITY = [0, 1, 2, 2, 3];
 const KIND_STRIDE = 8;
 const NODE_GEOMETRY = 1, WIRE_GEOMETRY = 2, ALL_GEOMETRY = NODE_GEOMETRY | WIRE_GEOMETRY;
 const MAX_STANDARD_GRID_COORDINATE = CELL_SIZE * (Number.MAX_SAFE_INTEGER / 2);
+const MAX_INTERIOR_CELL = Math.floor(Number.MAX_SAFE_INTEGER / CELL_SIZE);
+const INTERIOR_INSET = 3;
 const indexByScene = new WeakMap();
 const geometryByIndex = new WeakMap();
 
@@ -113,10 +115,11 @@ export function prepareAdjustedSceneSpatialIndex(previousScene, scene) {
 function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
   const { grids, sceneBox, base } = geometry;
   const levels = [...grids.values()].flatMap(rows => [...rows.values()]);
+  const recordStride = KIND_STRIDE * base.slotStride;
   let fullViewport, availableMarks;
 
   function recordIndex(record, kind) {
-    if (!positions) return typeof record === "number" ? Math.floor(record / (KIND_STRIDE * base.slotStride)) : record.index;
+    if (!positions) return typeof record === "number" ? Math.floor(record / recordStride) : record.index;
     const id = itemIdentity(base, record, kind);
     return (kind === WIRE ? positions.wires : positions.nodes).get(id);
   }
@@ -130,15 +133,24 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
       const lastColumn = Math.floor((box.right * scaleX + halfWidth) / CELL_SIZE);
       const firstRow = Math.floor((box.top * scaleY - halfHeight) / CELL_SIZE);
       const lastRow = Math.floor((box.bottom * scaleY + halfHeight) / CELL_SIZE);
+      // Candidate cells already include the level's maximum half extents.
+      // Skip the boundary cell, one cell for both half extents and one for
+      // rounding. Then even the union of a segment and a distant label fits
+      // inside the viewport. Extreme coordinates and all hits stay exact.
+      const interior = category === ALL_GEOMETRY && halfWidth <= CELL_SIZE / 2 && halfHeight <= CELL_SIZE / 2 &&
+        firstColumn >= -MAX_INTERIOR_CELL && lastColumn <= MAX_INTERIOR_CELL &&
+        firstRow >= -MAX_INTERIOR_CELL && lastRow <= MAX_INTERIOR_CELL;
       const columnSpan = lastColumn - firstColumn + 1;
       if (columnSpan <= buckets.size * 2) {
         for (let offset = 0; offset < columnSpan; offset++) {
           const rows = buckets.get(firstColumn + offset);
-          if (rows) visitRows(rows, firstRow, lastRow, base, visit);
+          if (rows) visitRows(rows, firstRow, lastRow, base, visit,
+            interior && offset >= INTERIOR_INSET && offset < columnSpan - INTERIOR_INSET);
         }
       } else {
         for (const [column, rows] of buckets) {
-          if (column >= firstColumn && column <= lastColumn) visitRows(rows, firstRow, lastRow, base, visit);
+          if (column >= firstColumn && column <= lastColumn) visitRows(rows, firstRow, lastRow, base, visit,
+            interior && column >= firstColumn + INTERIOR_INSET && column <= lastColumn - INTERIOR_INSET);
         }
       }
     }
@@ -159,36 +171,40 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
     }
     // Keep one scratch pair per index, outside the transferable geometry. A
     // nested query (e.g. from a lazy scene reader) cannot reuse active marks.
-    const marks = availableMarks ?? {
-      stamp: 0, nodes: new Uint32Array(scene.nodes.length), wires: new Uint32Array(scene.wireItems.length)
-    };
+    const marks = availableMarks ?? viewportMarks(scene.nodes.length, scene.wireItems.length);
     availableMarks = null;
-    const nodeIndexes = [], wireIndexes = [];
+    const nodeBlocks = [], wireBlocks = [];
     const stamp = advanceViewportStamp(marks);
     try {
-      visitCandidates(box, ALL_GEOMETRY, record => {
+      visitCandidates(box, ALL_GEOMETRY, (record, interior) => {
         const packed = typeof record === "number";
-        const kind = packed ? record % KIND_STRIDE : record.kind;
+        const kind = packed ? record & (KIND_STRIDE - 1) : record.kind;
         const index = recordIndex(record, kind);
         const seen = kind === WIRE ? marks.wires : marks.nodes;
-        if (seen[index] === stamp) return;
-        const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
-        if (kind === WIRE) {
-          const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
-          const paint = slot === 1 && wirePaintBounds(wire);
-          if (!(paint && boxBoundsOverlap(paint, box) ||
-              segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box))) return;
-          wireIndexes.push(index);
-        } else {
-          if (!nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) return;
-          nodeIndexes.push(index);
+        const bits = kind === WIRE ? marks.wireBits : marks.nodeBits;
+        const block = index >>> 5, mask = 1 << (index & 31);
+        const used = seen[block] === stamp;
+        if (!interior) {
+          if (used && (bits[block] & mask)) return;
+          const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
+          if (kind === WIRE) {
+            const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
+            const paint = slot === 1 && wirePaintBounds(wire);
+            if (!(paint && boxBoundsOverlap(paint, box) ||
+                segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box))) return;
+          } else if (!nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) return;
         }
-        seen[index] = stamp;
+        if (used) bits[block] |= mask;
+        else {
+          (kind === WIRE ? wireBlocks : nodeBlocks).push(block);
+          seen[block] = stamp;
+          bits[block] = mask;
+        }
       });
+      return { nodeIndexes: orderedIndexes(nodeBlocks, marks.nodeBits), wireIndexes: orderedIndexes(wireBlocks, marks.wireBits) };
     } finally {
       availableMarks = marks;
     }
-    return { nodeIndexes: nodeIndexes.sort(numeric), wireIndexes: wireIndexes.sort(numeric) };
   }
 
   function hitTestPoint(x, y, tolerance = 0, hitWireLabel) {
@@ -246,6 +262,27 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
   }
 }
 
+// Use one generation and one mask per 32 scene entries. Only touched blocks
+// need sorting, even when a small viewport intersects widely scattered IDs.
+function viewportMarks(nodes, wires) {
+  const nodeBlocks = Math.ceil(nodes / 32), wireBlocks = Math.ceil(wires / 32);
+  return { stamp: 0, nodes: new Uint32Array(nodeBlocks), wires: new Uint32Array(wireBlocks),
+    nodeBits: new Uint32Array(nodeBlocks), wireBits: new Uint32Array(wireBlocks) };
+}
+
+function orderedIndexes(blocks, bits) {
+  const indexes = [];
+  blocks.sort(numeric);
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i], end = block * 32 + 31;
+    // Pop the lowest set bit each time, including bit 31 of a full word.
+    for (let word = bits[block] | 0; word; word &= word - 1) {
+      indexes.push(end - Math.clz32(word & -word));
+    }
+  }
+  return indexes;
+}
+
 export function advanceViewportStamp(marks) {
   if (marks.stamp === 0xffffffff) {
     marks.nodes.fill(0);
@@ -255,26 +292,28 @@ export function advanceViewportStamp(marks) {
   return ++marks.stamp;
 }
 
-function visitBucket(bucket, base, visit) {
+function visitBucket(bucket, base, visit, interior) {
   if (typeof bucket === "number") {
     const { values, links } = base;
-    for (let handle = bucket; handle; handle = links[handle]) visit(values[handle]);
+    for (let handle = bucket; handle; handle = links[handle]) visit(values[handle], interior);
   } else if (bucket) {
     // Adjusted tiles can contain both packed and explicit records.
-    for (let i = 0; i < bucket.length; i++) visit(bucket[i]);
+    for (let i = 0; i < bucket.length; i++) visit(bucket[i], interior);
   }
 }
 
-function visitRows(rows, first, last, base, visit) {
+function visitRows(rows, first, last, base, visit, interiorColumn) {
   const span = last - first + 1;
   if (span <= rows.size * 2) {
     for (let offset = 0; offset < span; offset++) {
       const bucket = rows.get(first + offset);
-      if (bucket) visitBucket(bucket, base, visit);
+      if (bucket) visitBucket(bucket, base, visit,
+        interiorColumn && offset >= INTERIOR_INSET && offset < span - INTERIOR_INSET);
     }
   } else {
     for (const [row, bucket] of rows) {
-      if (row >= first && row <= last) visitBucket(bucket, base, visit);
+      if (row >= first && row <= last) visitBucket(bucket, base, visit,
+        interiorColumn && row >= first + INTERIOR_INSET && row <= last - INTERIOR_INSET);
     }
   }
 }

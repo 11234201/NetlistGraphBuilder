@@ -152,6 +152,40 @@ test("viewport stamps clear both kinds before reusing stamp one", () => {
   assert.equal(advanceViewportStamp(marks), 2);
 });
 
+test("wide viewports accept interior tiles but still clip the border and test hits exactly", () => {
+  let reads = 0;
+  const node = { get x() { reads++; return -20; }, y: 0, width: 40, height: 10, ports: [], busTaps: [] };
+  const wire = { id: "middle", primaryEdgeId: "e",
+    get points() { reads++; return [{ x: -80, y: 70 }, { x: 80, y: 70 }]; } };
+  const scene = { nodes: [node], wireItems: [wire,
+    { id: "outside", points: [{ x: 4090, y: 4150 }, { x: 4150, y: 4090 }] },
+    { id: "corner", points: [{ x: 4090, y: 4102 }, { x: 4102, y: 4090 }] }
+  ] };
+  const index = createSceneSpatialIndex(scene);
+  reads = 0;
+  assert.deepEqual(index.queryViewport({ left: -4096, top: -4096, right: 4096, bottom: 4096 }),
+    { nodeIndexes: [0], wireIndexes: [0, 2] });
+  assert.equal(reads, 0);
+  assert.equal(index.hitTestPoint(0, 70).wireId, "middle");
+  assert.ok(reads > 0);
+});
+
+test("ordered viewport indexes keep sparse high bits, duplicate slots and previous results separate", () => {
+  const nodes = [], wireItems = [];
+  for (let i = 0; i < 129; i++) {
+    const x = i === 128 || i < 64 ? 1000 - i * 8 : 10000;
+    nodes.push({ x, y: 0, width: 1, height: 1, ports: [{ x, y: 0 }], busTaps: [] });
+    wireItems.push({ points: [{ x, y: 0 }, { x, y: 1 }, { x, y: 2 }] });
+  }
+  const index = createSceneSpatialIndex({ nodes, wireItems });
+  const first = index.queryViewport({ x: -4000, y: -4000, width: 8000, height: 8000 });
+  const hits = [...Array.from({ length: 64 }, (_, i) => i), 128];
+  assert.deepEqual(index.queryViewport({ x: 9999, y: 0, width: 2, height: 2 }).wireIndexes,
+    Array.from({ length: 64 }, (_, i) => i + 64));
+  assert.deepEqual(index.queryViewport({ x: 1000, y: 0, width: 1, height: 1 }).wireIndexes, [0]);
+  assert.deepEqual(first, { nodeIndexes: hits, wireIndexes: hits });
+});
+
 test("nested and failed viewport queries leave deduplication and old results isolated", () => {
   let onRead;
   const scene = { nodes: [
