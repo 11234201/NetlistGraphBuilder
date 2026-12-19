@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 
 export function createOfflineReleaseTestServer(executable = process.env.NGB_RELEASE_EXE) {
   if (!executable) return undefined;
@@ -13,7 +14,8 @@ export async function withBrowserTestTimeout(action, timeoutMs, label) {
     return await Promise.race([
       Promise.resolve().then(action),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${timeoutMs}ms`),
+          { code: "browser.timeout" })), timeoutMs);
       })
     ]);
   } finally { clearTimeout(timer); }
@@ -85,18 +87,39 @@ export async function runBrowserTest(run, { root, chromium, executablePath, clea
     cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true
   })
 }) {
-  const server = createServer();
-  server.stderr?.on("data", (chunk) => process.stderr.write(chunk));
-  let browser, failure, result;
+  // Only test:ux children have this private channel. The suite deadline
+  // covers the action, leaving browser and server teardown independent.
+  const budget = process.send && Number(process.env.NGB_UX_CASE_TIMEOUT_MS);
+  function progress(stage, error) {
+    if (!budget) return;
+    try { process.send({ stage, ...(error && { error: sanitizeLogDetails(error) }) }, () => {}); }
+    catch { /* A closed supervisor must not prevent local cleanup. */ }
+  }
+  let server, browser, failure, result, stage = "server";
   try {
+    progress(stage);
+    server = createServer();
+    server.stderr?.on("data", (chunk) => process.stderr.write(chunk));
     const url = await waitForBrowserTestServer(server);
+    stage = "browser";
+    progress(stage);
     browser = await chromium.launch({ headless: true, executablePath, args: ["--no-sandbox", ...browserArgs], timeout: 30000 });
-    result = await run({ browser, url });
-  } catch (error) { failure = error; }
+    stage = "scenario";
+    progress(stage);
+    const action = () => run({ browser, url });
+    result = budget ? await withBrowserTestTimeout(action, budget, "Browser scenario") : await action();
+  } catch (error) {
+    failure = error || new Error("Browser scenario rejected without an error", { cause: error });
+  }
+  if (!failure) {
+    stage = "cleanup";
+    progress(stage);
+  }
   try { await closeBrowserTestResources({ browser, server }, cleanupTimeoutMs); }
   catch (error) {
     failure = failure ? new AggregateError([failure, error], "Browser test and cleanup failed") : error;
   }
-  if (failure) throw failure;
+  if (failure) { progress(stage, failure); throw failure; }
+  progress("complete");
   return result;
 }

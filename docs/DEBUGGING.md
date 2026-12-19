@@ -28,6 +28,20 @@
 
 以下是已经核对的定位起点，不表示当前存在这些缺陷，也不保证枚举了全部影响面。表中的源码与测试路径相对仓库根；聚焦命令在仓库根执行。
 
+### 工作台浏览器回归
+
+运行 `npm run test:ux` 串行检查 10 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
+
+| 套件名 | 核对范围 |
+| --- | --- |
+| `workbench_activity` | 任务取消、保留旧画布 |
+| `continuous_search`、`search_net_focus`、`hierarchy_endpoint_search` | 连续搜索、Focused、路径端点和层级覆盖 |
+| `inspector_list_failure`、`fanout_hub_inspection` | 列表失败恢复、扇出中继检查及定位 |
+| `session_selection`、`compare_sample_import`、`local_import_batch` | 刷新选区、示例 Compare 换侧、本地文件批量导入 |
+| `drawer_keyboard` | 抽屉键盘入口、退出、焦点归还 |
+
+复跑时可指定一个或多个套件，例如 `npm run test:ux -- continuous_search drawer_keyboard`。每次运行输出独立的 `dc_runs/ux-*` 目录。先看 `report.json` 的套件计数、阶段、耗时、退出码和日志路径，再看同名 `.log` 的原始堆栈与服务退出记录。失败另写 `failures.jsonl`。每个脚本独立计为一组，失败不阻止下一组执行。浏览器不可用、未完成、超时或清理失败均使命令返回非零。场景主体默认限时 120000 ms，可用正整数 `NGB_UX_TIMEOUT_MS` 调整。启动和清理有各自的超时。修改执行器时运行 `node --test tests/unit/ux_runner.test.js tests/unit/browser_test_session.test.js`。
+
 ### workbench-activity
 
 先确认操作是否仍在执行。默认 180 ms 内结束的任务不显示活动条。打开 `Log`，清除级别和阶段过滤，在详情中按 `activityId` 查找本次操作。任务因取消或被取代结束时，`createBrowserActivity` 在 `runtime` 阶段记录 Debug 事件。检查 `operation`、`phase`、`elapsedMs`、`recovery` 和可用的 `supersededBy`。取消与被取代的代码分别以 `.cancelled` 和 `.superseded` 结尾。
