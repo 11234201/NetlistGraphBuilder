@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { runInspectorCases } from "./inspector_test_helpers.mjs";
+import { profileListFilters } from "./list_filter_cases.mjs";
 
 async function windows({ page }) {
   const traces = await page.evaluate(async () => {
@@ -60,9 +61,33 @@ async function windows({ page }) {
       }
       ensure(reads === 0, "Scroll read the entire series");
       const input = host.querySelector("[data-list-filter]");
-      input.value = "Pin " + (count - 1);
-      input.dispatchEvent(new Event("input"));
+      const type = text => {
+        input.value = text;
+        input.dispatchEvent(new Event("input"));
+      };
+      if (count === 100000) {
+        type("stale");
+        ensure(host.getAttribute("aria-busy") === "true" && !view.order, "Exposed an incomplete scan");
+        run({ name: "ui page", args: ["stress", "2"] });
+        await frame();
+        ensure(view.page === 2 && !input.value && !reads && row(100), "Remote page overwritten by stale results");
+        type("stale");
+        enter(201);
+        await frame();
+        ensure(row(200) && !input.value && !reads, "Go To overwritten by stale results");
+        type("stale");
+        input.dispatchEvent(new CompositionEvent("compositionstart"));
+        type("P");
+        await frame();
+        ensure(!reads && !view.order && input.value === "P", "Filtered an unfinished IME composition");
+        input.value = "Pin " + (count - 1);
+        input.dispatchEvent(new CompositionEvent("compositionend"));
+      }
+      type("Pin " + (count - 1));
+      const deadline = performance.now() + 5000;
+      while (host.hasAttribute("aria-busy") && performance.now() < deadline) await frame();
       ensure(mounted() === 1 && row(count - 1), "Filtered the mounted rows only");
+      ensure(reads === count && view.pages === 1 && view.page === 1, "Duplicate scan or stale page after filtering");
       enter("1");
       ensure(input.value === "" && row(0), "Cannot reveal a filtered row");
       const active = document.activeElement;
@@ -85,4 +110,14 @@ async function windows({ page }) {
   for (const { peak } of traces) assert.ok(peak <= 24, JSON.stringify(traces));
   console.log("Continuous lists, ms [median,p95,max]", JSON.stringify(traces));
 }
-await runInspectorCases({ run: windows, timeout: 30000 });
+async function filters(context) {
+  for (const result of await profileListFilters(context)) {
+    const { count, reads, burst, swap, logs } = result;
+    assert.deepEqual(logs, []);
+    assert.deepEqual(reads, [count, count, 10000, 1000, 100, 10, count, 0]);
+    assert.equal(burst.reads, count);
+    assert.equal(burst.rows, 1);
+    if (swap) assert.deepEqual(swap, { detached: true, query: "", count, reads: 0 });
+  }
+}
+await runInspectorCases({ run: windows, timeout: 30000 }, { run: filters, timeout: 60000 });

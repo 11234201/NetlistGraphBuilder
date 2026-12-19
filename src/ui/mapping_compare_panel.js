@@ -14,11 +14,15 @@ function groupLabel(refs) {
   return refs.length === 1 ? name : name + " +" + (refs.length - 1);
 }
 function groupText(group) {
-  const text = [group.id];
+  let text = group.id, previous;
   for (const refs of [group.from, group.to]) {
-    for (const ref of refs || []) text.push(ref.canonicalId, ref.displayName);
+    for (const ref of refs || []) {
+      if (ref.canonicalId !== previous) text += " " + ref.canonicalId;
+      if (ref.displayName && ref.displayName !== ref.canonicalId) text += " " + ref.displayName;
+      previous = ref.canonicalId;
+    }
   }
-  return text.join(" ");
+  return text;
 }
 
 // Focused navigation may publish a fresh analysis with the same mapping
@@ -154,8 +158,8 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
       scrollRoot: section, state, count: rows.length, estimate: 32,
       keyAt: i => rows[i].id, findKey: key => rows.findIndex(group => group.id === key),
       textAt: i => groupText(rows[i]), renderRow: i => groupRow(rows[i]),
-      onError: ({ error, start, end }) => report(error, "compare.mapping.list", {
-        ...context, change: kind, start, end, groupId: clip(rows[start]?.id)
+      onError: ({ error, ref: _ref, ...range }) => report(error, "compare.mapping.list", {
+        ...context, change: kind, ...range, groupId: clip(rows[range.start]?.id)
       })
     });
   }

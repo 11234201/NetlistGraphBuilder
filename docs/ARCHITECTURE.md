@@ -273,6 +273,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/ui/inspector_tabs_controller.js` 在 `#selectionDetails` 内管理 Connections、Attributes、Analysis、Timing 和 Debug Adjust 页签，负责名称复制和各页签的滚动位置。用 ResizeObserver 跟踪摘要高度。更换摘要或释放控制器时解除观察。
 - `inspector_pin_groups.js` 按原始引脚和已核实的槽位生成摘要，保留精确映射。`objectDetailsPanel.js` 负责转义和渲染。`inspection_windows.js` 按选区、页签和分区管理锚点与展开项，只在活动页签挂载引脚表。`inspection_model.js` 保留每个槽位和父组的身份。命令按表 100 行、目标 20 项定位，使用原始父项下标。
 - **长列表**由 `ui/list_window.js` 计算可见区及稀疏行高差值，`ui/list_surface.js` 维护宿主和测量，`ui/continuous_list.js` 合并滚动、挂载、键盘与焦点。分区共用所属面板的滚动区。`ui/list_registry.js` 按真实宿主注册逻辑列表和展开项，`app/remote_panel_commands.js` 在每次执行时重新读取可见拥有者。过滤和窗口状态不进入源图。独立的 `inspect connections`、`analysis related` 等仍从领域集合读取。
+- `ui/list_filter.js` 按原始索引筛选。输入时，大集合分批计算，同一数据和类别下延长查询可复用已完成的匹配顺序。筛选期间保留上次提交的视窗和逻辑页，完成后一次替换。新输入、定位、切换数据和卸载会作废旧请求。筛选失败沿用所属面板的日志与重试。挂载和更新行数时同步建立初始顺序，供即时导航使用。
 - 本地搜索按已提交作用域建立一次排序序列，窗口按需取行。`ui/query_list.js` 连接弹层、Path 编辑器与 `ui/query_stream.js`。Live 持有原 reader，单请求向前续取，至多保留 12 批。Path 允许回读，缓存最近的 12 批，`search/path_endpoint_search.js` 保留一个顺序读者。切词、切域、切图、关闭面板都使旧请求失效。Mapping Compare 各类按版本对及组 ID 维护自己的阅读位置。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。

@@ -1,3 +1,5 @@
+import { createListScan } from "./list_filter.js";
+
 // Sparse Fenwick tree of deviations from an estimated height. Unvisited rows
 // cost nothing. Offsets and inverse lookups don't depend on distance scrolled.
 export function rowHeights(count, estimate = 36) {
@@ -55,14 +57,9 @@ export function listWindow(heights, count, y, height, target, previous, buffer =
 }
 
 export function listMatches(count, textAt, query) {
-  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  if (!textAt || !words.length) return null;
-  const matches = [];
-  for (let i = 0; i < count; i++) {
-    const text = String(textAt(i)).toLowerCase();
-    if (words.every(word => text.includes(word))) matches.push(i);
-  }
-  return matches;
+  const scan = createListScan({ count, textAt, query });
+  scan.advance();
+  return scan.matches;
 }
 
 export function matchedPosition(matches, index) {
@@ -77,8 +74,7 @@ export function matchedPosition(matches, index) {
 }
 
 export function categoryRows(categories, category, count) {
-  if (!category || !categories?.values.some(([key]) => key === category)) return null;
-  const order = [];
-  for (let i = 0; i < count; i++) if (categories.valueAt(i) === category) order.push(i);
-  return order;
+  const scan = createListScan({ count, categories, category, changeCategory: true });
+  scan.advance();
+  return scan.base;
 }

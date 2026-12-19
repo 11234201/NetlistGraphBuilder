@@ -1,4 +1,5 @@
-import { categoryRows, listMatches, listWindow, matchedPosition, rowHeights } from "./list_window.js";
+import { listWindow, matchedPosition, rowHeights } from "./list_window.js";
+import { createListScan, scanListInSlices } from "./list_filter.js";
 import { buildRow, continuousListAt, createSurface, scrollParent, trackList } from "./list_surface.js";
 import { registerListProvider } from "./list_registry.js";
 
@@ -23,20 +24,22 @@ export function mountContinuousList(host, options) {
   const listen = (element, type, fn) => element?.addEventListener(type, fn, { signal: events.signal });
   let count = options.count, matches, heights, total = 0, lastWindow, frame, failed = false, disposed = false;
   let current = page, lastScroll, pending, hidden = false, dirty = true, width = 0, composing = false;
-  let retryFilter, needsMeasurement = false;
-  let base = categoryRows(options.categories, state.category, count);
-  if (category) category.value = base ? state.category : "";
+  let retryFilter, needsMeasurement = false, base, filtering, filterRevision = 0;
   const rowOptions = category ? { ...options, rowNumber: i => matchedPosition(base, i) + 1 } : options;
   const original = pos => matches ? matches[pos] : pos;
   const position = index => matchedPosition(matches, index);
   const getRow = pos => rows.querySelector(':scope > [data-list-position="' + pos + '"]');
   const pages = () => Math.max(1, Math.ceil(total / pageSize));
 
-  function indexRows(query) {
-    if (base) {
-      const positions = listMatches(base.length, i => textAt(base[i]), query);
-      matches = positions ? positions.map(i => base[i]) : base;
-    } else matches = listMatches(count, textAt, query);
+  function indexRows(query, scan) {
+    if (!scan) {
+      // Mount and source replacement establish the initial order before
+      // synchronous positioning commands. Never reuse a previous data set.
+      scan = createListScan({ count, textAt, query, categories: options.categories, category: state.category, changeCategory: true });
+      scan.advance();
+    }
+    ({ matches, base } = scan);
+    if (category) category.value = base ? state.category : "";
     total = matches?.length ?? count;
     heights = rowHeights(total, estimate);
     lastWindow = null;
@@ -99,11 +102,12 @@ export function mountContinuousList(host, options) {
     rows.style.setProperty("--list-before", win.before + "px");
     rows.style.setProperty("--list-after", win.after + "px");
   }
-  function report(error, win) {
+  function report(error, win, requestId) {
     if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
     if (!failed) {
       failed = true;
-      try { onError?.({ error, ref, start: win?.first, end: win?.last }); } catch { /* Keep Retry available. */ }
+      try { onError?.({ error, ref, start: win?.first, end: win?.last,
+        ...(requestId && { requestId, count, stage: "filter" }) }); } catch { /* Keep Retry available. */ }
     }
     surface.noteText("Could not display this list.", true);
   }
@@ -179,7 +183,11 @@ export function mountContinuousList(host, options) {
       if (changed) schedule();
       if (failed) surface.noteText("");
       failed = false;
-      onRange?.(range);
+      if (onRange) {
+        const first = start < end && heights.offset(start) < top + win.shift - 0.5 ? start + 1 : start;
+        const last = end > start && heights.offset(end) > top + win.shift + height + 0.5 ? end - 1 : end;
+        onRange(range, first < last ? { start: first, end: last } : range);
+      }
     } catch (error) {
       if (remote) throw error;
       pending = request;
@@ -197,20 +205,68 @@ export function mountContinuousList(host, options) {
       paint(undefined, false, measureRows);
     });
   }
-  function filter(query, index, nextCategory = state.category, focus = false) {
-    const changeCategory = nextCategory !== state.category;
-    if (!failed && state.query === query && index == null && !changeCategory) return;
+  function cancelFilter(resetControls = false) {
+    if (!filtering && !(resetControls && retryFilter)) return;
+    filtering = null;
+    host.removeAttribute("aria-busy");
+    // A position command targets the committed rows. It supersedes a failed
+    // filter too, including its pending paint and the action behind Retry.
+    if (resetControls && retryFilter) {
+      retryFilter = pending = null;
+      failed = false;
+    }
+    if (failed) surface.noteText("Could not display this list.", true);
+    else surface.noteText("");
+    if (resetControls) {
+      if (input) input.value = state.query;
+      if (category) category.value = state.category || "";
+      if (clear) clear.hidden = !state.query;
+    }
+  }
+  async function filter(query, index, nextCategory = category?.value ?? state.category, focus = false) {
+    if (filtering?.query === query && filtering.category === nextCategory && index == null) return;
+    cancelFilter();
+    if (clear) clear.hidden = !query;
+    const changeCategory = (nextCategory || "") !== (state.category || "");
+    if (!failed && state.query === query && index == null && !changeCategory) {
+      if (input) input.value = query;
+      return;
+    }
+    const request = { query, category: nextCategory, id: ++filterRevision };
+    const retryRequest = () => filter(query, index, nextCategory, focus);
+    let scan;
+    filtering = request;
+    try {
+      scan = createListScan({ count, textAt, query, categories: options.categories, category: nextCategory,
+        changeCategory, base, order: matches, previousQuery: state.query });
+      if (scan.deferred) {
+        host.setAttribute("aria-busy", "true");
+        surface.noteText("Filtering…");
+        await scanListInSlices(scan, () => filtering === request);
+      } else scan.advance();
+    } catch (error) {
+      if (filtering !== request) return;
+      const aborted = error?.name === "AbortError" || error?.code === "CANCELLED";
+      cancelFilter(aborted);
+      if (!aborted) {
+        if (category) category.value = state.category || "";
+        report(error, scan && { first: scan.index, last: scan.index + 1 }, request.id);
+        retryFilter = retryRequest;
+      }
+      return;
+    }
+    if (filtering !== request) return;
+    cancelFilter();
     const previous = { matches, total, heights, lastWindow, query: state.query, dirty,
       base, category: state.category, beforeFilter: state.beforeFilter };
     let indexed = false;
     try {
       if (changeCategory) {
-        base = categoryRows(options.categories, nextCategory, count);
-        category.value = state.category = nextCategory;
+        state.category = nextCategory;
         delete state.beforeFilter;
       } else if (!state.query) state.beforeFilter = { index: state.index, inset: state.inset };
       const restore = query ? null : state.beforeFilter;
-      indexRows(query);
+      indexRows(query, scan);
       indexed = true;
       paint({ pos: Math.max(0, position(index ?? restore?.index ?? original(0) ?? 0)),
         inset: index == null ? restore?.inset : 0, focus });
@@ -222,15 +278,18 @@ export function mountContinuousList(host, options) {
       state.beforeFilter = previous.beforeFilter;
       if (category) category.value = state.category || "";
       if (input && index != null) input.value = previous.query;
+      if (clear) clear.hidden = !input.value;
       state.query = previous.query;
     }
-    retryFilter = failed ? () => filter(query, index, nextCategory, focus) : null;
+    retryFilter = failed ? retryRequest : null;
     if (failed) return;
+    if (!total) current = 0;
     surface.noteText("");
     if (!query) delete state.beforeFilter;
   }
   function goTo(index, { focus = true } = {}) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= count) return false;
+    cancelFilter(true);
     surface.noteText("");
     if (position(index) < 0) {
       filter("", index, base && matchedPosition(base, index) < 0 ? "" : state.category, focus);
@@ -245,6 +304,7 @@ export function mountContinuousList(host, options) {
     if (!Number.isSafeInteger(number) || number < 1 || number > pages()) {
       throw Object.assign(new RangeError("Choose an existing list page"), { code: "PAGE_OUT_OF_RANGE" });
     }
+    cancelFilter(true);
     paint({ pos: (number - 1) * pageSize, focus: true }, true);
   }
   function keydown(event) {
@@ -277,6 +337,7 @@ export function mountContinuousList(host, options) {
     if (!Number.isInteger(next)) return;
     event.preventDefault();
     event.stopPropagation();
+    cancelFilter(true);
     const dest = clamp(next, total), node = getRow(dest);
     if (node && dest > lastWindow.start && dest < lastWindow.end - 1) focusRow(node);
     else paint({ pos: dest, focus: true });
@@ -293,6 +354,7 @@ export function mountContinuousList(host, options) {
     refresh() { dirty = true; paint(failed ? pending || { pos: restored() } : undefined); },
     setCount(next) {
       if (count === next) return;
+      cancelFilter(true);
       const append = next > count && !matches;
       count = next;
       indexRows(state.query);
@@ -305,6 +367,7 @@ export function mountContinuousList(host, options) {
     destroy() {
       if (disposed) return;
       disposed = true;
+      cancelFilter();
       unregister?.();
       untrack();
       events.abort();
@@ -316,8 +379,8 @@ export function mountContinuousList(host, options) {
   };
   const untrack = trackList(host, controller);
   listen(host, "keydown", keydown);
-  listen(category, "change", () => filter(state.query, undefined, category.value));
-  listen(input, "compositionstart", () => { composing = true; });
+  listen(category, "change", () => filter(input?.value ?? state.query, undefined, category.value));
+  listen(input, "compositionstart", () => { composing = true; cancelFilter(); });
   listen(input, "compositionend", () => { composing = false; filter(input.value); });
   listen(input, "input", event => { if (!composing && !event.isComposing) filter(input.value); });
   listen(clear, "click", () => { filter(""); input.focus({ preventScroll: true }); });

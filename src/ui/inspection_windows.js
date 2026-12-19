@@ -70,11 +70,11 @@ export function mountInspectionWindow(host, table, state, report, { expanded, re
   const keyAt = table.keyAt || (i => inspectionRowKey(rows[i], i));
   const size = table.pageSize || INSPECTION_ROW_PAGE_SIZE;
   let failed = false;
-  function onError({ error, start, end }) {
+  function onError({ error, ref: _ref, ...range }) {
     if (failed || host.isConnected === false || error?.name === "AbortError" || error?.code === "CANCELLED") return;
     failed = true;
     try { report?.({ error, group: ref, operation: "netlist.inspector.list",
-      code: "netlist.inspector-list-unavailable", start, end, outcome: "selection retained" }); }
+      code: "netlist.inspector-list-unavailable", ...range, outcome: "selection retained" }); }
     catch { /* Diagnostics cannot hide a retained list. */ }
   }
   const directions = long && ["connections", "pin-signals", "expression-drivers"].includes(ref)

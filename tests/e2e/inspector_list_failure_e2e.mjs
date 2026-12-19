@@ -104,6 +104,88 @@ async function checkPageFailure({ page, inspector }) {
     entry.details.error.cause.message === details.error.cause.message)?.details, details);
 }
 
-await runInspectorCases({ run: checkPageFailure, setup: injectPageFailure, viewport: compactViewport });
+async function injectFilterFailure(page) {
+  await injectPageFailure(page);
+  await page.route("**/src/ui/inspection_windows.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("textAt: long ? textAt : undefined", `textAt: long ? i => {
+      if (ref === "pin-signals" && globalThis.failPinFilter && i === 2048) {
+        if (globalThis.failPinFilter === "abort") throw new DOMException("Cancelled", "AbortError");
+        throw new Error("Pin filter failed", { cause: new Error("Missing pin text") });
+      }
+      return textAt(i);
+    } : undefined`);
+    await route.fulfill({ response, body });
+  });
+}
+
+async function checkFilterFailure({ page, inspector }) {
+  await importDesign(page, "filter_failure.v", macro(2052, 2));
+  const cell = page.locator('#schematicMount [data-node-id="cell:one2052"] .node-shape');
+  await cell.waitFor();
+  await page.locator("#searchInput").fill("one2052");
+  await page.locator("#searchResults [data-search-index]").first().click();
+  const list = inspector.locator('[data-object-connections] [data-inspection-list="pin-signals"]');
+  const input = list.locator("[data-list-filter]");
+  const row = list.locator('[data-list-index="0"]');
+  const retry = list.locator("[data-list-retry]");
+  await row.waitFor();
+  const original = await row.elementHandle();
+  await page.evaluate(() => { globalThis.failPinFilter = "abort"; });
+  await input.fill("P2048");
+  await page.waitForFunction(() => document.querySelector('[data-inspection-list="pin-signals"] [data-list-filter]')?.value === "");
+  assert.ok(await retry.isHidden());
+  await page.evaluate(() => { globalThis.failPinFilter = true; });
+  await input.fill("P2048");
+  await retry.waitFor();
+  await retry.click();
+  await retry.waitFor();
+  assert.ok(await original.evaluate(node => node.isConnected));
+  await page.evaluate(() => { globalThis.failPinFilter = false; });
+  await retry.click();
+  await list.locator('[data-list-index="2048"]').waitFor();
+  assert.equal(await input.inputValue(), "P2048");
+  // Go To after a failed scan must abandon that query. If a later page
+  // fails, Retry must redraw that page instead of rerunning the old filter.
+  await input.fill("");
+  await row.waitFor();
+  await page.evaluate(() => { globalThis.failPinFilter = true; });
+  await input.fill("P2048");
+  await retry.waitFor();
+  const go = list.locator("[data-list-go]");
+  await go.fill("1");
+  await go.press("Enter");
+  assert.equal(await input.inputValue(), "");
+  assert.ok(await retry.isHidden());
+  await page.evaluate(() => { globalThis.failPinFilter = false; globalThis.failInspectorPage = true; });
+  await go.fill("101");
+  await go.press("Enter");
+  await retry.waitFor();
+  await page.evaluate(() => { globalThis.failInspectorPage = false; });
+  await retry.click();
+  await list.locator('[data-list-index="100"]').waitFor();
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await page.evaluate(() => document.activeElement.closest("[data-list-index]")?.dataset.listIndex), "100");
+  const { visible, entries } = await readFailureLog(page, "warning", code, 3);
+  const [record, second] = visible.filter(details => details.stage === "filter");
+  assert.ok(second && record.requestId !== second.requestId);
+  assert.equal(visible.filter(details => details.error.code === "TEST_PIN_PAGE").length, 1);
+  assert.equal(record.operation, "netlist.inspector.list");
+  assert.equal(record.objectId, "cell:one2052");
+  assert.equal(record.sessionId, "single:primary");
+  assert.equal(record.group, "pin-signals");
+  assert.equal(record.stage, "filter");
+  assert.ok(record.requestId);
+  assert.deepEqual([record.start, record.end, record.count], [2048, 2049, 2052]);
+  assert.match(record.error.stack, /inspection_windows/);
+  assert.equal(record.error.cause.message, "Missing pin text");
+  const exported = entries.filter(entry => entry.details?.code === code);
+  assert.equal(exported.length, visible.length);
+  for (const details of visible) assert.deepEqual(exported.find(entry =>
+    entry.details.requestId === details.requestId)?.details, details);
+}
+
+await runInspectorCases({ run: checkPageFailure, setup: injectPageFailure, viewport: compactViewport },
+  { run: checkFilterFailure, setup: injectFilterFailure, timeout: 20000 });
 
 console.log("Inspector pin list failure, recovery and Log export passed");

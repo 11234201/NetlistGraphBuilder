@@ -103,8 +103,8 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
       }
       if (!record) {
         record = { side: id, selected: null, nodeId: null };
-        record.onListError = ({ error, ref, start, end }) => {
-          if (records.get(id) === record) report(record, error, "list", "Could not display analysis rows", { ref, start, end });
+        record.onListError = ({ error, ...details }) => {
+          if (records.get(id) === record) report(record, error, "list", "Could not display analysis rows", details);
         };
         record.manager = createWorkspaceAnalysis({ activity, jobs, logProcess, onChange: state => update(record, state) });
         records.set(id, record);

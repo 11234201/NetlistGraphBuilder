@@ -117,10 +117,10 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
       mounted.set(list.id, record);
       if (list.disclosure) record.dispose = bindFields(container, list, mark, position);
       if (list.folded) continue;
-      function onError({ error, start, end }) {
+      function onError({ error, ref: _ref, ...range }) {
         if (mounted.get(list.id) !== record || mark.failed) return;
         mark.failed = true;
-        reportFailure(error, { list: list.id, group: list.ref, start, end,
+        reportFailure(error, { list: list.id, group: list.ref, ...range,
           objectId: target.objectId, resultId: target.resultId });
       }
       record.controller = mountContinuousList(container, {

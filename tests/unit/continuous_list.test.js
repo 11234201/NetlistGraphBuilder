@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { categoryRows, listMatches, listWindow, matchedPosition, rowHeights } from "../../src/ui/list_window.js";
 import { registerListProvider, panelLists } from "../../src/ui/list_registry.js";
+import { createListScan, scanListInSlices } from "../../src/ui/list_filter.js";
 
 test("variable heights update both directions at exact row boundaries", () => {
   const heights = rowHeights(1001, 25);
@@ -73,6 +74,58 @@ test("direction defines the base sequence, while original terminal indexes stay 
   assert.deepEqual(base, [1, 4]);
   assert.equal(matchedPosition(base, 4), 1);
   assert.equal(categoryRows(config, "stale", directions.length), null);
+});
+
+test("refinements retain the committed category and original order, backspace widens the scan", () => {
+  const data = ["P0 bus", "P0 wire", "P1 BUS", "P11 bus", "VDD", "P2 bus"];
+  const reads = [];
+  const options = { count: data.length, textAt: i => { reads.push(i); return data[i]; },
+    categories: { values: [["out", "Outputs"]], valueAt: i => i === 1 ? "in" : "out" } };
+  const first = createListScan({ ...options, changeCategory: true, category: "out", query: "p1" });
+  first.advance();
+  assert.deepEqual(first.base, [0, 2, 3, 4, 5]);
+  assert.deepEqual(first.matches, [2, 3]);
+  const previous = { ...options, order: first.matches, base: first.base, previousQuery: "p1" };
+  for (const [query, expected, indexes] of [
+    [" P11  bus", [3], [2, 3]], ["P", [0, 2, 3, 5], first.base], ["v", [4], first.base], [" ", first.base, []]
+  ]) {
+    reads.length = 0;
+    const scan = createListScan({ ...previous, query });
+    scan.advance();
+    assert.deepEqual(scan.matches, expected);
+    assert.deepEqual(reads, indexes);
+  }
+  const reset = createListScan({ ...previous, query: "p0", changeCategory: true, category: "" });
+  reset.advance();
+  assert.deepEqual(reset.matches, [0, 1]);
+});
+
+test("large list scans yield before reading and abandon superseded candidates between slices", async () => {
+  let reads = 0, ticks = 0, active = true;
+  const scan = createListScan({ count: 100000, query: "p", textAt: () => { reads++; return "P"; } });
+  assert.ok(scan.deferred);
+  const checkpoints = [];
+  await scanListInSlices(scan, () => active, () => {
+    checkpoints.push(reads);
+    if (checkpoints.length === 2) active = false;
+  }, () => ++ticks);
+  assert.equal(checkpoints[0], 0);
+  assert.ok(reads > 0 && reads < 100000);
+  assert.equal(checkpoints[1], reads);
+  assert.equal(scan.matches.length, reads);
+});
+
+test("list slice failure reports the original row, keeps the prior order and can retry", async () => {
+  const error = new Error("Missing field", { cause: new Error("Stale result") });
+  const order = Array.from({ length: 5000 }, (_, i) => 2 * i);
+  const start = textAt => createListScan({ count: 10000, previousQuery: "a", order, query: "ab", textAt });
+  const first = start(i => { if (i === 6402) throw error; return "ab"; });
+  await assert.rejects(scanListInSlices(first, () => true, () => {}), value => value === error);
+  assert.equal(first.index, 6402);
+  assert.equal(order.length, 5000);
+  const retry = start(i => i === 6402 ? "ab" : "a");
+  await scanListInSlices(retry, () => true, () => {});
+  assert.deepEqual(retry.matches, [6402]);
 });
 
 test("distant sections retain their extent without mounting trailing buffers", () => {
