@@ -7,7 +7,7 @@ import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } fro
 import { comparePairChanged } from "./compare_pair_scope.js";
 import { createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { assembleCompareWorkspace, prepareCompareOverview, prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
-import { renderModuleChoices, renderCompareOutputChoices, updateCompareModeControls } from "../ui/compare_module_options.js";
+import { chooseComparePeer, renderModuleChoices, renderCompareOutputChoices, updateCompareModeControls } from "../ui/compare_module_options.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { createCompareSideTiming } from "./compare_side_timing.js";
 import { createTimingMatchReporter } from "./timing_match_log.js";
@@ -39,6 +39,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
   const { handleCompareOutputChange, enterCompareView, applyCompareSelection, applyCompareSelectionImpl, exitCompareView } =
     createCompareViewActions({
       elements, readCompareSource, renderCompareModuleOptions, renderCompareGraphs, commitSelection, commitExit,
+      log, choosePeer: (left, peers, signal) => chooseComparePeer(elements.compareButton, left, peers, signal),
       readCompare: () => state.compare, readModule: () => state.currentModule,
       readPair: (left, right, occurrencePair) => preparePairCandidate(state, left, right,
         { createCompareState, restoreCompareWorkspace, occurrencePair }),

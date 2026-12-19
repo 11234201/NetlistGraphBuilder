@@ -120,6 +120,8 @@ Mapping Compare 在底部抽屉按五类变更独立筛选和连续浏览。版�
 
 ### 4. Compare 作用域
 
+- 本地设计只有一个模块时，点击 `Compare` 提示使用 `File → Add design file(s)…`。追加文件后若 B 有多个候选且无唯一推荐，交互入口先让用户选定 B。取消选择保留 Single 画布与视口。单文件内的默认配对和远程命令保持原行为。
+- 在内置示例中通过 `A files` 或 `B files` 加载或粘贴 Verilog，保留对侧示例模块并标明来源。成功合并后清除演示 Timing，保留用户加载的时序。向示例追加真实 Timing 时从用户报告开始。普通 `Open design…` 和 `Add design file(s)…` 仍替换初始示例。
 - A/B 为稳定身份，A 对应上方或左侧，B 对应下方或右侧。切换 `Split` 后两侧分别 Fit。侧标题显示实际缩放百分比。空间足够时，在另一种分屏能提高两侧中较低的 Fit 倍率时提示预计收益。仅开关面板不触发 Fit。选择模块只更新草稿，点击 `Apply` 并成功提交后才替换配对。进入、重新配对、切换输出锥及返回 Single 都先保留当前画布。需要双侧绘制时两侧一起生效。Inspector 标明实际选中对象所属侧与模块。在另一侧空白处按下指针可切换活动侧，保留原选中对象的来源。`Overview` 的范围由旁边的 A/B/Both 选择器指定。
 - 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动相同 CSS 平移增量和相同实际倍率变化比例，指针锚点按容器归一化位置对应；工具栏无指针时各用中心。任一侧到缩放边界时两侧共同停止该方向，Fit 分别适配各侧内容。`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
 - `Focused` 以活动侧为起点，Fanin/Fanout 深度为两侧共享设置；`Whole` 清除两侧 roots 和 Output cone，`Fit view` 适配两侧，`Reset view overrides` 清除两侧覆盖。

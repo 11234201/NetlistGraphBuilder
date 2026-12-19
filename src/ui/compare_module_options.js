@@ -1,12 +1,51 @@
 import { escapeAttr, escapeHtml } from "./html.js";
 
+export function compareModuleLabel(module) {
+  const name = module.displayName || module.name;
+  return module.sourceFile && !name.endsWith("[" + module.sourceFile + "]") ? name + " · " + module.sourceFile : name;
+}
+
 export function renderModuleChoices(select, modules) {
   select.innerHTML = "";
   for (const module of modules) {
     const option = document.createElement("option");
     option.value = module.name;
-    option.textContent = module.displayName;
+    option.textContent = compareModuleLabel(module);
     select.append(option);
+  }
+}
+
+export async function chooseComparePeer(button, left, peers, signal) {
+  if (signal?.aborted) return;
+  const doc = button.ownerDocument;
+  const dialog = doc.createElement("dialog");
+  dialog.className = "text-input-dialog help-dialog";
+  dialog.setAttribute("aria-labelledby", "chooseCompareTitle");
+  dialog.innerHTML = `<form method="dialog" class="text-input-form">
+    <header><h2 id="chooseCompareTitle">Choose module B</h2></header>
+    <div class="help-content"><p></p><label class="panel-field">Module B<select required autofocus></select></label></div>
+    <footer><button class="dialog-button" formnovalidate>Cancel</button>
+      <button class="dialog-button primary" value="apply">Compare</button></footer></form>`;
+  dialog.querySelector("p").textContent = "Module A · " + compareModuleLabel(left);
+  const select = dialog.querySelector("select");
+  renderModuleChoices(select, peers);
+  const placeholder = doc.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Select a module…";
+  placeholder.disabled = true;
+  select.prepend(placeholder);
+  select.value = "";
+  doc.body.append(dialog);
+  const cancel = () => dialog.close();
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+    dialog.showModal();
+    await closed;
+    if (!signal?.aborted && dialog.returnValue === "apply") return peers.find(module => module.name === select.value);
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    dialog.remove();
   }
 }
 

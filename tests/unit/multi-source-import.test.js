@@ -13,6 +13,7 @@ import { recommendModulePair } from "../../src/analysis/moduleCompare.js";
 import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { createInputController } from "../../src/app/input_controller.js";
+import { sampleNetlist } from "../../src/app/sampleNetlist.js";
 import { createHistoryController } from "../../src/app/history_controller.js";
 import { stepViewHistory } from "../../src/app/viewHistory.js";
 import { createFocusNavigationController } from "../../src/app/focus_navigation_controller.js";
@@ -312,6 +313,85 @@ test("input controller appends designs, merges in Compare mode per side, isolate
   assert.equal(state.design.modules.length, 3);
   const parseErr = events.find((e) => e.details?.code === "netlist.merge-parse-failed");
   assert.ok(parseErr?.details?.error?.stack);
+});
+
+test("a side import keeps the sample peer, removes only demonstration timing, and restores without it", async () => {
+  const userDesign = "module compare_demo(input a, output z); BUF u_join(.A1(a),.ZN(z)); endmodule";
+  const userReport = "@module compare_demo\npoint at rt slack\nu_join/A1 1.0 0.5 -0.9";
+  for (const action of ["open", "add", "side", "user timing", "add timing"]) {
+    const state = createHarnessState();
+    const { controller } = createInputHarness(state);
+    await controller.loadDesign(sampleNetlist, "built-in sample");
+    assert.ok(state.timing);
+    if (action.endsWith("timing")) {
+      await controller.loadTimingText(userReport, "measurements.rpt", { append: action === "add timing" });
+      assert.equal(state.timing.recordCount, 1);
+    }
+    const timing = state.timing;
+    const side = action !== "open" && action !== "add";
+    Object.assign(state.compare, { active: true, leftModuleName: "compare_demo", rightModuleName: "compare_demo_Flex" });
+    await controller.loadDesign(userDesign, "user.v", null, { append: action === "add", compareSide: side ? "right" : null });
+    assert.equal(state.sourceFiles.length, side ? 2 : 1);
+    if (side) {
+      assert.equal(state.compare.leftModuleName, "compare_demo [built-in sample]");
+      assert.equal(state.compare.rightModuleName, "compare_demo [user.v]");
+    }
+    assert.equal(state.timing, action.endsWith("timing") ? timing : null);
+    const snapshot = createSessionSnapshot(state);
+    const restored = createHarnessState();
+    await createInputHarness(restored).controller.initializeApplication(snapshot);
+    assert.equal(restored.sourceFiles.length, side ? 2 : 1);
+    assert.equal(restored.timing, null);
+  }
+});
+
+test("Compare merge suppresses demonstration timing in the candidate only until both views commit", async () => {
+  const state = createHarnessState();
+  const { controller, elements, services } = createInputHarness(state);
+  await controller.loadDesign(sampleNetlist, "built-in sample");
+  Object.assign(state.compare, { active: true, leftModuleName: "compare_demo", rightModuleName: "compare_demo_Flex" });
+  const timing = state.timing, document = state.document;
+  let render;
+  services.renderCompareGraphs = options => { render = options; };
+  const importer = createInputController({ state, elements, services, activity: { forSignal() {} },
+    readPair: (leftModule, rightModule) => ({ compare: { leftModule, rightModule } }), compareSideActions: { applyMergedCompareModules() {} } });
+  for (const result of ["cancelled", "failed", "success"]) {
+    const pending = importer.loadDesign("module trial(); endmodule", "trial.v", null, { compareSide: "left" });
+    assert.equal(render.viewCandidate.compare.timing, null);
+    assert.equal(render.viewCandidate.compare.leftModule.name, "trial");
+    assert.equal(state.timing, timing);
+    assert.equal(state.document, document);
+    if (result === "success") {
+      render.viewCandidate.commit();
+      render.onCommitted({});
+      await pending;
+      assert.equal(state.timing, null);
+      assert.notEqual(state.document, document);
+    } else {
+      if (result === "cancelled") render.onCancelled();
+      else render.onFailed(new Error("layout failed"));
+      await assert.rejects(pending, result === "failed" ? /layout failed/ : { name: "AbortError" });
+    }
+  }
+});
+
+test("only the original sample measurements in an old session are cleared by a side import", async () => {
+  const sample = createHarnessState(), { controller } = createInputHarness(sample);
+  await controller.loadDesign(sampleNetlist, "built-in sample");
+  const { builtInSample, ...legacy } = sample.timing;
+  assert.equal(builtInSample, true);
+  for (const changed of [false, true]) {
+    const timing = structuredClone(legacy);
+    if (changed) timing.records[0].slack = -12;
+    const snapshot = decodeSessionSnapshot(encodeSessionSnapshot({ ...createSessionSnapshot(sample), timing }));
+    const state = createHarnessState(), input = createInputHarness(state).controller;
+    await input.initializeApplication(snapshot);
+    assert.ok(state.timing);
+    Object.assign(state.compare, { active: true, leftModuleName: "compare_demo", rightModuleName: "compare_demo_Flex" });
+    await input.loadDesign("module trial(); endmodule", "trial.v", null, { compareSide: "right" });
+    if (changed) assert.equal(state.timing.records[0].slack, -12);
+    else assert.equal(state.timing, null);
+  }
 });
 
 test("quick input controller routes multi-file selections, Add inputs, and Compare A/B actions", async () => {

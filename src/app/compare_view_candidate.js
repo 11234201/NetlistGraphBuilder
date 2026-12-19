@@ -53,7 +53,7 @@ export function compareCandidateRect(elements, layout) {
 export function createCompareViewActions({
   elements, readCompareSource, readCompare, readModule, readPair, readSingle,
   dispatchSingle, dispatchSide, runHistory, setStatus, renderCompareModuleOptions, renderCompareGraphs,
-  commitSelection, commitExit, renderSingle
+  commitSelection, commitExit, renderSingle, choosePeer, log
 }) {
   function handleCompareOutputChange(event, coneDepth = null) {
     const outputName = event.target.value || null;
@@ -84,18 +84,57 @@ export function createCompareViewActions({
     });
   }
 
-  function enterCompareView() {
-    renderCompareModuleOptions();
-    const left = readModule() || readCompareSource("left").modules[0];
-    const right = recommendModulePair(readCompareSource("left").modules || [], left?.name)
-      || readCompareSource("left").modules.find((module) => module !== left);
-    if (!left || !right) {
-      setStatus("Compare requires at least two modules");
+  // A remote Enter or a second choice can start preparing the same source
+  // before Compare becomes active. Only the latest picker can submit a pair.
+  let pendingPicker;
+  function enterCompareView({ interactive = false } = {}) {
+    pendingPicker?.abort();
+    const { document, modules, pinned } = readCompareSource("left");
+    const local = !pinned && !document?.model?.provider;
+    const left = readModule() || modules[0];
+    const peers = modules.filter(module => module !== left);
+    if (!left || !peers.length) {
+      setStatus(interactive && local && left
+        ? "Use File → Add design file(s)… to add a second module, then click Compare."
+        : "Compare requires at least two modules");
       return;
     }
-    elements.leftModuleSelect.value = left.name;
-    elements.rightModuleSelect.value = right.name;
-    return applyCompareSelection();
+    const suggested = recommendModulePair(modules, left.name);
+    if (interactive && local && !suggested && peers.length > 1 &&
+        peers.some(peer => peer.sourceFile && peer.sourceFile !== left.sourceFile)) {
+      return choose();
+    }
+    return open(suggested || peers[0]);
+
+    function currentSource() {
+      const current = readCompareSource("left");
+      return !readCompare().active && current.document === document &&
+        (readModule() || current.modules[0]) === left ? current : null;
+    }
+    async function choose() {
+      const picker = new AbortController();
+      pendingPicker = picker;
+      let right;
+      try { right = await choosePeer(left, peers, picker.signal); }
+      catch (error) {
+        if (picker.signal.aborted || !currentSource() || error?.name === "AbortError") return;
+        log("error", "ui", "Could not open the module picker", { operation: "compare.choose-peer",
+          code: "compare.choose-peer.failed", error, documentId: document?.documentId,
+          documentRevision: document?.sourceRevision, moduleName: left.name, side: "right" });
+        setStatus("Could not choose module B. Try Compare again.");
+        return;
+      } finally {
+        if (pendingPicker === picker) pendingPicker = null;
+      }
+      if (!picker.signal.aborted && right && currentSource()?.modules.includes(right)) return open(right);
+    }
+
+    function open(right) {
+      renderCompareModuleOptions();
+      elements.leftModuleSelect.value = left.name;
+      elements.rightModuleSelect.value = right.name;
+      return applyCompareSelection();
+    }
   }
 
   function applyCompareSelection(options = {}) {
@@ -104,6 +143,7 @@ export function createCompareViewActions({
   }
 
   function applyCompareSelectionImpl(options = {}) {
+    pendingPicker?.abort();
     const pair = options.occurrencePair;
     if (pair && (readCompare().active || !pair.left?.occurrencePath?.length || !pair.right?.occurrencePath?.length ||
         pair.left.rootModuleName === pair.right.rootModuleName &&

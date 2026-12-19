@@ -4,6 +4,25 @@ import { prepareCompareTimingImport } from "./compare_side_timing.js";
 import { parseInput } from "./import_candidate.js";
 import { writeTimingLog } from "./timing_match_log.js";
 import { assertCurrentImport } from "./netlist_workspace_policy.js";
+import { importTimingSource } from "../domains/netlist/timing_import.js";
+import { isBuiltInSample } from "./design_source_identity.js";
+import { sampleTiming } from "./sampleTiming.js";
+
+const sampleName = "built-in sample timing";
+
+export function resolveSampleTiming(files, timing, disabled) {
+  if (!isBuiltInSample(files[0])) return timing;
+  const standalone = files.length === 1;
+  if (!timing && (!standalone || disabled)) return null;
+  // Older snapshots can carry an unmarked dataset. A matching filename
+  // alone does not identify the synthetic measurements.
+  if (timing && (timing.fileName !== sampleName || timing.paths?.length)) return timing;
+  const demo = importTimingSource(sampleTiming, { name: sampleName }).timing;
+  if (timing && (timing.unit !== demo.unit || timing.stage !== demo.stage ||
+      timing.records?.length !== demo.records.length || !demo.records.every((record, i) =>
+        Object.keys(record).every(key => timing.records[i]?.[key] === record[key])))) return timing;
+  return standalone ? { ...demo, builtInSample: true } : null;
+}
 
 function formatCount({ instanceCount, pathCount }) {
   return `${instanceCount} instance(s)${pathCount ? ` · ${pathCount} critical path(s)` : ""}`;
@@ -15,7 +34,8 @@ export function createTimingInput({ state, services, compareSideActions, activit
     const context = { operation: "timing.import", fileName: label, compareSide, append,
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision };
     const side = compareSide === "left" || compareSide === "right";
-    const existingTiming = append && (side ? state.compare.sideTiming?.[compareSide] : state.timing);
+    const shared = state.timing?.builtInSample ? null : state.timing;
+    const existingTiming = append && (side ? state.compare.sideTiming?.[compareSide] : shared);
     writeTimingLog(services.logProcess, "info", `Parsing timing ${label}`, { ...context, code: "timing.parse-started" });
     return parseInput(() => importTimingText(text, { name: label, signal, existingTiming, onProgress: task?.update }),
       ready, error => {

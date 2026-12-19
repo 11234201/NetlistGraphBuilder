@@ -1,6 +1,11 @@
 import { formatMergedSourceLabel } from "../domains/netlist/design_merge.js";
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { recommendModulePair } from "../analysis/moduleCompare.js";
+import { sampleNetlist } from "./sampleNetlist.js";
+
+export function isBuiltInSample(file) {
+  return file?.name === "built-in sample" && file.text === sampleNetlist;
+}
 
 export function sourcePayloadForIdentity(sourceFiles, singleSource) {
   if (sourceFiles.length <= 1) return singleSource;
@@ -55,10 +60,12 @@ export function prepareDesignSources(state, source, label, restore, append, comp
     ? restore.sourceFiles.filter((entry) => entry && typeof entry.text === "string")
     : [];
   const restoreMulti = validRestoredFiles.length > 1;
-  const canAppend = Boolean(!restoreMulti && (append || compareSide) && state.design && state.currentSourceLabel !== "built-in sample");
   const existingFiles = state.sourceFiles?.length
     ? state.sourceFiles
     : (state.currentSource ? [{ name: state.currentSourceLabel || "Verilog", text: state.currentSource }] : []);
+  const targeted = compareSide === "left" || compareSide === "right";
+  const sample = existingFiles.length === 1 && isBuiltInSample(existingFiles[0]);
+  const canAppend = Boolean(!restoreMulti && state.design && (targeted || append && !sample));
   const nextSourceFiles = restoreMulti
     ? validRestoredFiles.map((entry) => ({ name: entry.name || "Verilog", text: entry.text }))
     : canAppend

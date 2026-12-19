@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { compareModules } from "../../src/analysis/moduleCompare.js";
 import { createAppState } from "../../src/app/appState.js";
 import { createCompareWorkspaceController } from "../../src/app/compare_workspace_controller.js";
 import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
@@ -17,7 +18,7 @@ import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
-function fixture(compute) {
+function fixture(compute, analyzeCompare) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   state.design = parseVerilog(["one", "two", "three"].map(name =>
     `module ${name}(input a,output y,z); wire n;
@@ -54,7 +55,7 @@ function fixture(compute) {
       } };
     }
   };
-  const controller = createCompareWorkspaceController({ state, elements, services, activity, presentation, compute });
+  const controller = createCompareWorkspaceController({ state, elements, services, activity, presentation, compute, analyzeCompare });
   return { controller, state, activity, presentation, elements, sessions, services, logs };
 }
 
@@ -209,6 +210,31 @@ test("Compare compute scene failure reports the failing side once and preserves 
   assert.equal(details.side, "right");
   assert.equal(details.rightModule, "three");
   assert.ok(details.jobId && details.activityId);
+});
+
+test("a Compare statistics failure retains the committed pair and reports the original error once", async () => {
+  const error = new Error("Cannot read fanout", { cause: new Error("Unreadable edge") });
+  const { controller, state, elements, logs } = fixture(undefined, (left, right, a, b) => {
+    const badEdge = { get source() { throw error; } };
+    return compareModules(left, right, a, right.name === "three" ? { ...b, edges: [badEdge] } : b);
+  });
+  await controller.applyCompareSelection();
+  const { fullGraphs, analysis } = state.compare;
+  elements.rightModuleSelect.value = "three";
+  await controller.applyCompareSelection();
+  assert.equal(state.compare.fullGraphs, fullGraphs);
+  assert.equal(state.compare.analysis, analysis);
+  assert.equal(elements.rightModuleSelect.value, "two");
+  const failures = logs.filter(([level]) => level === "error");
+  assert.equal(failures.length, 1);
+  const details = failures[0][3];
+  assert.equal(details.operation, "render.mount");
+  assert.equal(details.code, "render.mount-failed");
+  assert.equal(details.error, error);
+  assert.equal(details.rightModule, "three");
+  assert.equal(details.documentId, "pair");
+  assert.equal(details.outcome, "retained-workspace");
+  assert.ok(details.activityId && details.requestId);
 });
 
 test("a presentation-only Compare refresh keeps scene compilation in the Worker", async () => {

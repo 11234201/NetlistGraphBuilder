@@ -22,7 +22,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.layoutProviderSelect.addEventListener("change", handleLayoutProviderChange);
   elements.compareButton.addEventListener("click", () => {
     if (compare.isActive()) exitCompareView();
-    else enterCompareView();
+    else enterCompareView({ interactive: true });
   });
   elements.applyCompareButton.addEventListener("click", applyCompareSelection);
   elements.exitCompareButton.addEventListener("click", exitCompareView);

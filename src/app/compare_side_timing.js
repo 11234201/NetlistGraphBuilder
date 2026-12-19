@@ -1,5 +1,6 @@
 import { mergeImportedTiming } from "../domains/netlist/timing_import.js";
 import { timingForView } from "./compare_source_scope.js";
+import { compareModuleLabel } from "../ui/compare_module_options.js";
 
 export function prepareCompareTimingImport(compare, actions, side, timing, label, append) {
   const result = actions?.setCompareSideTiming
@@ -23,7 +24,7 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
     const occurrence = compare.occurrenceContexts?.[side];
     const location = occurrence?.occurrencePath?.length
       ? " @ " + [occurrence.rootModuleName, ...occurrence.occurrencePath].join(" / ") : "";
-    const base = `${side === "left" ? "A" : "B"} · ${module?.displayName || module?.name || side}${location}`;
+    const base = `${side === "left" ? "A" : "B"} · ${module ? compareModuleLabel(module) : side}${location}`;
     const label = timingLabel ? `${base} · ${timingLabel}` : base;
     const rawDetail = module?.name && module.name !== module.displayName ? `${base}\n${module.name}` : base;
     header.title = timingLabel ? `${rawDetail}\nTiming (${side === "left" ? "A" : "B"}): ${timingLabel}` : rawDetail;

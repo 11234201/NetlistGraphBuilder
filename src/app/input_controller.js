@@ -4,15 +4,13 @@ import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
 import { sampleNetlist } from "./sampleNetlist.js";
-import { sampleTiming } from "./sampleTiming.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
 import { parseCellConfig } from "../infer/cellConfig.js";
 import { parseInput, prepareDesignCandidate, prepareMergeCandidate } from "./import_candidate.js";
 import { importNetlistSources, indexNetlistDocument, parseGoldenInput } from "../domains/netlist/parse_runtime.js";
-import { importTimingSource } from "../domains/netlist/timing_import.js";
 import { resetDesignWorkspace } from "./appState.js";
 import { logDesignDiagnostics } from "./design_diagnostics.js";
-import { createTimingInput } from "./timing_input_controller.js";
+import { createTimingInput, resolveSampleTiming } from "./timing_input_controller.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
 import { restoreSessionCameraAndRouting, restoreSessionNavigation } from "./session_view_restore.js";
@@ -219,10 +217,10 @@ export function createInputController({ state, elements, services, activity, rea
         const layoutPolicy = resolveImportedWorkspacePolicy(services.singleViewSession.readState().layoutPolicy,
           { archiveRestore, canAppend, storedPolicy: restore?.layoutPolicy });
         let timing = restore?.timing || preservedTiming;
-        if (!timing && label === "built-in sample" && !restore?.timingDisabled) {
-          try { timing = importTimingSource(sampleTiming, { name: "built-in sample timing" }).timing; }
-          catch (error) { emitImportLog("warning", "timing", "Built-in sample timing could not be loaded", { error }); }
-        }
+        try { timing = resolveSampleTiming(nextSourceFiles, timing, restore?.timingDisabled); }
+        catch (error) { emitImportLog("warning", "timing", "Built-in sample timing could not be loaded", {
+          operation: "timing.sample", code: "timing.sample-failed", documentId: documentEnvelope.documentId, error
+        }); }
         const firstModule = (canAppend && remapModule(design.modules, prevCurrentSnapshot))
           || restoredModule
           || design.modules[0];
@@ -315,6 +313,7 @@ export function createInputController({ state, elements, services, activity, rea
     prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal
   }) {
     const sourceIdentity = createSourceIdentity(effectiveLabel, sourcePayloadForIdentity(nextSourceFiles, ""));
+    const clearDemoTiming = state.timing?.builtInSample;
     const commit = () => {
       if (activity) onDesignParsed?.();
       if (state.document?.documentId) services.workspaceJobs.cancelDocument(state.document.documentId);
@@ -326,6 +325,7 @@ export function createInputController({ state, elements, services, activity, rea
       state.currentSource = null;
       state.currentSourceLabel = effectiveLabel;
       state.sourceIdentity = sourceIdentity;
+      if (clearDemoTiming) state.timing = null;
       state.searchIndex = searchIndex;
       services.clearSearch();
       const remappedCurrent = remapModule(design.modules, prevCurrentSnapshot) || design.modules[0];
@@ -343,7 +343,8 @@ export function createInputController({ state, elements, services, activity, rea
     } else if (compareSide === "right") {
       rightModule = pickAddedCompareModule(addedModules, leftModule) || rightModule;
     }
-    const readyMessage = `Loaded ${effectiveLabel}: ${design.modules.length} module(s)`;
+    const readyMessage = `Loaded ${effectiveLabel}: ${design.modules.length} module(s)` +
+      (clearDemoTiming ? " · Sample timing cleared" : "");
 
     return new Promise((resolve, reject) => {
       const callbacks = {
@@ -370,6 +371,7 @@ export function createInputController({ state, elements, services, activity, rea
               leftModuleName: leftModule.name, rightModuleName: rightModule.name });
           }
         });
+        if (clearDemoTiming) viewCandidate.compare.timing = null;
         services.renderCompareGraphs({ ...callbacks, viewCandidate });
         return;
       }
