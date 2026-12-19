@@ -53,6 +53,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   let resolution = null;
   const gestures = new Set();
   const renderer = createCanvasRenderer({ scene: displayScene, painter, context: bufferContext,
+    postTask: window.scheduler?.postTask?.bind(window.scheduler),
     requestFrame, cancelFrame, now: window.performance.now.bind(window.performance), onPaint: finishPaint, onError: paintFailed });
 
   Object.assign(mountElement.style, { position: "relative", width: "100%", height: "100%", overflow: "hidden" });
@@ -150,7 +151,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     resizeCanvas(buffer, width, height, dpr);
     painting = true;
     restoring = recovery;
-    renderer.paint({ width, height, dpr, rect, camera: transform, projection: createViewportProjection(rect, bounds, transform), compare,
+    renderer.paint({ width, height, dpr, rect, recovery, camera: transform, projection: createViewportProjection(rect, bounds, transform), compare,
       isCurrent: paintIsCurrent, initial: !paintedView, onPaintCancelled, onProgress: paintedView ? null : onProgress });
   }
 

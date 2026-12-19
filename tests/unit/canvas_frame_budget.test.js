@@ -4,15 +4,15 @@ import { createCanvasRenderer } from "../../src/render/canvas/canvas_renderer.js
 import { createCanvasScenePainter } from "../../src/render/canvas/canvas_scene_painter.js";
 import { svgElement } from "../../src/render/svg_scene_renderer.js";
 
-function renderQueue(scene, painter, now, context = {}) {
+function renderQueue(scene, painter, now, context = {}, postTask) {
   const frames = [], completed = [], errors = [];
   const renderer = createCanvasRenderer({
-    scene, painter, now, context: Object.assign(context, { canvas: {}, setTransform() {}, clearRect() {} }),
+    scene, painter, now, postTask, context: Object.assign(context, { canvas: {}, setTransform() {}, clearRect() {} }),
     requestFrame: callback => frames.push(callback), cancelFrame: () => frames.splice(0),
     onPaint: view => completed.push(view), onError: error => errors.push(error)
   });
   return {
-    frames, completed, errors,
+    frames, completed, errors, cancel: renderer.cancel,
     paint: options => renderer.paint({ width: 100, height: 100, dpr: 1, initial: true,
       projection: { x: 0, y: 0, scale: 1 }, isCurrent: () => true, ...options })
   };
@@ -65,6 +65,63 @@ test("Canvas spends only the remaining budget on chunks before a cancellable con
   assert.equal(queue.errors[0], failure);
   assert.equal(queue.completed.length, 0);
   assert.equal(queue.frames.length, 0);
+});
+
+const large = { bounds: { x: 0, y: 0, width: 100, height: 100 }, wireItems: [], nodes: Array(6400).fill({}) };
+const recovery = { initial: false, recovery: true };
+
+test("large recovery yields to input between drawing and atomic commit, including the final batch", () => {
+  let time = 0, drawn = 0;
+  const tasks = [];
+  const queue = renderQueue(large, { drawNode() { if (++drawn === 24) time += 8; } }, () => time, {},
+    async callback => { tasks.push(callback); });
+  queue.paint(recovery);
+  assert.equal(tasks.length, 0, "first slice still belongs to the next animation frame");
+  queue.frames.shift()();
+  assert.equal(drawn, 24);
+  assert.equal(queue.frames.length, 0);
+  tasks.shift()();
+  assert.equal(drawn, large.nodes.length);
+  assert.equal(queue.completed.length, 0);
+  queue.cancel();
+  tasks.shift()();
+  assert.equal(queue.completed.length, 0, "a new gesture invalidates even a fully drawn buffer");
+  queue.paint(recovery);
+  queue.frames.shift()();
+  tasks.shift()();
+  assert.equal(queue.completed.length, 1);
+  assert.deepEqual(queue.errors, []);
+});
+
+test("first paint, non-gesture redraws and browsers without task scheduling keep frame continuations", () => {
+  for (const options of [{}, { initial: false }, recovery]) {
+    let time = 0, drawn = 0;
+    const queue = renderQueue(large, { drawNode() { if (++drawn === 24) time += 8; } }, () => time,
+      {}, options.recovery ? undefined : () => assert.fail("unexpected task"));
+    queue.paint(options);
+    queue.frames.shift()();
+    assert.equal(drawn, 24);
+    queue.frames.shift()();
+    assert.equal(queue.completed.length, 1);
+    assert.deepEqual(queue.errors, []);
+  }
+});
+
+test("recovery task failures keep the original exception, with late failures isolated from the next paint", async () => {
+  for (const mode of ["reject", "supersede", "throw"]) {
+    const error = new Error("scheduler unavailable", { cause: new TypeError("underlying scheduler") });
+    const queue = renderQueue(large, { drawNode() {} }, () => 0, {}, () => {
+      if (mode === "throw") throw error;
+      return Promise.reject(error);
+    });
+    queue.paint(recovery);
+    queue.frames.shift()();
+    if (mode === "supersede") queue.paint({});
+    await Promise.resolve();
+    assert.equal(queue.errors.length, mode === "supersede" ? 0 : 1);
+    if (mode !== "supersede") assert.equal(queue.errors[0], error);
+    assert.equal(queue.completed.length, 0);
+  }
 });
 
 test("Canvas overview reuses node roles across frames but resets fill after ports and theme changes", () => {

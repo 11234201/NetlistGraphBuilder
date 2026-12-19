@@ -7,7 +7,7 @@ const OVERVIEW_CHUNK_SIZE = 256;
 const DETAIL_CHUNK_SIZE = 24;
 const VIEWPORT_MARGIN_PIXELS = 32;
 
-export function createCanvasRenderer({ scene, painter, context, requestFrame, cancelFrame, now, onPaint, onError }) {
+export function createCanvasRenderer({ scene, painter, context, requestFrame, cancelFrame, postTask, now, onPaint, onError }) {
   let paintEpoch = 0;
   let pendingFrame = null;
 
@@ -40,10 +40,20 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
     }
 
     function schedule(callback) {
-      pendingFrame = requestFrame(() => {
-        pendingFrame = null;
+      function run() {
         if (!current()) return;
         try { callback(); } catch (error) { onError(error); }
+      }
+      // Start in the animation frame. During recovery the retained bitmap is
+      // already visible. Yield between slices to input instead of occupying
+      // the next frame's input dispatch with a draw and a buffer copy.
+      if (view.recovery && callback !== start && postTask) {
+        postTask(run).catch(error => { if (current()) onError(error); });
+        return;
+      }
+      pendingFrame = requestFrame(() => {
+        pendingFrame = null;
+        run();
       });
     }
 
@@ -105,6 +115,11 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
         if (sliced && now() >= deadline && nextNode < nodeCount) return yieldPaint();
       }
       report();
+      if (view.recovery && sliced && postTask) schedule(commit);
+      else commit();
+    }
+
+    function commit() {
       if (current()) onPaint({ ...view, nodeIndexes, wireIndexes }, nodeCount, wireCount, detail);
     }
 
