@@ -10,6 +10,7 @@ import { createViewHistory } from "./viewHistory.js";
 import { createWorkspaceArtifactCache } from "./workspaceArtifactCache.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { normalizeViewportFrame } from "../foundation/viewport_frame.js";
+import { hasLiveInstances } from "./compare_pair_scope.js";
 
 export function hasLoadedDesignSource(state) {
   return Boolean(state?.currentSource || state?.sourceFiles?.length);
@@ -195,6 +196,8 @@ export function restoreModuleWorkspace(state, moduleName, restoreNavigation = (v
 
 export function saveCompareWorkspace(state, { pinned = false } = {}) {
   if (pinned || Object.getOwnPropertyDescriptor(state.compare, "sourceBindings")?.value) return;
+  // Definition-only keys cannot own an explicit live instance pair.
+  if (hasLiveInstances(state)) return;
   const key = compareWorkspaceKey(state.compare.leftModuleName, state.compare.rightModuleName);
   if (!key) return;
   state.compareWorkspaces.set(key, cloneCompareAdjustments(state.compare));
@@ -208,7 +211,7 @@ export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, 
   const saved = !occurrences && state.compareWorkspaces.get(compareWorkspaceKey(leftModuleName, rightModuleName));
   const fresh = saved || createCompareState(state.compare);
   state.compare.occurrenceContexts = { ...(occurrences || fresh.occurrenceContexts) };
-  if (occurrences) {
+  if (occurrences || state.document?.model?.provider) {
     for (const side of ["left", "right"]) {
       if (!state.compare.sideTiming[side]?.providerBinding) continue;
       state.compare.sideTiming[side] = null;

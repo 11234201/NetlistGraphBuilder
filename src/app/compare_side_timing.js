@@ -1,4 +1,5 @@
 import { mergeImportedTiming } from "../domains/netlist/timing_import.js";
+import { timingForView } from "./compare_source_scope.js";
 
 export function prepareCompareTimingImport(compare, actions, side, timing, label, append) {
   const result = actions?.setCompareSideTiming
@@ -16,7 +17,7 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
     const header = elements.compareMount.querySelector(`[data-compare-side="${side}"] > header`);
     if (!header) return;
     const source = readSource(side);
-    const timingLabel = source.pinned ? `rev ${source.scope.sourceRevision}${compare.sideTiming?.[side] ? " timing" : " · no timing"}` : compare.sideTiming?.[side]
+    const timingLabel = source.pinned ? `rev ${source.scope.sourceRevision}${compare.sideTiming?.[side] ? " timing" : " · no timing"}` : timingForView(source, compare.sideTiming?.[side])
       ? (compare.sideTimingLabels?.[side] || "timing override")
       : null;
     const occurrence = compare.occurrenceContexts?.[side];
@@ -38,10 +39,11 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
       ["left", elements.compareLeftTimingStatus, elements.compareLeftClearTimingButton],
       ["right", elements.compareRightTimingStatus, elements.compareRightClearTimingButton]
     ]) {
-      const sideTiming = compare.sideTiming?.[side];
+      const source = readSource(side);
+      const sideTiming = timingForView(source, compare.sideTiming?.[side]);
       const label = compare.sideTimingLabels?.[side];
       if (statusEl) {
-        const shared = readSource(side).pinned ? null : readTiming();
+        const shared = timingForView(source, null, readTiming());
         statusEl.textContent = sideTiming
           ? `${label || "override"} (${sideTiming.instanceCount})`
           : shared ? `shared (${shared.instanceCount})` : "none";

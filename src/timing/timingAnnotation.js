@@ -1,4 +1,4 @@
-import { getNodeInstance } from "./timing_names.js";
+import { getNodeInstance, prepareTimingPoint } from "./timing_names.js";
 import { normalizeTimingDisplayPolicy, createPortTimingObject, annotateTimingBadges } from "./timing_badges.js";
 import { createModulePointMatcher, createHierarchyTimingContext, selectModuleRecords } from "./timing_scopes.js";
 import {
@@ -38,7 +38,11 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   const moduleMatcher = createModulePointMatcher(targetModuleName, hierarchyContext.moduleNames);
   if (!timing.records?.length) return graph;
   const cellIndex = buildCellIndex(graph.nodes);
-  const diagnostics = createMatchDiagnostics(timing, hierarchyContext, (point) => cellsNamedInPoint(point, cellIndex));
+  // Diagnostics for rejected or excluded rows may also run outside the
+  // matching loop. Retain just the current row, never the entire report.
+  let currentPoint;
+  const diagnostics = createMatchDiagnostics(timing, hierarchyContext, raw =>
+    cellsNamedInPoint(raw, cellIndex, currentPoint?.raw === raw ? currentPoint : undefined));
   const withEvidence = (node) => diagnostics.byCell.has(node.id)
     ? { ...node, timingMatchEvidence: diagnostics.byCell.get(node.id) } : node;
   const scopedItems = selectModuleRecords(timing, hierarchyContext, diagnostics);
@@ -68,16 +72,18 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   };
   for (const item of scopedItems) {
     const { record, stripPrefixes, allowModulePattern, allowPortPrefix } = item;
+    currentPoint = prepareTimingPoint(record.point);
     const candidates = getPointCandidates(
       record.point,
       moduleMatcher,
       stripPrefixes,
       allowModulePattern,
-      allowPortPrefix
+      allowPortPrefix,
+      currentPoint
     );
     let exactTarget = null;
     if (candidates.moduleNameIssue) {
-      exactTarget = getExactTimingPoint(record, cellIndex, portIndex, netTopology);
+      exactTarget = getExactTimingPoint(record, cellIndex, portIndex, netTopology, currentPoint);
       if (!exactTarget) {
         diagnostics.unmatched(record, candidates);
         continue;
@@ -88,8 +94,8 @@ export function annotateGraphTiming(graph, timing, options = {}) {
 
     if (explicitKind === "pin") {
       const match =
-        tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex) ||
-        (!exactTarget && tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId));
+        tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex, currentPoint) ||
+        (!exactTarget && tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId, currentPoint));
       if (match) recordMatch(match, record);
       else diagnostics.unmatched(record, candidates);
       continue;
@@ -97,8 +103,8 @@ export function annotateGraphTiming(graph, timing, options = {}) {
 
     if (explicitKind === "port") {
       const match =
-        tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId) ||
-        (!exactTarget && tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex));
+        tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId, currentPoint) ||
+        (!exactTarget && tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex, currentPoint));
       if (match) recordMatch(match, record);
       else diagnostics.unmatched(record, candidates);
       continue;
@@ -120,14 +126,14 @@ export function annotateGraphTiming(graph, timing, options = {}) {
 
     // Default disambiguation when kind is omitted:
     // 1. Cell Pin (validated against existing cells in graph, unless exact port name takes precedence when pin doesn't exist)
-    const pinMatch = tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex);
+    const pinMatch = tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex, currentPoint);
     if (pinMatch) {
       recordMatch(pinMatch, record);
       continue;
     }
 
     // 2. Boundary Port (supports escaped port names containing '/')
-    const portMatch = tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId);
+    const portMatch = tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId, currentPoint);
     if (portMatch) {
       recordMatch(portMatch, record);
       continue;

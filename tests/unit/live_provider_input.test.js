@@ -105,6 +105,35 @@ test("ordinary pages and disabled providers do not import a live document", asyn
   await disabled.input.start(); assert.equal(disabled.calls.length, 1); assert.deepEqual(disabled.installed, []);
 });
 
+test("empty live startup offers recovery after failure, disabled configuration or user cancellation only", async () => {
+  const failure = new Error("provider offline", { cause: new Error("socket closed") });
+  for (const result of ["failed", "disabled", "cancelled", "superseded", "disposed"]) {
+    const activity = createWorkbenchActivity({ delayMs: 0 });
+    let release;
+    const h = harness({ activity, context: () => ({ page: "p1" }), config: () => {
+      if (result === "failed") throw failure;
+      if (result === "disabled") return Response.json({ enabled: false });
+      return new Promise(resolve => { release = resolve; });
+    } });
+    const pending = h.input.start();
+    if (result === "cancelled") activity.cancelChannel();
+    if (result === "superseded") h.requests.begin();
+    if (result === "disposed") h.input.dispose();
+    release?.(Response.json({ enabled: true, protocol: "ngb-provider/1.0" }));
+    await pending;
+    if (result === "superseded" || result === "disposed") assert.deepEqual(h.status, []);
+    else assert.match(h.status.at(-1), /Open a netlist or reconnect/);
+    assert.equal(h.logs.length, result === "failed" ? 1 : 0);
+    if (result === "failed") {
+      assert.equal(h.logs[0][3].error, failure);
+      assert.equal(h.logs[0][3].operation, "provider.import");
+      assert.equal(h.logs[0][3].page, "p1");
+    }
+    assert.deepEqual(h.installed, []);
+    h.input.dispose();
+  }
+});
+
 test("an initial context query failure stays at the Provider import owner without rejecting the remote bridge", async () => {
   const failure = new Error("active context unavailable");
   const h = harness({ context: () => { throw failure; } });

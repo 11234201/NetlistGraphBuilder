@@ -62,6 +62,22 @@ test("event handlers are awaited in order and reconnect resumes only after a suc
   assert.deepEqual(starts, [1, 2, 3]); assert.deepEqual(h.failures, []); h.stream.close();
 });
 
+test("connected notification runs once per opened reader and callback failure releases that reader", async () => {
+  const first = channel(), second = channel(), error = new Error("connection observer");
+  let count = 0;
+  const h = harness([first.response, second.response], { onConnected() { if (++count === 2) throw error; } });
+  h.stream.start();
+  await until(() => count === 1);
+  first.end();
+  await until(() => h.clock.timers.size === 1);
+  await h.clock.tick();
+  await until(() => h.failures.length === 1);
+  assert.equal(h.failures[0].error, error);
+  assert.equal(h.failures[0].details.code, "provider.events-callback-failed");
+  assert.equal(second.cancelled(), 1);
+  assert.equal(h.clock.timers.size, 0);
+});
+
 test("state events share the SSE cursor without resetting the last accepted revision", async () => {
   const wire = channel(), h = harness([wire.response]);
   const state = (eventId, state) => `id: ${eventId}\nevent: provider.state\ndata: ${JSON.stringify({

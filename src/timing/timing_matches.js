@@ -3,6 +3,7 @@ import {
   unescapeSlashes,
   normalizePinName,
   normalizeHierarchicalName,
+  prepareTimingPoint,
   findLastUnescapedSlash
 } from "./timing_names.js";
 import { summarizePins } from "./timing_badges.js";
@@ -197,8 +198,9 @@ export function resolveSignalTimingDrivers(netTopology, range) {
   return typeof netTopology.querySignalDrivers === "function" ? netTopology.querySignalDrivers(range) : null;
 }
 
-export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], allowModulePattern = true, allowPortPrefix = true) {
-  const normPoint = normalizeHierarchicalName(rawPoint);
+export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], allowModulePattern = true, allowPortPrefix = true,
+  point = prepareTimingPoint(rawPoint)) {
+  const { normalized: normPoint, written: writtenPoint } = point;
   if (!normPoint) return [];
   const candidates = [];
   const candidateMap = new Map();
@@ -213,8 +215,6 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
     }
   };
 
-  const writtenPoint = String(rawPoint || "").trim();
-
   for (const { prefix, occurrenceKey } of stripPrefixes) {
     if (writtenPoint !== normPoint && writtenPoint.startsWith(`${prefix}/`)) {
       addCandidate(writtenPoint.slice(prefix.length + 1), occurrenceKey);
@@ -223,7 +223,7 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
   }
 
   const normModule = moduleMatcher?.normModule || "";
-  if (normModule) {
+  if (normModule && (allowModulePattern || allowPortPrefix)) {
     const matched = moduleMatcher.match(normPoint);
     const exactModulePrefix = allowModulePattern && normPoint.startsWith(`${normModule}/`);
     if (!stripPrefixes.length && !exactModulePrefix && (allowModulePattern || allowPortPrefix)) {
@@ -246,10 +246,9 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
   return candidates;
 }
 
-export function getExactTimingPoint(record, cellIndex, portIndex, netTopology) {
-  const point = normalizeHierarchicalName(record.point);
-  const names = [String(record.point || "").trim(), point, unescapeSlashes(point)];
-  const split = findLastUnescapedSlash(point);
+export function getExactTimingPoint(record, cellIndex, portIndex, netTopology, prepared = prepareTimingPoint(record.point)) {
+  const { normalized: point, slash: split } = prepared;
+  const names = [prepared.written, point, prepared.unescaped];
   for (const kind of record.kind ? [record.kind] : ["pin", "port", "net"]) {
     let matched = false;
     let matchedPoint = point;
@@ -266,9 +265,8 @@ export function getExactTimingPoint(record, cellIndex, portIndex, netTopology) {
 
 // Rejected rows have no verified owner. Look up the longest instance-name
 // suffix only to show same-name evidence, never to bind a timing value.
-export function cellsNamedInPoint(point, cellIndex) {
-  const name = normalizeHierarchicalName(point);
-  const split = findLastUnescapedSlash(name);
+export function cellsNamedInPoint(point, cellIndex, prepared = prepareTimingPoint(point)) {
+  const { normalized: name, slash: split } = prepared;
   if (split < 1) return [];
   const path = unescapeSlashes(name.slice(0, split)).trim();
   const earliest = path.length - cellIndex.maxInstanceLength;
@@ -284,28 +282,28 @@ export function cellsNamedInPoint(point, cellIndex) {
   return [];
 }
 
-export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex = null) {
-  const rawNormPoint = normalizeHierarchicalName(record.point);
-  const rawSlashIndex = findLastUnescapedSlash(rawNormPoint);
-  const rawFullPath = rawSlashIndex > 0 ? rawNormPoint.slice(0, rawSlashIndex).trim() : null;
-
+export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex = null,
+  point = prepareTimingPoint(record.point)) {
   for (const attempt of candidates) {
     const { text: candidate, occurrenceKey } = attempt;
-    const slashIndex = findLastUnescapedSlash(candidate);
+    const isNormalized = candidate === point.normalized;
+    const slashIndex = isNormalized ? point.slash : findLastUnescapedSlash(candidate);
     if (slashIndex <= 0 || slashIndex === candidate.length - 1) continue;
 
-    const instPath = candidate.slice(0, slashIndex).trim();
+    const instPath = isNormalized ? point.path : candidate.slice(0, slashIndex).trim();
     const rawPin = candidate.slice(slashIndex + 1).trim();
     const pinName = normalizePinName(rawPin);
     if (!instPath || !pinName) continue;
 
-    const matchedCells = findLongestSuffixCells(instPath, cellIndex, attempt);
+    const normalized = normalizeHierarchicalName(instPath);
+    const unescaped = unescapeSlashes(normalized);
+    const matchedCells = findLongestSuffixCells(normalized, unescaped, cellIndex, attempt);
     if (matchedCells.length === 0) continue;
     if (attempt.exactOnly && (matchedCells.length !== 1 || !matchedCells[0].pinSet.has(pinName))) continue;
 
     // If the unsplit candidate is an exact port name in the module, and the matched cell
     // explicitly defines pins that do NOT include pinName, let Port resolution win.
-    const unescapedCandidate = unescapeSlashes(candidate);
+    const unescapedCandidate = isNormalized ? point.unescaped : unescapeSlashes(candidate);
     if (
       (portIndex?.byName?.has(candidate) || portIndex?.byName?.has(unescapedCandidate)) &&
       matchedCells.every((item) => item.pinSet.size > 0 && !item.pinSet.has(pinName))
@@ -313,29 +311,36 @@ export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, 
       continue;
     }
 
-    addPinToGroup(cellPinGroups, instPath, rawFullPath || instPath, pinName, record);
+    const fullPath = point.path && point.path !== instPath ? unescapeSlashes(normalizeHierarchicalName(point.path)) : unescaped;
+    addPinToGroup(cellPinGroups, unescaped, fullPath, pinName, record);
     return { occurrenceKey: occurrenceKey || "" };
   }
   return null;
 }
 
-function findChildBoundaryAncestor(prefixPath, cellInstanceSet) {
-  if (!cellInstanceSet.size || !prefixPath) return null;
-  const segments = prefixPath.split("/");
-  for (let start = 0; start < segments.length; start += 1) {
-    let current = "";
-    for (let end = start; end < segments.length; end += 1) {
-      current = current ? `${current}/${segments[end]}` : segments[end];
-      if (cellInstanceSet.has(current)) return current;
+function findChildBoundaryAncestor(prefixPath, { instanceSet, maxInstanceLength }) {
+  if (!instanceSet.size || !prefixPath) return null;
+  // Preserve leftmost, shortest boundary precedence, including instances
+  // whose canonical name contains a slash.
+  for (let start = 0; start < prefixPath.length;) {
+    const next = prefixPath.indexOf("/", start);
+    if (next !== start) {
+      for (let end = next; ; end = prefixPath.indexOf("/", end + 1)) {
+        const stop = end < 0 ? prefixPath.length : end;
+        if (stop - start > maxInstanceLength) break;
+        const current = prefixPath.slice(start, stop);
+        if (instanceSet.has(current)) return current;
+        if (end < 0) break;
+      }
     }
+    if (next < 0) break;
+    start = next + 1;
   }
   return null;
 }
 
-function findLongestSuffixCells(instPath, cellIndex, attempt = null) {
-  const normInstPath = normalizeHierarchicalName(instPath);
+function findLongestSuffixCells(normInstPath, unescapedInstPath, cellIndex, attempt = null) {
   if (!normInstPath) return [];
-  const unescapedInstPath = unescapeSlashes(normInstPath);
 
   const exactRaw = cellIndex.byInstance.get(normInstPath);
   if (exactRaw && exactRaw.length > 0) return exactRaw;
@@ -346,16 +351,18 @@ function findLongestSuffixCells(instPath, cellIndex, attempt = null) {
   }
   if (attempt?.exactOnly) return [];
 
-  let slashIndex = unescapedInstPath.indexOf("/");
+  const earliest = Math.max(0, unescapedInstPath.length - cellIndex.maxInstanceLength - 1);
+  let slashIndex = unescapedInstPath.indexOf("/", earliest);
   while (slashIndex >= 0) {
-    const prefixBeforeInstance = unescapedInstPath.slice(0, slashIndex);
     const suffixInstance = unescapedInstPath.slice(slashIndex + 1);
     if (suffixInstance) {
       const matches = cellIndex.byInstance.get(suffixInstance);
       if (matches?.length) {
-        const boundary = findChildBoundaryAncestor(prefixBeforeInstance, cellIndex.instanceSet);
+        const boundary = findChildBoundaryAncestor(unescapedInstPath.slice(0, slashIndex), cellIndex);
         if (!boundary) return matches;
         if (attempt && !attempt.childBoundary) attempt.childBoundary = boundary;
+        // Every shorter suffix would still cross this child.
+        break;
       }
     }
     slashIndex = unescapedInstPath.indexOf("/", slashIndex + 1);
@@ -364,9 +371,7 @@ function findLongestSuffixCells(instPath, cellIndex, attempt = null) {
   return [];
 }
 
-function addPinToGroup(cellPinGroups, matchPath, fullPath, pinName, record) {
-  const normMatchPath = unescapeSlashes(normalizeHierarchicalName(matchPath));
-  const normFullPath = unescapeSlashes(normalizeHierarchicalName(fullPath || matchPath));
+function addPinToGroup(cellPinGroups, normMatchPath, normFullPath, pinName, record) {
   // Occurrences are checked before publishing any groups. Within a single
   // occurrence, both module-local and rooted points use the same pin group.
   const groupKey = "pin:" + normMatchPath;
@@ -459,12 +464,10 @@ function resolveMatchingPortNodes(candidate, portIndex) {
   return null;
 }
 
-export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId) {
-  const rawPoint = String(record.point || "").trim();
-  const normalizedPoint = normalizeHierarchicalName(rawPoint);
+export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId, point = prepareTimingPoint(record.point)) {
   // An escaped scalar may coexist with a vector bit that has the same
   // normalized spelling. Preserve the proven exact identity before aliases.
-  const exact = [rawPoint, normalizedPoint, unescapeSlashes(normalizedPoint)]
+  const exact = [point.written, point.normalized, point.unescaped]
     .find(point => portIndex.byName.has(point));
   const attempts = exact ? [{ text: exact, occurrenceKey: "" }] : candidates;
   for (const { text: candidate, occurrenceKey } of attempts) {
@@ -641,7 +644,8 @@ export function resolveCellTimingMatches(cellPinGroups, cellIndex, unit, stage, 
       directGroupsByNodeId.set(group.directNodeId, group);
       continue;
     }
-    const longest = findLongestSuffixCells(group.matchPath, cellIndex);
+    const normalized = normalizeHierarchicalName(group.matchPath);
+    const longest = findLongestSuffixCells(normalized, unescapeSlashes(normalized), cellIndex);
     if (longest.length !== 1) {
       diagnostics.unresolvedGroup("non-unique-cell-target", group, longest);
       if (longest.length > 1) {

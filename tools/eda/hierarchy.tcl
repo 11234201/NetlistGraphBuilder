@@ -29,7 +29,13 @@ proc ::ngb::ReadHierarchy {channel} {
     if {[catch {
         while {[gets $channel line] >= 0} {
             set status [DecodeEventJson $line]
-            if {[dict get $status phase] ni {listening directory indexed ready failed}} {error "Invalid hierarchy state"}
+            set phase [dict get $status phase]
+            if {$phase ni {listening directory indexed ready failed}} {error "Invalid hierarchy state"}
+            if {$phase eq "failed"} {
+                if {![regexp {^[[:alnum:]_.-]{1,128}$} [dict get $status code]]} {error "Invalid hierarchy error code"}
+            } else {
+                HierarchyPort $status
+            }
             dict set status pid [lindex [pid $channel] 0]
             set hierarchyState($channel) $status
         }
@@ -108,9 +114,11 @@ proc ::ngb::StartHierarchy {binary stateFile replace headless startup settings} 
     variable hierarchyTokens
     variable hierarchyOwners
     variable hierarchyState
-    if {[llength $startup] != 2 || [lindex $startup 0] ne "--module" ||
-        ![dict exists $settings -hierarchy] || ![dict exists $settings -liberty] ||
-        ([dict exists $settings -sta] && ![dict exists $settings -sdc])} {
+    if {[llength $startup] != 2 || [lindex $startup 0] ne "--module" || [lindex $startup 1] eq "" ||
+        ![dict exists $settings -hierarchy] || [dict get $settings -hierarchy] eq "" ||
+        ![dict exists $settings -liberty] || [dict get $settings -liberty] eq "" ||
+        ([dict exists $settings -sdc] && [dict get $settings -sdc] eq "") ||
+        ([dict exists $settings -sta] && ([dict get $settings -sta] eq "" || ![dict exists $settings -sdc]))} {
         return -code error -errorcode {NGB INVALID_ARGUMENT} "Use -hierarchy FILE -module TOP -liberty LIBRARIES ?-sdc FILE ?-sta EXECUTABLE??"
     }
     set node [lindex [auto_execok node] 0]
@@ -119,6 +127,9 @@ proc ::ngb::StartHierarchy {binary stateFile replace headless startup settings} 
     set input [file normalize [dict get $settings -hierarchy]]
     set libraries [dict get $settings -liberty]
     if {[file isfile $libraries]} {set libraries [list $libraries]}
+    if {[catch {llength $libraries} count] || !$count} {
+        return -code error -errorcode {NGB INVALID_ARGUMENT} "Expected a Liberty file or list of files"
+    }
     set sdc {}
     set sta {}
     if {[dict exists $settings -sdc]} {set sdc [file normalize [dict get $settings -sdc]]}
@@ -129,6 +140,7 @@ proc ::ngb::StartHierarchy {binary stateFile replace headless startup settings} 
     if {!$headless && !$replace} {lappend command --early-listen}
     lappend command $input [lindex $startup 1] $sdc $sta
     foreach library $libraries {
+        if {$library eq ""} {return -code error -errorcode {NGB INVALID_ARGUMENT} "Empty Liberty file name"}
         CheckPipelineArgument $library
         lappend command [file normalize $library]
     }

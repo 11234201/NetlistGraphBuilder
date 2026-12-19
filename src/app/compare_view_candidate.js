@@ -1,27 +1,31 @@
 import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { providerNavigationModule } from "./provider_navigation.js";
+import { comparePairChanged } from "./compare_pair_scope.js";
 
 const sides = ["left", "right"];
 const bySide = read => Object.fromEntries(sides.map(side => [side, read(side)]));
 
 // Resolve the target pair against its saved workspace without replacing either
 // live session. Side Timing belongs to a side, not to the saved module pair.
-export function preparePairCandidate({ compare, compareWorkspaces, presentationPolicy, timing }, leftModule, rightModule,
+export function preparePairCandidate(state, leftModule, rightModule,
   { createCompareState, restoreCompareWorkspace, occurrencePair }) {
-  const changed = Boolean(occurrencePair) || compare.leftModuleName !== leftModule.name || compare.rightModuleName !== rightModule.name;
+  const { compare, compareWorkspaces, presentationPolicy, timing } = state;
+  const changed = Boolean(occurrencePair) || comparePairChanged(state, leftModule.name, rightModule.name);
   const next = changed ? createCompareState(compare) : compare;
   if (occurrencePair) {
     next.occurrenceContexts = bySide(side => ({ rootModuleName: occurrencePair[side].rootModuleName,
       occurrencePath: [...occurrencePair[side].occurrencePath] }));
-    // Imported overrides are user-owned. Only a live overlay is tied to
-    // the previous occurrence and must be fetched again.
-    next.sideTiming = bySide(side => compare.sideTiming?.[side]?.providerBinding ? null : compare.sideTiming?.[side] ?? null);
   } else if (changed) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
+  // File reports belong to their side. A live overlay belongs to an
+  // occurrence, including when returning to a bare definition.
+  const resetTiming = occurrencePair || changed && state.document?.model?.provider;
+  if (resetTiming) next.sideTiming = bySide(side =>
+    compare.sideTiming?.[side]?.providerBinding ? null : compare.sideTiming?.[side] ?? null);
   return {
     compare: {
       leftModule, rightModule, outputName: next.outputName, forceWhole: next.wholeRequested,
-      ...(occurrencePair && { sideTiming: next.sideTiming, timing: timing?.providerBinding ? null : timing }),
+      ...(resetTiming && { sideTiming: next.sideTiming, timing: timing?.providerBinding ? null : timing }),
       showPath: next.showPath, viewModes: next.viewModes, occurrenceContexts: next.occurrenceContexts,
       focusedRootNodeIds: next.focusedRootNodeIds, activeFocusedRootNodeId: next.activeFocusedRootNodeId,
       presentationPolicies: bySide(side => scopedPresentationPolicy(presentationPolicy, next.presentationPolicies[side])),
@@ -112,7 +116,7 @@ export function createCompareViewActions({
         (pair && providerNavigationModule(readModule(), name));
     };
     const left = resolve("left"), right = resolve("right");
-    if (!left || !right || (left === right && !pair && !options.allowSameUnit && !readCompareSource("left").pinned)) {
+    if (!left || !right || (left.name === right.name && !pair && !options.allowSameUnit && !readCompareSource("left").pinned)) {
       setStatus("Choose two different modules to compare");
       return;
     }

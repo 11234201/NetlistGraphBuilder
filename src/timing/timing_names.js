@@ -8,25 +8,36 @@ export function getLeafDisplayNameOrPort(node) {
 }
 
 export function unescapeSlashes(value) {
-  return String(value || "").replace(/\\+\//g, "/");
+  const text = String(value || "");
+  return text.includes("\\") ? text.replace(/\\+\//g, "/") : text;
 }
 
 export function normalizePinName(value) {
-  return String(value || "")
-    .trim()
+  const text = String(value || "").trim();
+  if (!text.includes("\\")) return text;
+  return text
     .replace(/^\\/, "")
     .replace(/\\+([[\]/$.])/g, "$1");
 }
 
 export function normalizeHierarchicalName(value) {
-  return String(value || "")
-    .trim()
+  const text = String(value || "").trim();
+  if (!text.includes("\\") && !text.includes("[")) return text;
+  return text
     .replace(/\\(\S+)\s+\//g, "$1/")
     .replace(/^\\/, "")
     .replace(/\/\\/g, "/")
     .replace(/\\+([[\]$.])/g, "$1")
     .replace(/\s+\[/g, "[")
     .trim();
+}
+
+export function prepareTimingPoint(raw) {
+  const written = String(raw || "").trim();
+  const normalized = normalizeHierarchicalName(written);
+  const slash = findLastUnescapedSlash(normalized);
+  return { raw, written, normalized, slash, unescaped: unescapeSlashes(normalized),
+    path: slash > 0 ? normalized.slice(0, slash).trim() : "" };
 }
 
 export function escapeRegExp(value) {

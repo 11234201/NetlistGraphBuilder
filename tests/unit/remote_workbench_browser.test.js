@@ -198,6 +198,50 @@ test("private browsing with denied sessionStorage leaves an unpaired local works
   await bindRemoteWorkbench({windowTarget:w,document:{}});
 });
 
+test("an unpaired or disconnected Provider startup gives an actionable status without exposing the token", async () => {
+  for (const hash of ["", "#ngb=secret"]) {
+    const logs = [], statuses = [], failure = new Error("join failed");
+    const w = { location: { hash, search: "?provider=1" }, performance: { getEntriesByType: () => [] },
+      async fetch() { throw failure; } };
+    await bindRemoteWorkbench({ windowTarget: w, document: {}, setStatus: value => statuses.push(value),
+      logProcess: (...args) => logs.push(args) });
+    assert.match(statuses[0], /pairing link/);
+    assert.doesNotMatch(statuses[0], /secret/);
+    assert.equal(logs.length, hash ? 1 : 0);
+    if (hash) {
+      assert.equal(logs[0][3].error, failure);
+      assert.equal(logs[0][3].operation, "workbench.join");
+    }
+  }
+});
+
+test("a grant cannot target an inactive pane after a same-definition occurrence change", async () => {
+  const logs = [], response = value => ({ ok: true, json: async () => value });
+  let receipt, peerPath = ["u/a"], executed = false;
+  const w = { location: { hash: "#ngb=token" }, history: { replaceState() {} }, performance: { getEntriesByType: () => [] },
+    addEventListener() {}, setInterval: () => 0, clearInterval() {},
+    async fetch(_url, { body }) {
+      const { op } = JSON.parse(body);
+      if (op === "join") return response({ page: "p1", connection: "c" });
+      if (op === "poll") return response(receipt ? { stopping: true } :
+        { job: { id: "1", name: "timing show", args: ["Q"], opts: { side: "B" } } });
+      if (op === "grant") { peerPath = ["u", "a"]; return response({ granted: true }); }
+      if (op === "ack") receipt = JSON.parse(body);
+      return response({});
+    } };
+  const element = { append() {}, setAttribute() {}, addEventListener() {}, querySelector: () => element };
+  const document = { body: element, createElement: () => element, getElementById: () => element };
+  await bindRemoteWorkbench({ windowTarget: w, document, domainWorkbench: { context: () => ({}) },
+    readNetlist: side => ({ mode: "Compare", documentId: "doc", sourceRevision: 3, moduleName: "leaf", pair: ["leaf", "leaf"],
+      activeSide: side === "right" ? "B" : "A", occurrence: { rootModuleName: "top", occurrencePath: side === "right" ? peerPath : ["first"] } }),
+    navigation() { executed = true; }, logProcess: (...args) => logs.push(args), setStatus: assert.fail });
+  assert.equal(executed, false);
+  assert.equal(receipt.error.code, "STALE_DOCUMENT");
+  assert.equal(receipt.error.details.side, "B");
+  assert.equal(logs[0][3].error.code, "STALE_DOCUMENT");
+  assert.equal(logs[0][3].operation, "timing show");
+});
+
 test("remote Cell Config keeps old values on a conflict and waits for refresh before replying", async () => {
   let stored = {kind:"old"}, resume;
   const refreshed = new Promise(resolve => {resume=resolve;});

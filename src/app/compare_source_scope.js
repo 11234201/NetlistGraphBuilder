@@ -2,6 +2,18 @@ import { normalizeSnapshotScope, PROVIDER_SNAPSHOT_LIMITS } from "../contracts/p
 import { PROVIDER_IMPORT_POLICY } from "../application/provider_document_loader.js";
 import { createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
 import { providerNavigationModule } from "./provider_navigation.js";
+import { evaluateTimingFreshness } from "../timing/timing_freshness.js";
+
+// Unlike annotation, Show Path and remote queries read the raw dataset.
+// Check its occurrence even while the replacement overlay is still loading.
+export function timingForView(source, dataset, shared = null) {
+  const timing = dataset || (source.pinned || shared?.providerBinding ? null : shared);
+  if (!timing?.providerBinding) return timing;
+  const scope = source.scope;
+  if (!scope || timing.allowCriticalHighlight === false) return null;
+  const { moduleName, rootModuleName, occurrencePath } = scope;
+  return evaluateTimingFreshness(scope, timing, { moduleName, rootModuleName, occurrencePath }).usable ? timing : null;
+}
 
 const bindings = new WeakMap();
 const invalid = (path, message, cause) => Object.assign(new Error(`Invalid Compare snapshot source at ${path}: ${message}`,

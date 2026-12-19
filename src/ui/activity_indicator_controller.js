@@ -13,6 +13,7 @@ export function createActivityIndicatorController({
   let displayed = {};
   let pending = new Set();
   let timer = null;
+  let suspended = false, disposed = false;
 
   function cancel(task) {
     if (!task?.cancellable || !activity.cancel(task.activityId)) return false;
@@ -101,7 +102,7 @@ export function createActivityIndicatorController({
     pending = targets;
     const active = [displayed.foreground, displayed.export].find(task => task?.visible);
     root.hidden = !active;
-    if (active) {
+    if (active && !suspended) {
       tick();
       timer ??= windowTarget.setInterval(tick, 1000);
     } else if (timer !== null) {
@@ -115,17 +116,32 @@ export function createActivityIndicatorController({
     if (status.textContent !== text) status.textContent = status.title = text;
   }
 
+  function onHide(event) {
+    if (!event.persisted) return dispose();
+    suspended = true;
+    refresh(channels);
+  }
+  function onShow() {
+    if (!suspended) return;
+    suspended = false;
+    refresh(channels);
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    unsubscribe();
+    windowTarget.removeEventListener("keydown", onKeydown);
+    windowTarget.removeEventListener("pagehide", onHide);
+    windowTarget.removeEventListener("pageshow", onShow);
+    refresh({});
+    for (const row of rows) row.dispose();
+    secondary.remove();
+  }
   windowTarget.addEventListener("keydown", onKeydown);
+  windowTarget.addEventListener("pagehide", onHide);
+  windowTarget.addEventListener("pageshow", onShow);
   const unsubscribe = activity.subscribe(refresh);
-  return Object.freeze({
-    dispose() {
-      unsubscribe();
-      windowTarget.removeEventListener("keydown", onKeydown);
-      refresh({});
-      for (const row of rows) row.dispose();
-      secondary.remove();
-    }
-  });
+  return Object.freeze({ dispose });
 }
 
 function describe({ title, detail }) {

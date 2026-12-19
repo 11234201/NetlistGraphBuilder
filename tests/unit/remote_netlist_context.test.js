@@ -28,6 +28,35 @@ test("live source facade projects canonical Single/Compare scope and preserves r
   assert.equal(h.port.readView().side, "right"); assert.deepEqual(h.port.readView().occurrencePath, ["u1"]);
 });
 
+test("raw timing lookups isolate live scopes on Compare swap, exit and return to a definition", () => {
+  const { context, state, port } = fixture();
+  const provider = { designId: "chip", sourceRevision: 7 };
+  state.document.model = { provider, modules: state.design.modules };
+  const occurrence = path => ({ rootModuleName: "top", occurrencePath: path });
+  const east = occurrence(["x/y"]), west = occurrence(["x", "y"]);
+  const live = (scope, slack) => ({ records: [{ point: "Q", module: "child", slack }],
+    providerBinding: { ...provider, moduleName: "child", ...scope, staRunId: "one", unit: "ns", corner: "tt", mode: "setup" } });
+  state.occurrenceContext = east;
+  state.timing = live(east, 3);
+  Object.assign(state.compare, { active: true, leftModuleName: "child", rightModuleName: "child",
+    graphs: { left: { moduleName: "child" }, right: { moduleName: "child" } },
+    occurrenceContexts: { left: east, right: west } });
+  assert.deepEqual(context.timing("Q", "left"), [], "a shared live report never supplies either pane");
+  assert.deepEqual(port.readTimingViews().map(row => row.dataset), [state.timing, null, null]);
+  state.compare.sideTiming = { left: live(east, -1), right: live(west, -2) };
+  assert.equal(context.timing("Q", "left")[0].slack, -1);
+  assert.equal(context.timing("Q", "right")[0].slack, -2);
+  state.compare.occurrenceContexts = { left: west, right: east };
+  assert.deepEqual(context.timing("Q", "left"), []);
+  assert.deepEqual(context.timing("Q", "right"), []);
+  state.compare.active = false;
+  assert.equal(context.timing("Q")[0].slack, 3);
+  state.occurrenceContext = null;
+  assert.deepEqual(context.timing("Q"), []);
+  state.timing = { records: [{ point: "Q", module: "child", slack: 8 }] };
+  assert.equal(context.timing("Q")[0].slack, 8);
+});
+
 test("source replacement and foreign document changes dispose only the matching live owner", async () => {
   const h = fixture(); let first = 0, second = 0;
   const old = { documentId: "provider:chip", sourceRevision: 7, hierarchy: { kind: "provider-hierarchy" }, dispose: () => first++ };

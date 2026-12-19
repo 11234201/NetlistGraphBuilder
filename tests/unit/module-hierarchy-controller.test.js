@@ -290,6 +290,36 @@ function lazyController(query) {
 }
 const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
 
+test("hierarchy navigation catches synchronous and asynchronous failures in their original source", async () => {
+  const failure = new Error("opening failed", { cause: new Error("layout") });
+  for (const result of ["throw", "reject", "query failure", "stale", "disposed"]) {
+    const logs = [], container = { innerHTML: "", addEventListener() {} };
+    let source = { kind: "provider-hierarchy", read: () => [] };
+    const controller = createModuleHierarchyController({ container, getHierarchy: () => {
+      if (!source) throw new Error("source unavailable");
+      return source;
+    },
+      navigate() { if (result === "throw") throw failure; return Promise.reject(failure); },
+      reportFailure: (...args) => logs.push(args) });
+    controller.render();
+    const dataset = { moduleHierarchyName: "child", moduleHierarchyPathJson: '["x/y"]', moduleHierarchyRootJson: '"top"' };
+    controller.handleClick({ target: { closest: selector => selector === "[data-module-hierarchy-name]" ? { dataset } : null } });
+    if (result === "stale") source = { ...source };
+    if (result === "query failure") source = null;
+    if (result === "disposed") controller.dispose();
+    await nextTurn();
+    assert.equal(logs.length, ["stale", "disposed"].includes(result) ? 0 : 1);
+    if (logs.length) {
+      assert.equal(logs[0][0], failure);
+      assert.equal(logs[0][1].operation, "navigation.hierarchy");
+      assert.deepEqual(logs[0][1].occurrencePath, ["x/y"]);
+      assert.equal(logs[0][1].targetModuleName, "child");
+      if (result === "query failure") assert.equal(logs[0][1].scopeQueryError.message, "source unavailable");
+    }
+    controller.dispose();
+  }
+});
+
 test("Provider hierarchy expands asynchronously without eager requests and filters only cached nodes",async()=>{
   const h=lazyController();h.controller.render();assert.equal(h.calls.length,0);assert.match(h.container.innerHTML,/Expand/);
   assert.equal(h.controller.handleClick(h.event()),true);assert.equal(h.calls.length,1);assert.match(h.container.innerHTML,/Loading…/);

@@ -65,7 +65,7 @@ import { scheduleAdjustedCommit } from "./adjusted_canvas.js";
 import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
-import { readNetlistViewSource } from "./compare_source_scope.js";
+import { readNetlistViewSource, timingForView } from "./compare_source_scope.js";
 import { createInspectorConnectionScope } from "./inspector_connection_scope.js";
 import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
 import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
@@ -480,7 +480,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         const ref = session?.selectedObjectRef;
         const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
         const source = readSource(side);
-        const timing = side ? source.pinned ? state.compare.sideTiming[side] : state.compare.sideTiming[side] || state.timing : state.timing;
+        const timing = timingForView(source, side ? state.compare.sideTiming[side] : state.timing, state.timing);
         return netlistPathContext({ document: source.document, design: { modules: source.modules }, session, side, graph, full,
           occurrence: occurrence?.occurrencePath, rootModuleName: occurrence?.rootModuleName, timingPaths: timing?.paths,
           selectedKey: ref?.kind === "net" ? netPathKey(ref.localId) : ref?.kind === "cross-path" ? ref.localId :

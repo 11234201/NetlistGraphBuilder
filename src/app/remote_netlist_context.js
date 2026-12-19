@@ -1,6 +1,6 @@
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { wasProviderRequestReported } from "../platform/provider_client.js";
-import { readNetlistViewSource } from "./compare_source_scope.js";
+import { readNetlistViewSource, timingForView } from "./compare_source_scope.js";
 import { createProviderSourceLookup, providerFocusedObjectRef } from "../domains/netlist/provider_focused_roots.js";
 import { providerProjectionForGraph } from "../domains/netlist/provider_source_registry.js";
 import { findProviderSelectionNode } from "./provider_source_snapshot.js";
@@ -39,7 +39,7 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
       occurrencePath: [...scope.occurrencePath], side, sessionId: side ? `compare:${side}` : "single:primary" };
   }
   const activeSide = () => state.compare.active ? state.compare.activeSide || "left" : null;
-  const timingFor = side => side ? state.compare.sideTiming[side] || (readCompareSource(side).pinned ? null : state.timing) : state.timing;
+  const timingFor = side => timingForView(readCompareSource(side), side ? state.compare.sideTiming[side] : state.timing, state.timing);
   const providerPort = Object.freeze({
     readSource: () => state.document,
     readProviderModule: () => state.currentModule,
@@ -69,7 +69,7 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
     readTimingViews: () => [
       { ...view(null), dataset: state.timing },
       ...["left", "right"].filter(side => state.compare[side + "ModuleName"] && !readCompareSource(side).pinned).map(side =>
-        ({ ...view(side), dataset: timingFor(side) }))
+        ({ ...view(side), dataset: state.compare.sideTiming[side] || (state.timing?.providerBinding ? null : state.timing) }))
     ],
     readRefreshView: () => {
       const current = view(readCompareSource(activeSide()).pinned ? null : activeSide()), side = current.side;

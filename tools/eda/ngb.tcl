@@ -37,7 +37,7 @@ proc ::ngb::ReadReady {channel ticket} {
 
 proc ::ngb::CheckPipelineArgument {value} {
     # Tcl exec/open interprets redirection tokens even inside a Tcl list.
-    if {[regexp {^(2?>|[<|&])} $value]} {
+    if {[string first "\x00" $value] >= 0 || [regexp {^(2?>|[<|&])} $value]} {
         return -code error -errorcode {NGB UNSAFE_ARGUMENT} "Unsafe Tcl pipeline argument"
     }
 }
@@ -61,16 +61,19 @@ proc ::ngb::DrainLauncher {channel} {
 proc ::ngb::CloseChannel {stateFile} {
     CloseEvents $stateFile
     variable hierarchyOwners
+    variable channels
+    # EndHierarchy pumps the Tcl event loop. Detach both old handles before
+    # waiting so a replacement session cannot be closed by this cleanup.
+    if {[dict exists $channels $stateFile]} {
+        set channel [dict get $channels $stateFile]
+        dict unset channels $stateFile
+        catch {fileevent $channel readable {}}
+        catch {close $channel}
+    }
     if {[dict exists $hierarchyOwners $stateFile]} {
         set owner [dict get $hierarchyOwners $stateFile]
         dict unset hierarchyOwners $stateFile
         EndHierarchy $owner
-    }
-    variable channels
-    if {[dict exists $channels $stateFile]} {
-        set channel [dict get $channels $stateFile]
-        dict unset channels $stateFile
-        catch {close $channel}
     }
 }
 

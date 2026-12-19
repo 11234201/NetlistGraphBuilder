@@ -6,6 +6,7 @@ import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { importTimingSource } from "../../src/domains/netlist/timing_import.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { createHierarchyTimingContext } from "../../src/timing/timing_scopes.js";
 
 // Independently composed mechanism fixtures: these names have no tool/vendor meaning.
 const source = (name) => `module ${name}(input a, output z); BUF u (.A(a), .Z(z)); endmodule\n`;
@@ -14,6 +15,38 @@ const report = (scope, points) => importTimingSource(`@module ${scope}\npoint at
 const project = (modules, target, timing, options = {}) => buildWorkspaceGraph(
   modules.find((mod) => mod.name === target), { moduleLibrary: modules, timing, ...options });
 const cell = (graph) => graph.nodes.find((node) => node.id === "cell:u");
+
+test("wrapper pruning counts all nonempty boundary pairs, including candidates too short to match", () => {
+  const { moduleNames } = createHierarchyTimingContext({}, "Core");
+  // 22 delimiters give 276 pairs before discounting empty tokens.
+  const atLimit = "Core_A_B" + "_".repeat(20);
+  const overLimit = "Core_A_B_C" + "_".repeat(19);
+  assert.deepEqual(moduleNames.resolve(atLimit), { names: ["Core"], limited: false });
+  assert.deepEqual(moduleNames.resolve(overLimit), { names: [], limited: true });
+  assert.deepEqual(moduleNames.resolve(overLimit.replace("Core", "Other")), { names: [], limited: true });
+  const exact = createHierarchyTimingContext({}, overLimit).moduleNames.resolve(overLimit);
+  assert.deepEqual(exact, { names: [overLimit], limited: false, exact: true });
+  for (let i = 0; i < 1000; i++) {
+    assert.deepEqual(moduleNames.resolve("run_" + i + "_Core").names, ["Core"]);
+    assert.deepEqual(moduleNames.resolve("run_" + i + "_Core1").names, []);
+  }
+  assert.deepEqual(moduleNames.resolve(atLimit), { names: ["Core"], limited: false });
+});
+
+test("long prefixes preserve slash-containing child boundaries and exact longest instance suffixes", () => {
+  const modules = parseVerilog(String.raw`module Core(input a, output z);
+    BUF \child/block (.A(a), .Z(spare));
+    BUF \stage/u (.A(a), .Z(z));
+    BUF u (.A(a), .Z(other));
+  endmodule`).modules;
+  const prefix = "wrapper/".repeat(30);
+  const accepted = project(modules, "Core", report("Core", [prefix + "stage/u/Z"]));
+  assert.equal(accepted.nodes.find(node => node.ref?.instance === "stage/u").timing.pins.Z.slack, -1);
+  assert.equal(cell(accepted).timing, undefined);
+  const rejected = project(modules, "Core", report("Core", [prefix + "child/block/stage/u/Z"]));
+  assert.equal(rejected.timingSummary.matchedRecordCount, 0);
+  assert.equal(rejected.timingSummary.diagnostics.unmatchedExamples[0].childBoundary, "child/block");
+});
 
 test("report-side affixes use delimiter boundaries, actual targets and case-sensitive exact names", () => {
   const modules = parseVerilog(source("Core") + source("core") + source("Peer")).modules;

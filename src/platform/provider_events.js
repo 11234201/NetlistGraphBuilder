@@ -17,7 +17,7 @@ class HandlerFailure extends Error { constructor(cause) { super("Provider event 
 // URL. onFailure receives the original exception plus a safe log-ready details
 // snapshot; owners must log details.error, not resnapshot the first argument.
 export function createProviderEventStream({ fetch: fetchRequest = globalThis.fetch?.bind(globalThis), headers = {},
-  endpoint = "/api/provider/events", onEvent, onFailure = () => {}, isCurrent = () => true, clock = {}, limits = {} } = {}) {
+  endpoint = "/api/provider/events", onEvent, onConnected, onFailure = () => {}, isCurrent = () => true, clock = {}, limits = {} } = {}) {
   if (typeof fetchRequest !== "function" || typeof onEvent !== "function") throw new TypeError("Provider events require fetch and an event handler");
   if (typeof endpoint !== "string" || !/^\/(?!\/)[^?#]*$/.test(endpoint)) throw new TypeError("Provider events require a same-origin path without query or fragment");
   const policy = { ...PROVIDER_EVENT_POLICY };
@@ -183,6 +183,9 @@ export function createProviderEventStream({ fetch: fetchRequest = globalThis.fet
       }
     }
     try {
+      if (onConnected) {
+        try { await onConnected(); } catch (error) { throw new HandlerFailure(error); }
+      }
       while (active()) {
         const part = await currentReader.read();
         if (!active()) return;

@@ -2,14 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { hierarchyHttp } from "./hierarchy_http.mjs";
+import { hierarchyHttp, logHierarchyFailure } from "./hierarchy_http.mjs";
 import { startGateIndex } from "./hierarchy_index.mjs";
 import { readProviderToken } from "./provider_proxy.mjs";
 import { createTerminalLog } from "./terminal_log.mjs";
 
-const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
+const fail = (code, message, cause) => { throw Object.assign(new Error(message, { cause }), { code }); };
 const context = { corner: "typical", mode: "setup", unit: "ns" };
-const unavailable = () => fail("PROVIDER_UNREACHABLE", "The requested hierarchy data could not be prepared");
+const unavailable = cause => fail("PROVIDER_UNREACHABLE", "The requested hierarchy data could not be prepared", cause);
+const validInput = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
 
 // Keep the initial handshake below both 15 s RPC deadlines. The client
 // can retry a busy handshake within the shell's 30 s startup deadline.
@@ -22,7 +23,10 @@ async function waitForIndex(indexed, signal, handshake = false) {
   signal.addEventListener("abort", cancel, { once: true });
   if (signal.aborted) cancel();
   try { return await Promise.race([indexed, cancelled.promise]); }
-  catch (error) { if (error.code === "CANCELLED" || error.code === "PROVIDER_BUSY") throw error; unavailable(); }
+  catch (error) {
+    if (error?.code === "CANCELLED" || error?.code === "PROVIDER_BUSY") throw error;
+    unavailable(error);
+  }
   finally {
     if (timer) clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
@@ -31,7 +35,9 @@ async function waitForIndex(indexed, signal, handshake = false) {
 
 export async function createHierarchyProvider({ token, netlist, top, liberty, sdc, sta, log,
   signal, notify = () => {}, temp = tmpdir(), timingFactory, earlyListen = false, indexFactory = startGateIndex }) {
-  if (!netlist || !top || !liberty?.length || (sta && !sdc))
+  const libraries = Array.isArray(liberty) ? liberty : [liberty];
+  if (!libraries.length || ![netlist, top, ...libraries].every(validInput) ||
+      (sdc !== undefined && !validInput(sdc)) || (sta !== undefined && (!sdc || !validInput(sta))))
     fail("hierarchy.invalid-input", "Provide a hierarchical netlist, top, Liberty and an SDC for STA");
   const started = performance.now(), elapsed = () => performance.now() - started;
   const designId = basename(netlist, extname(netlist));
@@ -47,11 +53,10 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
     notify(state);
   }
   function markFailed(operation, error) {
-    if (failed || controller.signal.aborted) return;
-    failed = error;
-    const code = error.code || operation + ".failed";
-    try { log?.error(operation + ".failed", error, { operation, code, designId, elapsedMs: elapsed() }); }
-    catch { /* Preserve original failure. */ }
+    if (controller.signal.aborted || (failed && operation === "hierarchy.timing")) return;
+    failed ||= error;
+    const code = error?.code || operation + ".failed";
+    logHierarchyFailure(log, operation + ".failed", error, { operation, code, designId, elapsedMs: elapsed() }, token);
     transport?.publish(operation + ".failed", "idle");
     notify({ ...data, phase: "failed", code });
   }
@@ -67,11 +72,11 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
       return { subscribed: true, designId, sourceRevision: 1 };
     }
     if (method === "timing.getOverlay") {
-      if (!sdc || params.corner !== context.corner || params.mode !== context.mode ||
+      if (!sdc || !Array.isArray(params?.occurrencePath) || params.corner !== context.corner || params.mode !== context.mode ||
           params.scope !== (params.occurrencePath.length ? "occurrence" : "module"))
         fail("OBJECT_NOT_FOUND", "Unknown STA context or occurrence");
       directory.checkScope(params);
-      if (failed) unavailable();
+      if (failed) unavailable(failed);
       if (timing) return timing.dispatch(params, requestSignal);
       const { revision, scope, ...binding } = params;
       return { ...binding, sourceRevision: revision, unit: context.unit, staRunId: "pending", records: [], paths: [] };
@@ -91,19 +96,21 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
     if (!closing) closing = (async () => {
       signal?.removeEventListener("abort", shutdown);
       shutdown();
-      await transport?.close();
+      // Drain in-flight reads before releasing SQLite and always attempt each
+      // cleanup. Keep the first error if more than one resource fails to close.
+      const errors = [];
+      try { await transport?.close(); } catch (error) { errors.push(error); }
       const result = await timingTask?.catch(() => null);
-      try { await result?.close(); }
-      finally {
-        try { await index?.close(); }
-        finally { await rm(output, { recursive: true, force: true }); }
-      }
+      try { await result?.close(); } catch (error) { errors.push(error); }
+      try { await index?.close(); } catch (error) { errors.push(error); }
+      try { await rm(output, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+      if (errors.length) throw errors[0];
     })();
     return closing;
   }
   try {
     signal?.throwIfAborted();
-    const inputs = { netlist, top, liberty: Array.isArray(liberty) ? liberty : [liberty], output,
+    const inputs = { netlist, top, liberty: libraries, output,
       designId, signal: controller.signal };
     index = indexFactory(inputs);
     if (sdc) {
@@ -111,7 +118,7 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
         const factory = timingFactory || (await import("./hierarchy_timing.mjs")).createHierarchyTiming;
         return factory({ ...inputs, sdc, sta, log, indexReady: index.indexed, indexPath: join(output, "indexed.sqlite") });
       })();
-      timingTask.catch(() => {}); // The status owner awaits this after the directory has opened.
+      timingTask.catch(() => {}); // Observe early rejections until the directory has opened.
     }
     // Only a new desktop session may open the workbench ahead of directory
     // validation. Its first RPC is owned by the normal live import activity.
@@ -128,13 +135,19 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
     transport.publish("hierarchy.index", "busy");
     if (sdc) transport.publish("hierarchy.timing", "busy");
     report("directory");
-    const ready = index.indexed.then(async result => {
+    const indexed = index.indexed.then(result => {
+      controller.signal.throwIfAborted();
       full = result.adapter;
       Object.assign(data, { indexMs: elapsed(), indexPath: result.indexPath, boundaries: result.boundaries });
       transport.publish("hierarchy.index", "idle");
-      report("indexed");
+      if (!failed) report("indexed");
+    });
+    indexed.catch(error => markFailed("hierarchy.index", error));
+    // STA can fail before the full index exists. Reject ready and publish the
+    // failure now, but keep the independent gate index usable when it finishes.
+    const ready = Promise.all([indexed, timingTask]).then(([, analysis]) => {
+      controller.signal.throwIfAborted();
       if (sdc) {
-        const analysis = await timingTask;
         if (analysis.info.netlistSha256 !== first.sha256)
           fail("hierarchy.sta-mismatch", "The timing run belongs to another netlist");
         timing = analysis;
@@ -145,10 +158,15 @@ export async function createHierarchyProvider({ token, netlist, top, liberty, sd
       report("ready");
       return data;
     });
-    ready.catch(error => markFailed(full ? "hierarchy.timing" : "hierarchy.index", error));
+    ready.catch(error => markFailed("hierarchy.timing", error));
     return { port: data.port, ready, close };
   } catch (error) {
-    await close();
+    try { await close(); }
+    catch (cleanupError) {
+      logHierarchyFailure(log, "hierarchy.close-failed", cleanupError, {
+        operation: "hierarchy.close", code: "hierarchy.close-failed", designId
+      }, token);
+    }
     throw error;
   }
 }

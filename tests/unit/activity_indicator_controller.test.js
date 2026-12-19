@@ -37,7 +37,7 @@ function fixture(delayMs = 0) {
   get("workspaceMode").textContent = "Focused";
   const controller = createActivityIndicatorController({ activity, document, windowTarget, now });
   return {
-    activity, get, root, controller, primary: root.querySelector(".workspace-activity-pill"), secondary: root.last,
+    activity, get, root, controller, windowTarget, primary: root.querySelector(".workspace-activity-pill"), secondary: root.last,
     modal(value) { modal = value; }, timer() { return callback; }, advance(ms) { time += ms; callback?.(); },
     escape(options = {}) {
       const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape", ...options });
@@ -64,6 +64,27 @@ test("pending state starts immediately, supersession clears only the previous ta
   assert.equal(f.get("statusBar").textContent, "Cancelled Cell spacing · Kept Focused view");
   assert.ok(!f.timer());
   f.controller.dispose();
+});
+
+test("provider timer pauses in the back-forward cache and cannot restart after an unload", () => {
+  const f = fixture();
+  const hide = persisted => f.windowTarget.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+  const task = f.activity.begin({ channel: "background", title: "Shell", operation: "provider.background", showWhenIdle: true });
+  assert.ok(f.timer());
+  hide(true);
+  task.update({ detail: "Indexing" });
+  f.advance(2400);
+  assert.ok(!f.timer());
+  f.windowTarget.dispatchEvent(new Event("pageshow"));
+  assert.ok(f.timer());
+  assert.equal(f.primary.querySelector(".activity-elapsed").textContent, "2s");
+  hide(false);
+  f.activity.begin({ operation: "navigation", title: "New document" });
+  f.windowTarget.dispatchEvent(new Event("pageshow"));
+  assert.ok(!f.timer() && f.root.hidden && f.secondary.removed);
+  assert.ok(!f.escape());
+  f.controller.dispose();
+  f.activity.dispose();
 });
 
 test("Compare progress, export cancellation, Escape ownership, status and timer teardown are independent", () => {

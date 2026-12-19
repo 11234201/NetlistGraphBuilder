@@ -1,3 +1,5 @@
+import { timingForView } from "./compare_source_scope.js";
+
 // Narrow source projection shared by Compare computation and its diagnostics.
 // It preserves side ownership even when both canonical module names are equal.
 export function createCompareWorkspaceSources(readSource) {
@@ -16,7 +18,7 @@ export function createCompareWorkspaceSources(readSource) {
     report({ workspace, compare, sharedTiming, logProcess, reportTiming, reportCells, requestId, provider }) {
       for (const side of ["left", "right"]) {
         const source = readSource(side);
-        const timing = source.pinned ? compare.sideTiming?.[side] : compare.sideTiming?.[side] || sharedTiming;
+        const timing = timingForView(source, compare.sideTiming?.[side], sharedTiming);
         reportTiming(logProcess, workspace.fullGraphs[side], timing, { document: source.document, side, requestId });
         reportCells(logProcess, workspace.fullGraphs[side], { document: source.document, side, requestId,
           provider, displayGraph: workspace.graphs[side] });

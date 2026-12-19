@@ -39,7 +39,11 @@ if __name__ == "__main__":
     except Exception as error:
         frames = [dict(file=Path(frame.filename).name, function=frame.name, line=frame.lineno)
                   for frame in traceback.extract_tb(error.__traceback__)[-5:]]
-        message = error.strerror if isinstance(error, OSError) else str(error)
-        print(json.dumps(dict(name=type(error).__name__, message=(message or "Index failed")[:512],
+        # Only the indexer's own validation errors are safe to quote. Native
+        # exceptions can echo a path, a SQL value or a fragment of the source.
+        message = error.strerror if isinstance(error, OSError) else str(error) if type(error) is ValueError else None
+        code = getattr(error, "sqlite_errorname", None) or getattr(error, "errno", None) or "hierarchy.index-failed"
+        print(json.dumps(dict(operation="hierarchy.index", code=code, name=type(error).__name__,
+                              message=(message or "Index failed")[:512],
                               stack=frames)), file=sys.stderr)
         sys.exit(1)

@@ -74,6 +74,83 @@ const background = (eventId, operation = "hierarchy.timing", state = "idle") => 
 const pendingOverlay = params => overlay(params, { staRunId: "pending", records: [] });
 const subscribed = { subscribed: true, designId: "chip", sourceRevision: 1 };
 
+test("idle followed by pending retries once, retires the spinner and still accepts a later ready event", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  let ready = true;
+  const h = harness({ session: { capabilities: backgroundCapabilities, activity },
+    request: (method, params) => method === "events.subscribe" ? subscribed :
+      ready ? overlay(params) : pendingOverlay(params) });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  await h.events.onEvent(background(1));
+  ready = false;
+  h.changeView(view({ moduleName: "lane", occurrencePath: ["next"] }));
+  await flush();
+  assert.equal(h.requests.length, 4);
+  assert.equal(activity.snapshot().background, null);
+  assert.doesNotMatch(h.statuses.at(-1).timingText, /Preparing/);
+  assert.equal(h.views[0].dataset, null);
+  ready = true;
+  await h.events.onEvent(background(2));
+  await flush();
+  assert.equal(h.views[0].dataset.providerBinding.moduleName, "lane");
+  assert.deepEqual(h.logs, []);
+});
+
+test("an early refresh and an interrupted pending request replay on connection without waiting for SSE data", async t => {
+  for (const early of [true, false]) {
+    let ready = false;
+    const subscription = deferred(), activity = createWorkbenchActivity({ delayMs: 0 });
+    const h = harness({ session: { capabilities: backgroundCapabilities, activity },
+      request: (method, params) => method === "events.subscribe" ? subscription.promise :
+        ready ? overlay(params) : pendingOverlay(params) });
+    t.after(() => h.session.dispose());
+    const start = h.session.start();
+    if (early) await h.session.refreshTiming();
+    subscription.resolve(subscribed);
+    await start;
+    if (!early) {
+      await h.events.onEvent(background(1, "hierarchy.timing", "busy"));
+      h.events.onFailure(new Error("connection"), { code: "provider.events-disconnected", error: { message: "lost" } });
+    }
+    ready = true;
+    h.events.onConnected();
+    await flush();
+    assert.equal(h.applies.length, 1);
+    assert.equal(activity.snapshot().background, null);
+    assert.equal(h.statuses.at(-1).error, "");
+    h.events.onConnected();
+    await flush();
+    assert.equal(h.requests.length, 3);
+  }
+});
+
+test("cleanup and status exceptions cannot mask a failed request or prevent session disposal", async () => {
+  let failing = false, reenter, h;
+  const original = new Error("overlay failed", { cause: new Error("worker") });
+  const cleanup = new Error("activity finish");
+  const status = new Error("status failed");
+  const activity = { begin({ signal }) { return { signal, finish() {
+    if (reenter) reenter();
+    if (failing) throw cleanup;
+  }, update() {}, read() { return {}; } }; }, snapshot: () => ({}) };
+  h = harness({ session: { activity, capabilities: backgroundCapabilities, renderStatus() { if (failing) throw status; } },
+    request(method) { if (method === "events.subscribe") return subscribed; failing = true; throw original; } });
+  await assert.rejects(h.session.start(), error => error === original);
+  assert.equal(h.logs.filter(entry => entry.details.error === original).length, 1);
+  const failure = h.logs.find(entry => entry.details.error === original).details;
+  assert.equal(failure.operation, "provider.timing.refresh");
+  assert.equal(failure.error.cause.message, "worker");
+  assert.ok(h.logs.some(entry => entry.details.error === cleanup));
+  assert.ok(h.logs.some(entry => entry.details.error === status));
+  failing = false;
+  await h.events.onEvent(background(1, "hierarchy.timing", "busy"));
+  reenter = () => { reenter = null; h.session.dispose(); };
+  failing = true;
+  assert.doesNotThrow(() => h.session.dispose());
+  assert.deepEqual([h.streamCloses, h.unsubscribes, h.hierarchyDisposes], [1, 1, 1]);
+});
+
 test("managed timing distinguishes an unbound definition from an actual chip occurrence", async t => {
   const h = harness({ session: { capabilities: backgroundCapabilities },
     request: (method, params) => method === "events.subscribe" ? subscribed : pendingOverlay(params) });
@@ -247,6 +324,45 @@ test("automatic requests track both Compare paths and changing only the inactive
   h.view = h.views[1]; h.listener(); await flush();
   assert.deepEqual(h.requests.slice(2).map(row => row.params.occurrencePath), [["a"], ["old"], ["b"]]);
   assert.deepEqual(h.logs, []);
+});
+
+test("a refresh on one Compare side during subscription does not suppress startup on its peer", async t => {
+  const subscription = deferred();
+  const h = harness({ request: (method, params) => method === "events.subscribe" ? subscription.promise : overlay(params) });
+  t.after(() => h.session.dispose());
+  const left = view({ side: "left", occurrencePath: ["a/b"] });
+  const right = view({ side: "right", occurrencePath: ["a", "b"] });
+  h.view = left;
+  h.views = [left, right];
+  const start = h.session.start();
+  await h.session.refreshTiming({ foreground: true });
+  subscription.resolve(subscribed);
+  await start;
+  assert.deepEqual(h.applies.map(item => item.scope.side), ["left", "right"]);
+  const error = new Error("failed right projection");
+  h.port.applyTiming = async (_dataset, scope) => {
+    if (scope.side === "left") return { status: "cancelled" };
+    throw error;
+  };
+  await assert.rejects(h.events.onEvent(event()), value => value === error);
+  assert.deepEqual(h.logs.map(({ details }) => [details.operation, details.side, details.error]),
+    [["provider.timing.invalidate", "right", error]]);
+});
+
+test("a connected stream with no state replay does not leave a passive wait after pending", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { activity, capabilities: backgroundCapabilities },
+    request: (method, params) => method === "events.subscribe" ? subscribed : pendingOverlay(params) });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  h.events.onConnected();
+  await flush();
+  assert.equal(activity.snapshot().background, null);
+  assert.equal(h.requests.length, 3);
+  await h.events.onEvent(background(1, "hierarchy.timing", "busy"));
+  assert.equal(activity.snapshot().background.detail, "Preparing timing");
+  h.session.dispose();
+  assert.equal(activity.snapshot().background, null);
 });
 
 test("manual reports beat in-flight and future automatic timing, explicit refresh re-enables live values", async t => {

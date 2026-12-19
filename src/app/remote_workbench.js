@@ -39,7 +39,11 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     token ||= storage.getItem("ngb.remote.token");
     previous = JSON.parse(storage.getItem("ngb.remote.page") || "null");
   } catch { /* Ungrantable storage still permits pairing the current window. */ }
-  if (!token) return;
+  const promptPairing = () => {
+    if (new URLSearchParams(w.location.search).get("provider") === "1")
+      setStatus?.("Live Provider is not connected. Open a netlist or use the launcher's pairing link.");
+  };
+  if (!token) { promptPairing(); return; }
   const sleep = ms => new Promise(resolve => w.setTimeout(resolve, ms));
   let identity, picker, closing = false, documentVersion = 0, lastDocument;
   function context(selectionSide) {
@@ -49,8 +53,14 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       sourceRevision:domain.sourceRevision, graphId:domain.graphId,
       sessionId:domain.sessionId, unitId:domain.unitId
     } : readNetlist(selectionSide);
-    const documentKey = JSON.stringify([active.documentId, active.sourceRevision, active.graphId, active.mode, active.moduleName, active.occurrence, active.pair, active.activeSide]);
-    if (selectionSide === undefined && documentKey !== lastDocument) { lastDocument = documentKey; documentVersion++; }
+    if (selectionSide === undefined) {
+      // A command may explicitly target the inactive pane. Its occurrence
+      // can change even when the active module and pair of names stay put.
+      const peer = active.mode === "Compare" ? readNetlist(active.activeSide === "B" ? "left" : "right") : null;
+      const documentKey = JSON.stringify([active.documentId, active.sourceRevision, active.graphId, active.mode, active.moduleName,
+        active.occurrence, active.pair, active.activeSide, peer?.documentId, peer?.sourceRevision, peer?.occurrence]);
+      if (documentKey !== lastDocument) { lastDocument = documentKey; documentVersion++; }
+    }
     return { ...active, page:identity?.page, documentVersion, pickerState:picker?.state() || "closed" };
   }
   function log(error, operation, requestId, details = {}) {
@@ -76,7 +86,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     identity = await call("join", { token, page:hash.get("page") || previous?.page,
       resume:hash.get("resume") || previous?.resume,
       reload:w.performance.getEntriesByType("navigation")[0]?.type === "reload" });
-  } catch (error) { log(error, "workbench.join"); return; }
+  } catch (error) { log(error, "workbench.join"); promptPairing(); return; }
   try {
     storage?.setItem("ngb.remote.page", JSON.stringify({page:identity.page, resume:identity.resume}));
     storage?.setItem("ngb.remote.token", token);

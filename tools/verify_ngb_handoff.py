@@ -95,9 +95,9 @@ def verify(out, env, results):
     build("plugin", CPP, PLUGIN, "RelWithDebInfo", 6, "-DNGB_BUILD_YOSYS_PLUGIN=ON",
           "-DNGB_PROVIDER_BUILD_TESTS=ON", "-DYOSYS_CONFIG=" + env["YOSYS_CONFIG"],
           "-DYOSYS_INCLUDE_DIR=" + env["YOSYS_INCLUDE_DIR"])
-    for label, count, names in (("contract", 88, CONTRACT), ("workspace", 124, WORKSPACE)):
+    for label, count, names in (("contract", 88, CONTRACT), ("workspace", 130, WORKSPACE)):
         node(label, count, *["tests/unit/" + name + ".test.js" for name in names.split()])
-    node("hierarchy", 10, "tests/unit/hierarchy_provider.test.js", "tests/unit/hierarchy_timing.test.js",
+    node("hierarchy", 19, "tests/unit/hierarchy_provider.test.js", "tests/unit/hierarchy_timing.test.js",
          "tests/unit/hierarchy_instance_compare.test.js")
     node("plugin-unit", 45, *sorted((CPP / "tests").glob("*.test.mjs")))
     run("selection-stream", "python3", "-B", "tests/e2e/selection_events_tcl_e2e.py", kind="python", count=4)

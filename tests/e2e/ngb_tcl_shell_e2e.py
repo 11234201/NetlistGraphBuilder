@@ -56,7 +56,7 @@ if {![catch {::ngb::ExportShellCommands} message options] ||
 rename ::gui_start {}
 if {[llength [::ngb::ExportShellCommands]] != 7} {error "Missing shell commands"}
 ::ngb::ExportShellCommands
-foreach input {2> | < &} {
+foreach input [list 2> | < & "bad\x00name"] {
     if {![catch {gui_start -binary $bin -netlist $input} message options] ||
         [dict get $options -errorcode] ne {NGB UNSAFE_ARGUMENT}} {
         error "Unsafe pipeline input accepted"
@@ -124,15 +124,22 @@ else:
 """, encoding="utf-8")
             script.chmod(0o700)
         self.env.update(PATH=str(self.root), NGB_PYTHON=str(self.root / "wait_for_open"))
-        (self.root / "chip.v").write_text(
+        (self.root / "chip [A] $1.v").write_text(
             "module chip();\npart u (.A(a), .Y(z));\nendmodule\n"
             "module part(A, Y);\ninput A;\noutput Y;\nBUF b (.A(A), .Z(Y));\nendmodule\n", encoding="utf-8")
-        (self.root / "cells.lib").write_text(
+        (self.root / "cells [B] $2.lib").write_text(
             "cell(BUF) { pin(A) { direction : input; } pin(Z) { direction : output; } }", encoding="utf-8")
         output = self.run_tcl(r"""
 set bin $::env(NGB_TEST_BINARY)
 set state [file join $::env(TMPDIR) desktop.state]
-set args [list -binary $bin -state $state -headless 0 -module chip -liberty cells.lib]
+set args [list -binary $bin -state $state -headless 0 -module chip -liberty {cells [B] $2.lib}]
+foreach bad [list [list -module ""] [list -liberty {}] [list -sdc ""] [list -sta "sta"]] {
+    if {![catch {::ngb::gui_start {*}$args -hierarchy missing.v {*}$bad} message options] ||
+        [dict get $options -errorcode] ne {NGB INVALID_ARGUMENT} ||
+        [dict size $::ngb::hierarchyOwners] || [dict size $::ngb::hierarchyTokens]} {
+        error "Invalid hierarchy settings created a process or lost their error code"
+    }
+}
 set ::env(NGB_EXPECT_OPEN) 1
 if {![catch {::ngb::gui_start {*}$args -hierarchy missing.v} message options] ||
     [dict get $options -errorcode] ne {NGB hierarchy.index-failed} ||
@@ -142,7 +149,7 @@ if {![catch {::ngb::gui_start {*}$args -hierarchy missing.v} message options] ||
     [dict size $::ngb::hierarchyOwners] || [dict size $::ngb::hierarchyTokens]} {
     error "Initial failure left an invalid owner or lost its diagnostics"
 }
-::ngb::gui_start {*}$args -hierarchy chip.v
+::ngb::gui_start {*}$args -hierarchy {chip [A] $1.v}
 if {[dict get [::ngb::HierarchyStatus] phase] ni {directory indexed ready}} {
     error "gui_start returned before the directory was validated"
 }
@@ -154,7 +161,8 @@ if {![catch {::ngb::gui_start {*}$args -replace 1 -hierarchy missing.v} message 
     error "Invalid replacement displaced the current hierarchy"
 }
 ::ngb::gui_stop
-if {[file exists $state]} {error "State remains after gui_stop"}
+if {[file exists $state] || [dict size $::ngb::channels] || [dict size $::ngb::hierarchyOwners] ||
+    [dict size $::ngb::hierarchyTokens] || [array size ::ngb::hierarchyState]} {error "State remains after gui_stop"}
 """)
         self.assertEqual(output.count("Open workbench: "), 1)
         self.assertEqual((self.root / "opened").read_text().splitlines(), ["opened", "opened"])

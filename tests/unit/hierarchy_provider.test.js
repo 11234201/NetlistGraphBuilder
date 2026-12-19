@@ -148,6 +148,11 @@ test("index failure preserves the real hierarchy and logs one bounded Python sta
   assert.equal(errors.length, 1);
   assert.equal(errors[0].details.operation, "hierarchy.index");
   assert.ok(errors[0].error.cause.stack.some(frame => frame.function === "index_netlist"));
+  assert.equal(errors[0].error.cause.code, "hierarchy.index-failed");
+  const graph = await rpc("design.getModuleGraph", { ...occurrence, includeLeafCells: true });
+  assert.equal(graph.error.data.code, "PROVIDER_UNREACHABLE");
+  assert.equal(errors[1].details.error.cause, errors[0].error);
+  assert.equal(errors[1].details.requestId, graph.id);
   assert.doesNotMatch(JSON.stringify(sanitizeLogDetails(errors)), /private_input|private-hierarchy-test/);
   const page = await rpc("design.getHierarchy", { ...scope, parentOccurrencePath: [], depth: 1, limit: 10, cursor: null });
   assert.equal(page.result.nodes.length, 2);
@@ -161,4 +166,109 @@ test("a stale timing run cannot publish a successful result for a different netl
   assert.equal(errors[0].details.operation, "hierarchy.timing");
   assert.equal(events.at(-1).phase, "failed");
   assert.equal((await rpc("timing.getOverlay", timing)).error.data.code, "PROVIDER_UNREACHABLE");
+  assert.equal(errors[1].error.cause, errors[0].error);
+});
+
+test("STA failure is visible before the full index opens and its later success cannot replace the failure", async t => {
+  const gate = Promise.withResolvers();
+  const cause = Object.assign(new Error("native failure " + token), { code: "WORKER_EXIT" });
+  const failure = Object.assign(new Error("OpenSTA failed", { cause }), { code: "PROVIDER_UNREACHABLE" });
+  const { provider, rpc, errors, events, base, headers } = await open(t, {
+    indexFactory(inputs) {
+      const job = startGateIndex(inputs);
+      return { ...job, indexed: Promise.all([job.indexed, gate.promise]).then(([index]) => index) };
+    },
+    timingFactory() { throw failure; }
+  });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(events.at(-1).phase, "failed");
+    await assert.rejects(provider.ready, error => error === failure);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].details.operation, "hierarchy.timing");
+    assert.equal(errors[0].details.error, failure);
+    const stream = (await fetch(base + "/events", { headers, signal: AbortSignal.timeout(5000) })).body.getReader();
+    let messages = "";
+    while (!messages.includes('"hierarchy.timing.failed"')) messages += Buffer.from((await stream.read()).value);
+    await stream.cancel();
+    assert.match(messages, /"hierarchy.index".*"busy"/);
+    assert.equal((await rpc("timing.getOverlay", timing)).error.data.code, "PROVIDER_UNREACHABLE");
+    const detail = sanitizeLogDetails(errors[1].details);
+    assert.equal(detail.error.cause.name, "Error");
+    assert.equal(detail.error.cause.cause.code, "WORKER_EXIT");
+    assert.match(detail.error.cause.cause.message, /native failure/);
+    assert.ok(detail.error.cause.stack && detail.error.cause.cause.stack);
+    assert.doesNotMatch(JSON.stringify([detail, messages, events]), /private-hierarchy-test/);
+  } finally { gate.resolve(); }
+  const graph = await rpc("design.getModuleGraph", { ...occurrence, includeLeafCells: true });
+  assert.equal(graph.result.cells[0].canonicalId, "b");
+  assert.deepEqual(events.map(event => event.phase), ["directory", "failed"]);
+});
+
+test("invalid requests keep the RPC identity and never quote the malformed payload in diagnostics", async t => {
+  const { provider, rpc, errors, base, headers } = await open(t);
+  await provider.ready;
+  const bad = await rpc("timing.getOverlay", { ...timing, occurrencePath: null });
+  assert.equal(bad.id, 1);
+  assert.equal(bad.error.code, -32602);
+  assert.equal(errors[0].details.error.code, "provider.invalid-dto");
+  assert.equal(errors[0].details.error.path, "$.params.occurrencePath");
+  assert.equal(errors[0].details.providerMethod, "timing.getOverlay");
+  assert.equal((await rpc("not.a.method")).error.code, -32601);
+  const post = async body => (await fetch(base + "/rpc", { method: "POST", headers, body })).json();
+  assert.equal((await post("[]")).error.code, -32600);
+  assert.equal((await post("private_input" + token)).error.code, -32700);
+  const info = sanitizeLogDetails(errors.at(-1).details);
+  assert.equal(info.error.cause.name, "SyntaxError");
+  assert.ok(info.error.cause.stack);
+  assert.doesNotMatch(JSON.stringify(info), /private_input|private-hierarchy-test/);
+  assert.equal((await post(" ".repeat(1024 * 1024 + 1))).error.data.code, "BUDGET_EXCEEDED");
+});
+
+test("index startup failure and timeout remove the private database directory without exposing the executable", async t => {
+  let parent;
+  await assert.rejects(open(t, { indexFactory(inputs) {
+    parent = join(inputs.output, "..");
+    return startGateIndex({ ...inputs, python: join(inputs.output, "private-interpreter") });
+  } }), error => {
+    assert.equal(error.code, "hierarchy.index-failed");
+    assert.equal(error.cause.code, "ENOENT");
+    const detail = sanitizeLogDetails(error);
+    assert.ok(detail.cause.message && detail.cause.stack);
+    assert.doesNotMatch(JSON.stringify(detail), /private-interpreter|ngb-service-/);
+    return true;
+  });
+  assert.deepEqual((await readdir(parent)).sort(), ["cells.lib", "small chip.v"]);
+  await assert.rejects(open(t, { indexFactory(inputs) {
+    parent = join(inputs.output, "..");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const job = startGateIndex(inputs);
+    t.mock.timers.tick(120000);
+    t.mock.timers.reset();
+    return job;
+  } }), { code: "hierarchy.index-failed", message: "Indexing deadline exceeded" });
+  assert.deepEqual((await readdir(parent)).sort(), ["cells.lib", "small chip.v"]);
+});
+
+test("shutdown drains a cancelled request before releasing the timing worker and database", async t => {
+  const active = Promise.withResolvers(), sequence = [];
+  const { provider, rpc, temp, errors } = await open(t, {
+    async timingFactory({ indexReady }) {
+      const index = await indexReady;
+      return { info: { netlistSha256: index.sha256 }, close() { sequence.push("close"); },
+        async dispatch(params, signal) {
+          active.resolve();
+          await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          await new Promise(resolve => setImmediate(resolve));
+          sequence.push("drained");
+        } };
+    }
+  });
+  await provider.ready;
+  const result = rpc("timing.getOverlay", timing).catch(() => null);
+  await active.promise;
+  await Promise.all([provider.close(), provider.close(), result]);
+  assert.deepEqual(sequence, ["drained", "close"]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual((await readdir(temp)).sort(), ["cells.lib", "small chip.v"]);
 });

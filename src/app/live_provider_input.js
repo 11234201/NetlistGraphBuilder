@@ -21,7 +21,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
   function report(error, scope) {
     if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED" || wasProviderRequestReported(error)) return;
     try { logProcess("error", "import", "Could not load live design", {
-      operation: "provider.import", code: error.code || "provider.import-failed",
+      operation: "provider.import", code: error?.code || "provider.import-failed",
       documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page, error
     }, { onlyIfUnreported: true }); } catch { /* Diagnostics cannot replace the original result. */ }
   }
@@ -33,13 +33,19 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
     const current = () => !disposed && request === ticket && ticket.isCurrent();
     let scope = {}, candidate, client, installed = false;
     const pending = new AbortController();
+    const startupStatus = message => {
+      if (!refresh && !scope.documentId && !disposed && request === ticket && ticket.isLatest()) {
+        setStatus(message + " Open a netlist or reconnect from the launcher.");
+      }
+    };
     try {
       scope = context();
       active?.setLoading(true);
       const response = await w.fetch("/api/provider/config", { headers: headers(), signal: ticket.signal, credentials: "same-origin" });
       if (!response.ok) throw Object.assign(new Error("Live Provider configuration is unavailable"), { code: "provider.unreachable" });
       const config = await response.json();
-      if (!current() || !config.enabled) return;
+      if (!current()) return;
+      if (!config.enabled) { startupStatus("Live Provider is disabled."); return; }
       if (config.protocol !== "ngb-provider/1.0") throw Object.assign(new Error("Unsupported live Provider protocol"), { code: "provider.invalid-dto" });
       const sourceCurrent = () => !disposed && (installed ? active === candidate && providerPort?.readSource()?.documentId === candidate.documentId &&
         providerPort?.readSource()?.sourceRevision === candidate.sourceRevision : current());
@@ -128,13 +134,16 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
     } catch (error) {
       if (!current()) return;
       report(error, scope);
-      if (error?.name !== "AbortError" && error?.code !== "CANCELLED") setStatus(errorMessage(error));
+      if (error?.name === "AbortError" || error?.code === "CANCELLED") startupStatus("Live import cancelled.");
+      else if (!refresh && !scope.documentId) startupStatus(errorMessage(error));
+      else setStatus(errorMessage(error));
     } finally {
       pending.abort();
       ticket.finish?.();
       if (!installed) { candidate?.dispose(); client?.close(); }
       if (loadingClient === client) loadingClient = null;
       if (request === ticket) active?.setLoading(false);
+      if (ticket.signal.aborted && ticket.signal.reason !== "superseded") startupStatus("Live import cancelled.");
     }
   }
   return Object.freeze({ start,

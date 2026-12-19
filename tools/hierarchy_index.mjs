@@ -1,14 +1,23 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerDiagnosticErrorSnapshot } from "../src/foundation/log_details.js";
 import { openLargeCorpusIndex } from "./large_corpus_provider.mjs";
 
 const script = fileURLToPath(new URL("./index_hierarchy.py", import.meta.url));
 const fail = (message, cause) => Object.assign(new Error(message, { cause }), { code: "hierarchy.index-failed" });
 
+function processFailure(message, cause) {
+  // V8 may include an executable path or the original JSON in the first line.
+  registerDiagnosticErrorSnapshot(cause, { name: cause.name, code: cause.code, message,
+    stack: cause.stack?.split("\n").filter(line => /^\s+at /.test(line)).join("\n") });
+  return fail(message, cause);
+}
+
 function summary(line, phase, top) {
   let row;
-  try { row = JSON.parse(line); } catch { /* Do not forward process output. */ }
+  try { row = JSON.parse(line); }
+  catch (error) { throw processFailure("Invalid background hierarchy index result", error); }
   if (row?.phase !== phase || row.topModule !== top || !/^[a-f0-9]{64}$/.test(row.sha256) ||
       !Number.isSafeInteger(row.expandedCells) || row.expandedCells < 0 ||
       !Number.isSafeInteger(row.modules) || !Number.isSafeInteger(row.reachableModules) ||
@@ -21,10 +30,14 @@ function summary(line, phase, top) {
 // databases alive across the handoff so an in-flight directory read can end.
 export function startGateIndex({ netlist, output, top, liberty, designId, signal,
   python = process.env.NGB_PYTHON || (process.platform === "win32" ? "python" : "python3") }) {
-  const first = Promise.withResolvers(), adapters = [];
-  const child = spawn(python, ["-B", script, netlist, output, "--top", top, ...liberty.flatMap(path => ["--lib", path])],
-    { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "", stderr = "", rejected, directory;
+  if (!Array.isArray(liberty) || !liberty.length || ![python, netlist, output, top, ...liberty].every(
+        value => typeof value === "string" && value.length && !value.includes("\0")))
+    throw fail("Invalid background hierarchy index configuration");
+  const first = Promise.withResolvers(), adapters = [], env = { ...process.env };
+  delete env.NGB_PROVIDER_TOKEN;
+  const child = spawn(python, ["-B", script, resolve(netlist), resolve(output), "--top=" + top,
+    ...liberty.map(path => "--lib=" + path)], { windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "", rejected, directory, closing;
   const stop = error => {
     rejected ||= error;
     child.kill("SIGKILL");
@@ -32,19 +45,24 @@ export function startGateIndex({ netlist, output, top, liberty, designId, signal
   const cancel = () => stop(Object.assign(new Error("Index stopped"), { code: "CANCELLED" }));
   const limit = setTimeout(() => stop(fail("Indexing deadline exceeded")), 120000);
   const exited = new Promise((resolve, reject) => {
-    child.once("error", error => { rejected ||= fail("Could not launch the Python indexer", error); });
-    child.once("close", code => {
+    child.once("error", error => { rejected ||= processFailure("Could not launch the Python indexer", error); });
+    for (const stream of [child.stderr, child.stdout])
+      stream.on("error", error => stop(processFailure("Could not read the Python indexer response", error)));
+    child.once("close", (code, reason) => {
       clearTimeout(limit);
-      signal.removeEventListener("abort", cancel);
+      signal?.removeEventListener("abort", cancel);
       if (rejected) return reject(rejected);
       if (code === 0 && directory) return resolve();
-      let cause;
-      try { cause = JSON.parse(stderr); } catch { /* Only structured Python diagnostics. */ }
+      let cause = { name: "Python", code, reason };
+      try {
+        const detail = JSON.parse(stderr);
+        if (detail?.operation === "hierarchy.index" && Array.isArray(detail.stack)) cause = detail;
+      } catch { /* Never include raw stderr in a diagnostic. */ }
       reject(fail("Background hierarchy indexing failed", cause));
     });
   });
-  signal.addEventListener("abort", cancel, { once: true });
-  if (signal.aborted) cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
+  if (signal?.aborted) cancel();
   async function open(row) {
     const indexPath = join(output, row.phase + ".sqlite");
     const entry = { name: designId, topModule: top, hierarchical: true,
@@ -79,9 +97,12 @@ export function startGateIndex({ netlist, output, top, liberty, designId, signal
   });
   indexed.catch(first.reject);
   first.promise.catch(() => {});
-  return { directory: first.promise, indexed, async close() {
+  async function closeAdapters() {
     cancel();
     await Promise.allSettled([first.promise, indexed]);
-    for (const adapter of adapters) adapter.close();
-  } };
+    const results = await Promise.allSettled(adapters.map(async adapter => adapter.close()));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+  return { directory: first.promise, indexed, close: () => closing ??= closeAdapters() };
 }

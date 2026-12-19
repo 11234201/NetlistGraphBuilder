@@ -11,7 +11,12 @@ const script = fileURLToPath(new URL("./hierarchy_timing.tcl", import.meta.url))
 const context = Object.freeze({ corner: "typical", mode: "setup", unit: "ns" });
 const pinLimit = 16384;
 const encode = value => Buffer.from(value, "utf8").toString("hex");
-const decode = value => Buffer.from(value, "hex").toString("utf8");
+function decode(value) {
+  if (typeof value !== "string" || !value.length || value.length % 2 || !/^[0-9a-f]+$/i.test(value)) throw invalid();
+  const decoded = Buffer.from(value, "hex").toString("utf8");
+  if (encode(decoded) !== value.toLowerCase()) throw invalid();
+  return decoded;
+}
 const failure = (code, message, cause) => Object.assign(new Error(message, { cause }), { code });
 const cancelled = () => failure("CANCELLED", "OpenSTA operation cancelled");
 const missing = () => failure("OBJECT_NOT_FOUND", "Unknown OpenSTA timing context or occurrence");
@@ -20,8 +25,8 @@ const budget = () => failure("BUDGET_EXCEEDED", "OpenSTA module pin or response 
 
 function processFailure(cause) {
   // Node's native error message and first stack line can include private paths.
-  registerDiagnosticErrorSnapshot(cause, { name: cause.name, code: cause.code,
-    stack: cause.stack?.split("\n").slice(1).join("\n") });
+  registerDiagnosticErrorSnapshot(cause, { name: cause.name, code: cause.code, message: "OpenSTA process or input failed",
+    stack: cause.stack?.split("\n").filter(line => /^\s+at /.test(line)).join("\n") });
   return invalid(cause);
 }
 
@@ -37,7 +42,7 @@ function pinRecord(fields, scope) {
   const canonicalId = decode(cell), terminalId = decode(pin);
   const escaped = !/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(canonicalId);
   const arrival = Number(a), required = Number(r), slack = Number(s);
-  if (fields.length !== 5 || !canonicalId || !terminalId || ![arrival, required, slack].every(Number.isFinite))
+  if (fields.length !== 5 || !a || !r || !s || ![arrival, required, slack].every(Number.isFinite))
     throw invalid();
   return { objectRef: { kind: "pin", canonicalId, escaped, displayName: escaped ? "\\" + canonicalId + " " : canonicalId,
     terminalId, signalSpan: null, moduleName: scope.moduleName, occurrencePath: scope.occurrencePath },
@@ -61,14 +66,15 @@ function engine(binary, signal) {
     signal?.removeEventListener("abort", close);
     child.kill("SIGKILL");
     if (active) finish(error);
-    for (const job of queue.splice(0)) job.reject(error);
+    for (const job of queue.splice(0)) {
+      clearTimeout(job.timer);
+      job.reject(error);
+    }
   }
   function close() { stop(cancelled()); return exited.promise; }
   function pump() {
     if (stopped || active || !queue.length) return;
     active = queue.shift();
-    active.timer = setTimeout(() => stop(failure("PROVIDER_TIMEOUT", "OpenSTA deadline exceeded")),
-      active.scope ? 15000 : 300000);
     child.stdin.write(active.line + "\n");
   }
   function finish(error, result) {
@@ -84,12 +90,23 @@ function engine(binary, signal) {
     if (requestSignal?.aborted) return Promise.reject(cancelled());
     if (queue.length >= 8) return Promise.reject(failure("PROVIDER_BUSY", "OpenSTA request queue is full"));
     const job = { ...Promise.withResolvers(), line, scope, records: [], remaining: PROVIDER_LIMITS.maxTotalCharacters };
-    const abort = () => {
+    function discard(error) {
       const index = queue.indexOf(job);
-      if (index >= 0) queue.splice(index, 1);
-      job.discard = cancelled();
-      job.reject(job.discard);
-    };
+      if (index >= 0) {
+        queue.splice(index, 1);
+        clearTimeout(job.timer);
+      }
+      job.discard = error;
+      job.reject(error);
+    }
+    // Count queued time against the same deadline. A queued job has sent
+    // nothing and can expire without interrupting the active engine frame.
+    job.timer = setTimeout(() => {
+      const error = failure("PROVIDER_TIMEOUT", "OpenSTA deadline exceeded");
+      if (job === active) stop(error);
+      else discard(error);
+    }, scope ? 15000 : 300000);
+    const abort = () => discard(cancelled());
     requestSignal?.addEventListener("abort", abort, { once: true });
     queue.push(job);
     pump();
@@ -112,7 +129,7 @@ function engine(binary, signal) {
     if (!active) throw invalid();
     if (!active.scope) {
       const version = decode(fields[0]), clockCount = Number(fields[1]), worstSlackNs = Number(fields[2]);
-      if (kind !== "READY" || !version || !Number.isSafeInteger(clockCount) || clockCount < 1 ||
+      if (kind !== "READY" || fields.length !== 3 || !fields[2] || !Number.isSafeInteger(clockCount) || clockCount < 1 ||
           !Number.isFinite(worstSlackNs)) throw invalid();
       return finish(null, { version, clockCount, worstSlackNs, warnings });
     }
@@ -124,7 +141,7 @@ function engine(binary, signal) {
       else active.records.push(pinRecord(fields, active.scope));
       return;
     }
-    if (kind !== "DONE") throw invalid();
+    if (kind !== "DONE" || fields.length !== 1) throw invalid();
     if (fields[0] === "BUDGET_EXCEEDED") return finish(budget());
     if (fields[0] === "OBJECT_NOT_FOUND") return finish(missing());
     if (fields[0] !== "OK") throw invalid();
@@ -151,15 +168,18 @@ export async function createHierarchyTiming({ netlist, top, liberty, sdc, indexR
   if (signal?.aborted) throw cancelled();
   const started = performance.now(), staRunId = "opensta-" + randomUUID();
   const libs = Array.isArray(liberty) ? liberty : [liberty];
-  if (!netlist || !top || !sdc || !libs.length || libs.some(path => !path))
+  if (!libs.length || ![netlist, top, sdc, sta, ...libs].every(value =>
+    typeof value === "string" && value.length && !value.includes("\0")))
     throw failure("hierarchy.invalid-input", "OpenSTA requires a netlist, top, Liberty and SDC");
   designId ??= basename(netlist, extname(netlist));
   const frame = [top, ...[netlist, sdc, ...libs].map(file => resolve(file))].map(encode).join(" ");
   const worker = engine(sta, signal);
+  const reading = new AbortController();
+  const readSignal = signal ? AbortSignal.any([signal, reading.signal]) : reading.signal;
   try {
     // The launcher owns once-only failure logging for startup and each RPC.
     const [stats, netlistSha256, index] = await Promise.race([
-      Promise.all([worker.request(frame), sha256(netlist, signal), indexReady]),
+      Promise.all([worker.request(frame), sha256(netlist, readSignal), indexReady]),
       worker.exited.then(error => { throw error; })
     ]);
     if (signal?.aborted) throw cancelled();
@@ -191,6 +211,7 @@ export async function createHierarchyTiming({ netlist, top, liberty, sdc, indexR
     }
     return { info, timingContexts: [context], dispatch, close: worker.close };
   } catch (error) {
+    reading.abort();
     await worker.close();
     if (signal?.aborted) throw cancelled();
     throw error;

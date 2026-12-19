@@ -3,6 +3,7 @@ import { timingNameSample } from "./timing_diagnostics.js";
 
 const MAX_NAME_CANDIDATES = 256;
 const MAX_PATH_SEGMENTS = 64;
+const NO_MODULE_MATCH = Object.freeze({ names: Object.freeze([]), limited: false });
 
 // Only report-side wrappers are relaxed. Module definitions and instance
 // identities stay exact and case-sensitive, including source-file ownership.
@@ -23,32 +24,52 @@ function createModuleNameIndex(moduleLibrary, targetName = "", targetIdentity = 
     }
   }
   if (targetName && !names.has(targetName)) names.set(targetName, new Set([targetIdentity]));
+  let shortest = Infinity, longest = 0;
+  for (const name of names.keys()) {
+    shortest = Math.min(shortest, name.length);
+    longest = Math.max(longest, name.length);
+  }
+  const onlyName = names.size === 1 ? names.keys().next().value : null;
   return {
     targetName: targetIdentity,
     modulesByName,
     resolve(value) {
       if (cache.has(value)) return cache.get(value);
-      const exact = names.get(value) || names.get(unescapeSlashes(value));
+      const exact = names.get(value) || (value.includes("\\") && names.get(unescapeSlashes(value)));
       if (exact) return { names: [...exact], limited: false, exact: true };
-      if (value.includes("/") || value.includes("\\")) return { names: [], limited: false };
-      const starts = [0], ends = [];
-      for (let i = 0; i < value.length; i++) {
-        if (!"_-.:".includes(value[i])) continue;
-        ends.push(i);
-        starts.push(i + 1);
-        if (starts.length > MAX_NAME_CANDIDATES) return { names: [], limited: true };
-      }
-      ends.push(value.length);
-      const found = new Set();
+      if (value.includes("/") || value.includes("\\")) return NO_MODULE_MATCH;
+      const impossible = value.length < shortest || (onlyName && !value.includes(onlyName));
+      // A negative lookup can bypass the delimiter scan only if even the
+      // upper bound on all candidate pairs fits the diagnostic budget.
+      if (impossible && (value.length + 1) * (value.length + 2) / 2 <= MAX_NAME_CANDIDATES) return NO_MODULE_MATCH;
+      const starts = [0];
       let attempts = 0;
-      for (const start of starts) for (const end of ends) {
-        if (end <= start) continue;
-        if (++attempts > MAX_NAME_CANDIDATES) return { names: [], limited: true };
-        for (const identity of names.get(value.slice(start, end)) || []) found.add(identity);
+      for (let end = 0; end <= value.length; end++) {
+        if (end < value.length && !"_-.:".includes(value[end])) continue;
+        // Each end pairs with all preceding starts except an empty token.
+        // Count before length pruning, preserving the exact budget cutoff.
+        attempts += starts.length - (starts.at(-1) === end ? 1 : 0);
+        if (attempts > MAX_NAME_CANDIDATES) return { names: [], limited: true };
+        starts.push(end + 1);
       }
-      const result = { names: [...found], limited: false };
-      // Cache is bounded independently of report size.
-      if (cache.size < MAX_NAME_CANDIDATES) cache.set(value, result);
+      if (impossible || starts.length === 2) return NO_MODULE_MATCH;
+      let found;
+      for (let i = 0; i < starts.length - 1; i++) {
+        const start = starts[i];
+        for (let j = i + 1; j < starts.length; j++) {
+          const end = starts[j] - 1;
+          if (end - start > longest) break;
+          if (end - start < shortest) continue;
+          const matches = names.get(value.slice(start, end));
+          if (!matches) continue;
+          found ??= new Set();
+          for (const identity of matches) found.add(identity);
+        }
+      }
+      const result = found ? { names: [...found], limited: false } : NO_MODULE_MATCH;
+      // Reuse nearby instance prefixes even after the first window fills.
+      if (cache.size === MAX_NAME_CANDIDATES) cache.clear();
+      cache.set(value, result);
       return result;
     }
   };
@@ -75,6 +96,7 @@ export function createModulePointMatcher(moduleName, moduleNames = createModuleN
     normModule,
     match(point) {
       const result = { module: [], port: [], ambiguous: false, limited: false };
+      if (!point.includes("/") && !point.includes("__")) return result;
       const evidence = { module: [], port: [] };
       const segments = pathSegments(point);
       if (!segments) return { ...result, limited: true };
@@ -95,13 +117,14 @@ export function createModulePointMatcher(moduleName, moduleNames = createModuleN
         add(last.text.slice(0, at), last.text.slice(at + 2), "port");
       }
       for (const kind of ["module", "port"]) {
+        if (!evidence[kind].length) continue;
         const exact = evidence[kind].filter((item) => item.exact);
         const chosen = exact.length ? exact : evidence[kind];
         for (const item of chosen) {
           if (item.ambiguous) result.ambiguous = true;
           else result[kind].push(item.value);
         }
-        if (new Set(result[kind]).size > 1) result.ambiguous = true;
+        if (result[kind].some(value => value !== result[kind][0])) result.ambiguous = true;
       }
       return result;
     }

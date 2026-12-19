@@ -1,7 +1,12 @@
 # Run in a private OpenSTA process. The local launcher supplies trusted input
 # files once. Subsequent requests carry hex-encoded names only, never scripts.
 namespace eval ngb {
-    proc decode {field} { encoding convertfrom utf-8 [binary decode hex $field] }
+    proc decode {field} {
+        if {$field eq "" || [string length $field] % 2 || ![string is xdigit -strict $field]} {
+            error "Invalid OpenSTA input field"
+        }
+        encoding convertfrom utf-8 [binary decode hex $field]
+    }
     proc encode {field} { binary encode hex [encoding convertto utf-8 $field] }
 
     # Tcl's errorInfo and errorStack can quote source text and file paths.

@@ -12,6 +12,8 @@ test("OpenSTA rejects incomplete inputs and a cancelled launch before reading fi
     await assert.rejects(createHierarchyTiming({ ...options, [key]: undefined }), { code: "hierarchy.invalid-input" });
   }
   await assert.rejects(createHierarchyTiming({ ...options, liberty: [] }), { code: "hierarchy.invalid-input" });
+  for (const bad of [{ netlist: 2 }, { liberty: ["private\0file"] }, { sdc: {} }, { sta: [] }])
+    await assert.rejects(createHierarchyTiming({ ...options, ...bad }), { code: "hierarchy.invalid-input" });
   await assert.rejects(createHierarchyTiming({ ...options, signal: AbortSignal.abort() }), { code: "CANCELLED" });
 });
 
@@ -29,7 +31,7 @@ test("OpenSTA startup failure retains its native cause and redacts private launc
     assert.match(error.cause.message, /not-installed/);
     const details = sanitizeLogDetails(error);
     assert.equal(details.cause.code, "ENOENT");
-    assert.ok(details.stack && details.cause.stack);
+    assert.ok(details.stack && details.cause.stack && details.cause.message);
     assert.doesNotMatch(JSON.stringify(details), /ngb-private-sta|not-installed|constraints\.sdc|cell\.lib|chip\.v/);
     return true;
   });

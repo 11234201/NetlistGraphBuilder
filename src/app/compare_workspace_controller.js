@@ -4,6 +4,7 @@ import { readErrorField } from "../foundation/log_details.js";
 import { assignCompareModules, createCompareRemotePort } from "./compare_remote_port.js";
 import { prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
 import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
+import { comparePairChanged } from "./compare_pair_scope.js";
 import { createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { assembleCompareWorkspace, prepareCompareOverview, prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
 import { renderModuleChoices, renderCompareOutputChoices, updateCompareModeControls } from "../ui/compare_module_options.js";
@@ -55,7 +56,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
     // Compare also supersedes a progressive Single DOM render after its job has
     // already committed, so returning to Single must restore a complete mount.
     state.compare.singleWorkspaceInvalidated = true;
-    const pairChanged = state.compare.leftModuleName !== left.name || state.compare.rightModuleName !== right.name;
+    const pairChanged = comparePairChanged(state, left.name, right.name);
     if (state.compare.leftModuleName && state.compare.rightModuleName) {
       saveCompareWorkspace(state, { pinned: readCompareSource("left").pinned });
     }
@@ -187,7 +188,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
       focusedRootNodeIds: options.focusCandidate?.focusedRootNodeIds || state.compare.focusedRootNodeIds,
       showAliases: state.showAliases,
       presentationPolicies: proposed.policies,
-      timing: state.timing,
+      timing: state.timing?.providerBinding ? null : state.timing,
       sideTiming: state.compare.sideTiming,
       timingDisplayPolicy: state.timingDisplayPolicy,
       timingBadgeChoices: state.compare.timingBadgeChoices,

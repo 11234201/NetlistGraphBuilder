@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createModuleHierarchyController } from "../../src/ui/module_hierarchy_controller.js";
 import { createCompareState, restoreCompareWorkspace, saveCompareWorkspace } from "../../src/app/appState.js";
 import { preparePairCandidate, createCompareViewActions } from "../../src/app/compare_view_candidate.js";
+import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
 
 const scope = occurrencePath => ({ moduleName: "leaf", rootModuleName: "top", occurrencePath });
 const leaf = (id, path) => ({ id, moduleName: "leaf", moduleLabel: "leaf", instanceLabel: id, rootModuleName: "top",
@@ -41,6 +42,76 @@ test("a manual instance pair retains canonical segments across filters and swaps
   assert.equal(calls.length, 2);
   assert.match(view.container.innerHTML, /data-hierarchy-compare="apply" disabled/);
   assert.deepEqual(view.errors, []);
+});
+
+test("hierarchy choices escape both button attributes and the instance toolbar without altering identities", () => {
+  const calls = [], view = picker(pair => calls.push(pair));
+  const raw = '\\a/b<c>&"d';
+  const escaped = '\\a/b&lt;c&gt;&amp;&quot;d';
+  Object.assign(view.nodes[0], { id: raw, instanceLabel: raw, moduleLabel: raw, moduleName: raw,
+    rootModuleName: raw, canonicalOccurrencePath: [raw] });
+  view.click("left", raw);
+  view.click("right", "two");
+  const html = view.container.innerHTML;
+  assert.ok(html.includes('data-hierarchy-node="' + escaped + '"'));
+  assert.ok(html.includes('data-module-hierarchy-name="' + escaped + '"'));
+  assert.ok(html.includes("<b>A</b> " + escaped + " / " + escaped));
+  assert.ok(!html.includes("<c>"));
+  view.click("apply");
+  assert.deepEqual(calls[0].left, { moduleName: raw, rootModuleName: raw, occurrencePath: [raw] });
+});
+
+test("a delayed instance comparison cannot report after another pair takes ownership", async () => {
+  let reject;
+  const view = picker(() => new Promise((_, fail) => { reject = fail; }));
+  view.click("left", "one"); view.click("right", "two"); view.click("apply");
+  const stale = reject;
+  view.click("left", "two"); view.click("apply");
+  stale(new Error("old pair"));
+  reject(Object.assign(new Error("cancelled"), { name: "AbortError" }));
+  await Promise.resolve();
+  assert.deepEqual(view.errors, []);
+});
+
+test("reopening bare definitions never restores a live pair's scope, camera or STA overlay", () => {
+  const compare = createCompareState(), manual = { records: [] };
+  const state = { compare, document: { model: { provider: { designId: "chip" } } }, compareWorkspaces: new Map() };
+  compare.leftModuleName = "leaf"; compare.rightModuleName = "peer";
+  compare.transforms.left.x = 8;
+  saveCompareWorkspace(state);
+  compare.occurrenceContexts = { left: scope(["A_to_B"]), right: scope(["B_to_A"]) };
+  compare.transforms.left.x = 90;
+  compare.sideTiming = { left: { providerBinding: {} }, right: manual };
+  compare.sideTimingLabels = { left: "old STA", right: "user report" };
+  saveCompareWorkspace(state);
+  const candidate = preparePairCandidate(state, { name: "leaf" }, { name: "peer" },
+    { createCompareState, restoreCompareWorkspace });
+  assert.deepEqual(candidate.compare.sideTiming, { left: null, right: manual });
+  assert.deepEqual(candidate.compare.occurrenceContexts, { left: null, right: null });
+  assert.equal(candidate.viewportData.left.transform.x, 8);
+  assert.equal(compare.transforms.left.x, 90);
+  assert.equal(restoreCompareWorkspace(state, "leaf", "peer"), true);
+  assert.deepEqual(compare.sideTimingLabels, { left: null, right: "user report" });
+  assert.deepEqual(compare.occurrenceContexts, { left: null, right: null });
+  assert.equal(compare.transforms.left.x, 8);
+});
+
+test("two different lazy stubs for the same bare definition require explicit occurrences", () => {
+  let status;
+  const actions = createCompareViewActions({ readCompareSource: () => ({ modules: [{ name: "leaf" }] }),
+    elements: { leftModuleSelect: { value: "leaf" }, rightModuleSelect: { value: "leaf" } },
+    setStatus: value => { status = value; }, renderCompareGraphs: assert.fail });
+  actions.applyCompareSelectionImpl();
+  assert.match(status, /different modules/);
+});
+
+test("different source files with the same original definition still form a valid Compare pair", () => {
+  const { modules } = mergeNetlistSources(["before.v", "after.v"].map(name =>
+    ({ name, text: "module leaf(input a, output b); assign b = a; endmodule" }))).model;
+  const actions = createCompareViewActions({ readCompareSource: () => ({ modules }),
+    elements: { leftModuleSelect: { value: modules[0].name }, rightModuleSelect: { value: modules[1].name } },
+    setStatus: assert.fail, commitSelection: (left, right) => [left.name, right.name] });
+  assert.deepEqual(actions.applyCompareSelectionImpl({ deferRender: true }), ["leaf [before.v]", "leaf [after.v]"]);
 });
 
 test("stale directory rows and rejected comparisons report once on the current document only", async () => {
