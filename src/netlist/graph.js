@@ -9,6 +9,7 @@ import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { createGraphSignalConnections } from "./graph_signal_connections.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
 import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
+import { planMultiDriverEdges } from "./multi_driver_budget.js";
 import { lowerGraphExpressions } from "./expression_graph.js";
 import { lowerAlwaysBlocks } from "./always_graph.js";
 import { evidencedDirection, resolveGraphCellSemantics } from "./graph_operator_profiles.js";
@@ -168,15 +169,23 @@ export function buildSchematicGraph(module, options = {}) {
     return nodeById.get(node.id);
   };
 
+  const compactRequests = new Map();
+  const multiDriverNets = [];
   const addLoad = (net, load) => {
-    if (!loads.has(net)) {
-      loads.set(net, []);
+    const list = loads.get(net);
+    if (list) return list.push(load);
+    const netLoads = [load];
+    loads.set(net, netLoads);
+    const endpoint = endpointByName.get(net);
+    if (endpoint?.compactRange || endpoint?.materializationLimited) {
+      compactRequests.set(net, { net, loads: netLoads, endpoint });
     }
-    loads.get(net).push(load);
   };
   const addDriver = (net, driver) => {
-    if (!drivers.has(net)) drivers.set(net, []);
-    drivers.get(net).push(driver);
+    const list = drivers.get(net);
+    if (!list) return drivers.set(net, [driver]);
+    list.push(driver);
+    if (list.length === 2) multiDriverNets.push(net);
   };
 
   for (const [order, declaredPort] of module.ports.entries()) {
@@ -383,7 +392,6 @@ export function buildSchematicGraph(module, options = {}) {
     });
   }
 
-  const compactRequests = [];
   const compactNodeUpdates = new Map();
   const updateCompactTerminal = (nodeId, pin, value) => {
     if (!compactNodeUpdates.has(nodeId)) compactNodeUpdates.set(nodeId, { widths: new Map(), issues: new Map() });
@@ -391,20 +399,27 @@ export function buildSchematicGraph(module, options = {}) {
     if (value.width !== undefined) update.widths.set(pin, value.width);
     if (value.issue) update.issues.set(pin, value.issue);
   };
-  for (const [net, netLoads] of loads.entries()) {
-    const endpoint = endpointByName.get(net);
-    if (endpoint?.compactRange || endpoint?.materializationLimited) {
-      compactRequests.push({ net, loads: netLoads, endpoint, exactDriver: drivers.has(net) });
-    } else emitNamedNet(net, netLoads);
-  }
-  if (compactRequests.length) {
+  let compactPlans;
+  if (compactRequests.size) {
     // Collection can discard the entire ID table. Resolve identities for the
     // independent physical index without reconstructing the lost intervals.
     const facts = graph.signalConnections;
     const compactDisplay = createCompactSignalDisplayPlan(drivers, endpointByName, facts?.signalIds, {
       nodesById: nodeById, ...(facts?.recordBudget?.stage === "collection" && { getSignalId: resolver.getSignalId })
     });
-    for (const { request: { net, loads: netLoads }, planned } of compactDisplay.connectAll(compactRequests)) {
+    for (const request of compactRequests.values()) request.exactDriver = drivers.has(request.net);
+    compactPlans = compactDisplay.connectAll(compactRequests.values());
+    for (const { request, planned } of compactPlans) request.handled = planned.handled;
+    const compactStats = compactDisplay.stats();
+    if (compactStats.limits) graph.compactDisplayBudget = compactStats;
+  }
+  const multiDriverPlans = multiDriverNets.length
+    ? planMultiDriverEdges(module.name, multiDriverNets, drivers, loads, compactRequests) : null;
+  for (const [net, netLoads] of loads) {
+    if (!compactRequests.size || !compactRequests.has(net)) emitNamedNet(net, netLoads);
+  }
+  if (compactPlans) {
+    for (const { request: { net, loads: netLoads }, planned } of compactPlans) {
       if (planned.handled) {
         for (const node of planned.nodes) addNode(node);
         graph.edges.push(...planned.edges);
@@ -415,8 +430,6 @@ export function buildSchematicGraph(module, options = {}) {
         }
       } else emitNamedNet(net, netLoads);
     }
-    const compactStats = compactDisplay.stats();
-    if (compactStats.limits) graph.compactDisplayBudget = compactStats;
   }
   function emitNamedNet(net, netLoads) {
     const endpoint = endpointByName.get(net);
@@ -429,20 +442,27 @@ export function buildSchematicGraph(module, options = {}) {
     const netDrivers = drivers.get(net) || [createImplicitDriver(
       module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint, netLoads
     )];
+    let majority, otherLoads;
     if (netDrivers.length > 1) {
+      const plan = multiDriverPlans.get(net);
       graph.diagnostics.push({
         severity: "warning",
         code: "net-multiple-drivers",
         message: `Net ${displayName} has multiple drivers`,
-        net,
+        ...plan.demand,
         signal: endpoint?.rootName,
         bitIndex: endpoint?.bitIndex,
-        span: endpoint?.span,
-        driverCount: netDrivers.length
+        span: endpoint?.span
       });
+      // Even a tiny output can hide a quadratic number of identical
+      // self-pairs. For every non-majority pin, at least half the drivers
+      // connect, so the remaining work is bounded by the actual edge count.
+      majority = plan.majority;
+      if (majority) otherLoads = netLoads.filter(load => load.nodeId !== majority.nodeId || load.pin !== majority.pin);
     }
     for (const driver of netDrivers) {
-      for (const load of netLoads) {
+      const targets = majority && driver.nodeId === majority.nodeId && driver.pin === majority.pin ? otherLoads : netLoads;
+      for (const load of targets) {
         if (driver.nodeId === load.nodeId && driver.pin === load.pin) continue;
         graph.edges.push({
           id: makeId("edge", `${driver.nodeId}:${load.nodeId}:${net}:${graph.edges.length}`),

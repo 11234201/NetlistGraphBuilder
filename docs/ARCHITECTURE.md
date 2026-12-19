@@ -76,6 +76,8 @@ parser -> netlist IR -> inference -> graph extraction -> layout -> render -> UI
 
 负责维护稳定的 Netlist 中间表示（IR）与基础图提取结构。
 
+`graph.js` 在收集第二个驱动端点时登记网络。生成显式边前，[多驱动预算](../src/netlist/multi_driver_budget.js)只对这些网络统计每个节点、引脚的重复次数，扣除同节点同引脚的自连接。单驱动网络和已由紧凑区间投影处理的连接不计入此预算。每张图最多展开 262,144 条多驱动边。按每条边约 256 字节估算，这部分占用约 64 MiB，实际开销随名称长度和运行时变化。预算内保持端点的顺序与重数，`net-multiple-drivers` 同时给出驱动数、负载数和边数。超限时 `netlist.multi-driver-edge-limit` 携带总需求和最大贡献网的端点数，工作区保留已提交视图，不重试布局引擎。
+
 **核心数据结构**：
 
 ```text

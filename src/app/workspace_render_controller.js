@@ -17,6 +17,7 @@ import { reportProviderWorkspaceFailure } from "./provider_workspace_failure.js"
 import { trackWorkspace } from "./workspace_activity.js";
 import { createViewTransition } from "../application/view_transition.js";
 import { fitViewport } from "./view_query_candidate.js";
+import { MULTI_DRIVER_LIMIT_CODE } from "../netlist/multi_driver_budget.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -353,6 +354,19 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       ? { view: "compare", leftModule: proposed?.compare?.leftModule?.name || state.compare.leftModuleName,
         rightModule: proposed?.compare?.rightModule?.name || state.compare.rightModuleName }
       : { view: "single", moduleName: proposed?.single?.module?.name || state.currentModule?.name };
+    if (code === MULTI_DRIVER_LIMIT_CODE) {
+      // Graph preparation failed before a layout provider could run. Retrying
+      // with a different provider would repeat the same expansion.
+      const message = `Graph preparation failed: ${reason}`;
+      log("error", "graph", message, {
+        ...presentationFailureContext(options, state), ...context,
+        operation: "netlist.build-graph", code, error, workerPhase: readErrorField(error, "workerPhase"),
+        recovery: "retained-previous-view"
+      });
+      services.setStatus(message);
+      options.onFailed?.(error);
+      return;
+    }
     if (reportProviderWorkspaceFailure(error, context, services, options.onFailed)) return;
     if (typeof code === "string" && code.startsWith("show-path.")) {
       const message = `Show Path query failed: ${reason}`;
