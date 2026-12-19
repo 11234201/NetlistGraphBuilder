@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDisplayScene } from "../../src/render/display_scene.js";
-import { createSceneSpatialIndex, getSceneSpatialIndex, prepareAdjustedSceneSpatialIndex } from "../../src/render/scene_spatial_index.js";
+import { getWireLabelPaintBox } from "../../src/render/scene_bounds.js";
+import {
+  advanceViewportStamp, compileSceneSpatialGeometry, createSceneSpatialIndex, getSceneSpatialIndex,
+  prepareAdjustedSceneSpatialIndex, restoreSceneSpatialIndex
+} from "../../src/render/scene_spatial_index.js";
 
 function build() {
   const scene = createDisplayScene({ bounds: { width: 1000, height: 1000 },
@@ -137,3 +141,96 @@ test("Adjust accepts new pin slots beyond a packed scene's original stride", () 
   assert.deepEqual(updated.queryViewport({ x: -45, y: 42, width: 35, height: 34 }), { nodeIndexes: [1], wireIndexes: [] });
   assert.deepEqual(updated.queryViewport({ x: 407, y: 30, width: 20, height: 31 }), { nodeIndexes: [0], wireIndexes: [] });
 });
+
+test("viewport stamps clear both kinds before reusing stamp one", () => {
+  const marks = { stamp: 0xfffffffe, nodes: Uint32Array.of(1, 4), wires: Uint32Array.of(0, 1, 9) };
+  assert.equal(advanceViewportStamp(marks), 0xffffffff);
+  assert.equal(marks.nodes[0], 1);
+  assert.equal(advanceViewportStamp(marks), 1);
+  assert.deepEqual([...marks.nodes], [0, 0]);
+  assert.deepEqual([...marks.wires], [0, 0, 0]);
+  assert.equal(advanceViewportStamp(marks), 2);
+});
+
+test("nested and failed viewport queries leave deduplication and old results isolated", () => {
+  let onRead;
+  const scene = { nodes: [
+    { get x() { onRead?.(); return 10; }, y: 0, width: 30, height: 10, ports: [], busTaps: [] },
+    // This node is visited before the getter, its pin in another column after it.
+    { x: -10, y: 0, width: 10, height: 10, ports: [{ x: 300, y: 0 }], busTaps: [] },
+    { x: 500, y: 0, width: 10, height: 10, ports: [], busTaps: [] }
+  ], wireItems: [] };
+  const index = createSceneSpatialIndex(scene);
+  const rect = { x: -50, y: -10, width: 370, height: 30 };
+  const earlier = index.queryViewport(rect);
+  onRead = () => {
+    onRead = null;
+    assert.deepEqual(index.queryViewport(rect).nodeIndexes, [0, 1]);
+  };
+  assert.deepEqual(index.queryViewport(rect).nodeIndexes, [0, 1]);
+  assert.equal(onRead, null);
+  const failure = new Error("geometry read failed");
+  onRead = () => { throw failure; };
+  assert.throws(() => index.queryViewport(rect), error => error === failure);
+  onRead = null;
+  assert.deepEqual(index.queryViewport({ width: 2, height: 2 }).nodeIndexes, [1]);
+  assert.deepEqual(earlier.nodeIndexes, [0, 1]);
+  assert.deepEqual(index.queryViewport(rect), earlier);
+});
+
+test("10k nodes and multisegment wires match exhaustive ordered viewport results after transfer", () => {
+  let seed = 0x51a7;
+  const random = limit => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed * limit / 2 ** 32);
+  };
+  const nodes = [], wireItems = [];
+  for (let i = 0; i < 10000; i++) {
+    const x = random(10000) - 5000, y = random(8000) - 4000;
+    nodes.push({ id: "n" + i, x, y, width: 60, height: 20,
+      ports: [{ x: x - 13, y, hitEnabled: i % 7 !== 0 }],
+      busTaps: [{ x: x + 50, y: y + 10, width: 40, height: 9 }],
+      paintBounds: i % 3 ? null : { x, y: y - 35, width: 60, height: 55 } });
+    const end = x + random(2000) - 1000;
+    wireItems.push({ id: "w" + i,
+      points: [{ x, y }, { x: end, y }, { x: end, y: y + 80 }, { x: x + 500, y: y + 930 }],
+      ...(i % 13 === 0 && { label: "branch", labelPoint: { x, y: y - 140 } }) });
+  }
+  const scene = { nodes, wireItems };
+  restoreSceneSpatialIndex(scene, structuredClone(compileSceneSpatialGeometry(scene)));
+  const index = getSceneSpatialIndex(scene);
+  for (let i = 0; i < 40; i++) {
+    const rect = { x: random(12000) - 6000, y: random(10000) - 5000, width: random(8000), height: random(6000) };
+    const margin = random(30);
+    assert.deepEqual(index.queryViewport(rect, margin), referenceViewport(scene, rect, margin), "viewport " + i);
+  }
+  assert.deepEqual(index.queryViewport({ width: -1, height: 0 }), { nodeIndexes: [], wireIndexes: [] });
+});
+
+function referenceViewport(scene, rect, margin) {
+  const left = rect.x - margin, right = rect.x + rect.width + margin;
+  const top = rect.y - margin, bottom = rect.y + rect.height + margin;
+  const overlaps = ({ x, y, width, height }) =>
+    x <= right && x + width >= left && y <= bottom && y + height >= top;
+  function visibleSegment(a, b) {
+    if (Math.max(a.x, b.x) < left || Math.min(a.x, b.x) > right ||
+        Math.max(a.y, b.y) < top || Math.min(a.y, b.y) > bottom) return false;
+    // Separating axis test independent of the index's parametric clipper.
+    const side = (x, y) => (x - a.x) * (b.y - a.y) - (y - a.y) * (b.x - a.x);
+    const signs = [side(left, top), side(left, bottom), side(right, top), side(right, bottom)];
+    return Math.min(...signs) <= 0 && Math.max(...signs) >= 0;
+  }
+  const nodeIndexes = [], wireIndexes = [];
+  scene.nodes.forEach((node, index) => {
+    if (overlaps(node.paintBounds || node) || node.busTaps.some(overlaps) ||
+        node.ports.some(p => p.hitEnabled !== false && overlaps({ x: p.x - 8, y: p.y - 8, width: 16, height: 16 }))) {
+      nodeIndexes.push(index);
+    }
+  });
+  scene.wireItems.forEach((wire, index) => {
+    const box = getWireLabelPaintBox(wire);
+    if ((box && box.left <= right && box.right >= left && box.bottom >= top && box.top <= bottom) ||
+        wire.points.some((b, i, points) => i > 0 && visibleSegment(points[i - 1], b))) wireIndexes.push(index);
+  });
+  return { nodeIndexes, wireIndexes };
+}

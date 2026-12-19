@@ -9,7 +9,10 @@ import { registerCanvasGesture } from "./canvas_gesture_lifecycle.js";
 const activePans = new WeakMap();
 
 export function finishCanvasPan(target) {
-  activePans.get(target)?.({ type: "pointercancel" });
+  const pan = activePans.get(target);
+  if (!pan) return false;
+  pan.finish({ type: "pointercancel" });
+  return pan.applied;
 }
 
 export function startCanvasPan({ event, target, host, svg, transform, readTransform, commit, onEnd, onSession }) {
@@ -24,6 +27,7 @@ export function startCanvasPan({ event, target, host, svg, transform, readTransf
   const start = { ...clientPoint(event), transform: { ...(readTransform ? readTransform() : transform) } };
   let releaseGesture;
   let didPan = false;
+  const pan = { applied: false };
   const frames = createLatestFrameScheduler((point) => {
     if (getIdentity() !== identity) return;
     const bounds = viewportHost.getContentBounds(), rect = viewportHost.getViewportRect();
@@ -35,6 +39,7 @@ export function startCanvasPan({ event, target, host, svg, transform, readTransf
       bounds,
       rect
     ));
+    pan.applied = true;
   });
   const finish = startPointerSession({
     target,
@@ -52,7 +57,7 @@ export function startCanvasPan({ event, target, host, svg, transform, readTransf
     beforeEnd() {
       try { frames.flush(); }
       finally {
-        if (activePans.get(target) === finish) activePans.delete(target);
+        if (activePans.get(target) === pan) activePans.delete(target);
         releaseGesture?.();
         if (didPan) {
           try { setViewportGesturePreview(target, "pan", false); }
@@ -64,10 +69,18 @@ export function startCanvasPan({ event, target, host, svg, transform, readTransf
       onEnd?.({ didPan, cancelled: endEvent?.type === "pointercancel" || getIdentity() !== identity });
     }
   });
-  activePans.set(target, finish);
+  pan.finish = finish;
+  activePans.set(target, pan);
   releaseGesture = registerCanvasGesture(target, () => {
     frames.cancel();
     finish({ type: "pointercancel" });
+  }, {
+    onBlur() {
+      // A lost window can suspend animation frames. Keep only the movement
+      // that was already displayed, without treating a stationary press as a click.
+      frames.cancel();
+      finish({ type: pan.applied ? "blur" : "pointercancel" });
+    }
   });
   onSession?.(finish);
   return true;

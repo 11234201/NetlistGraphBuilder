@@ -293,6 +293,91 @@ test("oversized viewports respect the Canvas backing limit without changing scen
   host.dispose();
 });
 
+test("idle Canvas layers stay hidden and join the current preview only when painted", () => {
+  const env = browser();
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(2000), onError: assert.fail });
+  const [base, overlay, gesture] = env.canvases;
+  assert.deepEqual([base, overlay, gesture].map(canvas => canvas.style.display), ["block", "none", "none"]);
+  env.flush();
+  host.setGesturePreview("wheel", true);
+  host.setTransform({ x: 10, y: 0, scale: 2 });
+  assert.ok(base.style.transform);
+  for (const layer of [overlay, gesture]) {
+    assert.ok(!layer.style.transform && !layer.style.willChange);
+    assert.equal(layer.getContext().operations.length, 0);
+  }
+  for (const key of ["selection", "counterpart", "path", "groups"]) {
+    const set = value => {
+      if (key === "selection") return host.setSelection(value);
+      host.setHighlights({ [key]: key === "groups" && value ? [{ ...value, groupClass: "group" }] : value });
+    };
+    set({ nodeIds: ["u0"] });
+    env.flush();
+    assert.equal(overlay.style.display, "block");
+    assert.equal(overlay.style.transform, base.style.transform);
+    assert.equal(overlay.style.willChange, "transform");
+    set(null);
+    env.flush();
+    assert.equal(overlay.style.display, "none");
+    assert.equal(overlay.getContext().operations.at(-1)[0], "clearRect");
+  }
+  host.beginNodeDragPreview("u0", []);
+  assert.equal(gesture.style.display, "block");
+  assert.equal(gesture.style.transform, base.style.transform);
+  host.endNodeDragPreview();
+  assert.equal(gesture.getContext().operations.at(-1)[0], "clearRect");
+  assert.equal(gesture.style.display, "none");
+  host.setSelection({ nodeIds: ["u1999"] });
+  env.flush();
+  assert.equal(overlay.style.display, "block");
+  host.setGesturePreview("wheel", false);
+  env.flush();
+  assert.equal(overlay.style.display, "none");
+  assert.deepEqual(host.getSelection().nodeIds, ["u1999"]);
+  host.dispose();
+});
+
+test("Canvas cancels only projection recovery and skips exact return trips", () => {
+  const env = browser(), completed = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(7000),
+    onPaintComplete: view => completed.push(view), onError: assert.fail });
+  host.setGesturePreview("pan", true);
+  env.flush();
+  assert.equal(completed.length, 1);
+  host.setTransform({ x: -120, y: 0, scale: 1.1 });
+  host.setGesturePreview("pan", false);
+  env.flushOne();
+  host.setGesturePreview("wheel", true);
+  assert.equal(host.inspect().painting, false);
+  assert.equal(env.flushOne(), false);
+  host.setTransform({ x: 0, y: 0, scale: 1 });
+  host.setGesturePreview("wheel", false);
+  assert.equal(env.canvases[0].style.transform, "");
+  assert.equal(env.flushOne(), false);
+  for (const invalidate of [() => env.resize(660, 430), () => env.setDpr(2),
+    () => host.refreshTheme(), () => host.setHighlights({ compare: {} })]) {
+    const before = completed.length;
+    invalidate();
+    host.setGesturePreview("pan", true);
+    host.setTransform({ x: -100, y: 0, scale: 1 });
+    env.flush();
+    assert.equal(completed.length, before + 1);
+    assert.ok(env.canvases[0].style.transform);
+    host.setTransform({ x: 0, y: 0, scale: 1 });
+    host.setGesturePreview("pan", false);
+    assert.equal(env.flushOne(), false);
+  }
+  host.setGesturePreview("wheel", true);
+  host.setTransform({ x: -50, y: 0, scale: 1 });
+  host.setGesturePreview("wheel", false);
+  host.setGesturePreview("pan", true);
+  host.setGesturePreview("pan", false);
+  env.flush();
+  assert.equal(completed.length, 6);
+  assert.equal(env.canvases[0].style.transform, "");
+  host.dispose();
+});
+
 test("Canvas abandons stale staged work and reports context loss once", () => {
   const env = browser();
   let current = true, mounts = 0;

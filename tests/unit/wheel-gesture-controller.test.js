@@ -13,7 +13,7 @@ function fixture({ onApply = () => {}, composited = false, canvasViewport = fals
   if (mixed) children.push({ ...mount });
   if (canvasViewport) registerViewportHost(mount, { backend: "canvas", setGesturePreview() {}, isCompositedViewport: () => true });
   let next = 0;
-  const canvas = { querySelector: () => composited, children, classList: {
+  const canvas = { ownerDocument: { defaultView: new EventTarget() }, querySelector: () => composited, children, classList: {
       add(name) { classes.add(name); events.push("start"); },
       remove(name) { classes.delete(name); events.push("end"); }
     } };
@@ -67,6 +67,24 @@ test("a previous pending save waits for the wheel owner even after the Canvas pr
   assert.deepEqual([reads, writes], [1, 1]);
   f.queue(); f.controller.cancel();
   assert.equal(canPersistCanvasView(f.canvas), true);
+});
+
+test("blur cancels queued wheel input and stale timers while settling a displayed zoom once", () => {
+  for (const state of ["queued", "preview", "resumed", "confirmation", "cancelled"]) {
+    const f = fixture({ canvasViewport: true });
+    f.queue();
+    if (state !== "queued") { f.frame(); f.frame(); }
+    const [settle, preview] = f.timers.values();
+    if (state === "resumed") { preview(); f.queue({ deltaY: 1 }); }
+    if (state === "confirmation") { f.idle(); f.frame(); }
+    if (state === "cancelled") f.controller.cancel();
+    f.canvas.ownerDocument.defaultView.dispatchEvent(new Event("blur"));
+    preview?.(); settle?.(); f.frame(); f.idle(); f.frame();
+    assert.equal(f.applied.length, state === "queued" ? 0 : 1);
+    assert.equal(f.events.filter(value => value === "persist").length, ["queued", "cancelled"].includes(state) ? 0 : 1);
+    assert.equal(f.classes.size + f.frames.size + f.timers.size, 0);
+    assert.equal(canPersistCanvasView(f.canvas), true);
+  }
 });
 
 test("Canvas can restore pixels between bursts without saving or settling superseded wheel input", () => {
@@ -160,6 +178,24 @@ test("a failed viewport apply releases preview styling and scheduled completion"
   assert.equal(f.classes.size, 0);
   assert.equal(f.frames.size + f.timers.size, 0);
   assert.deepEqual(f.events, ["start", "end"]);
+});
+
+test("wheel releases its owner and transient class if a preview host fails", () => {
+  for (const failOnStart of [true, false]) {
+    const f = fixture({ canvasViewport: true });
+    const failure = new Error("preview failure");
+    registerViewportHost(f.canvas.children[0], {
+      backend: "canvas",
+      setGesturePreview(_kind, active) { if (active === failOnStart) throw failure; }
+    });
+    if (failOnStart) assert.throws(() => f.queue(), error => error === failure);
+    else {
+      f.queue();
+      assert.throws(() => f.controller.cancel(), error => error === failure);
+    }
+    assert.equal(f.classes.size + f.frames.size + f.timers.size, 0);
+    assert.equal(canPersistCanvasView(f.canvas), true);
+  }
 });
 
 test("composited wheel settlement yields to pending input and cancels an obsolete paint confirmation", () => {

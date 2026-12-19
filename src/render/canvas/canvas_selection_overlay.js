@@ -10,12 +10,18 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
   let groups = [];
   let wiresById;
   const resolvedBySelection = new WeakMap();
-  const visibleNodes = new WeakMap();
-  const visibleWires = new WeakMap();
+  const visibleNodes = visibilityCache(scene.nodes);
+  const visibleWires = visibilityCache(scene.wireItems);
+
+  function hasContent() {
+    return selection !== EMPTY_SELECTION || path !== EMPTY_SELECTION ||
+      counterpart !== EMPTY_SELECTION || groups.length > 0;
+  }
 
   function draw(view, detail, draggedNodeId) {
     clearCanvas(context);
-    if (!view?.width || !view.height) return;
+    if (!view?.width || !view.height || !hasContent()) return false;
+    let drew = false;
     applySceneTransform(context, view);
     const scale = view.projection.scale;
     const foreground = [path, counterpart, selection].filter(spec => spec !== EMPTY_SELECTION);
@@ -27,9 +33,9 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
     for (const spec of [...groups, ...foreground]) {
       const resolved = resolve(spec);
       const { pins } = resolved;
-      const nodes = visibleItems(view, view.nodeIndexes, scene.nodes, resolved.nodes, visibleNodes);
+      const nodes = visibleNodes(view, view.nodeIndexes, resolved.nodes);
       let wires = view.wireIndexes
-        ? visibleItems(view, view.wireIndexes, scene.wireItems, resolved.wires, visibleWires)
+        ? visibleWires(view, view.wireIndexes, resolved.wires)
         : (resolved.all ??= [...resolved.wires]);
       if (spec.groupClass && wireLayers.length) {
         wires = wires.filter(wire => {
@@ -38,7 +44,8 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
           return false;
         });
       }
-      if (detail === "overview") {
+      if (wires.length) drew = true;
+      if (wires.length && detail === "overview") {
         drawOverview(wires, scale, spec.groupClass, outlines, view.compare?.matchedNetNames);
       } else for (const wire of wires) {
         const group = outlines.get(wire);
@@ -55,10 +62,12 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
         const group = outlines.get(node);
         const groupClass = spec.groupClass || group;
         const unmatched = view.compare?.unmatchedNodeIds.has(node.id);
+        drew = true;
         painter.drawNodeHighlight(context, node, detail, { pins, groupClass, selected: Boolean(group), scale,
           kind: unmatched ? "unmatched" : "selected" });
       }
     }
+    return drew;
   }
 
   function drawOverview(wires, scale, groupClass, outlines, matchedNetNames) {
@@ -73,28 +82,6 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
       batches.get(group).push(wire);
     }
     for (const [group, batch] of batches) painter.drawOverviewHighlights(context, batch, scale, group, Boolean(group), matchedNetNames);
-  }
-
-  // Use the committed base paint's culling result, keeping the complete
-  // selection for the next pan. Never compile an offscreen primitive.
-  function visibleItems(view, indexes, items, selected, cache) {
-    if (!indexes) return selected;
-    if (!selected.size) return [];
-    const result = [];
-    if (indexes.length <= selected.size) {
-      for (const index of indexes) {
-        const item = items[index];
-        if (selected.has(item)) result.push(item);
-      }
-    } else {
-      let visible = cache.get(view);
-      if (!visible) {
-        visible = new Set(indexes.map(index => items[index]));
-        cache.set(view, visible);
-      }
-      for (const item of selected) if (visible.has(item)) result.push(item);
-    }
-    return result;
   }
 
   function resolve(spec) {
@@ -118,7 +105,7 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
   }
 
   return Object.freeze({
-    draw,
+    draw, hasContent,
     getSelection: () => selection,
     getCounterpart: () => counterpart,
     setSelection(value) { selection = normalizeSelection(value); },
@@ -130,6 +117,52 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
       if (Object.hasOwn(value, "path")) path = normalizeSelection(value.path);
     }
   });
+}
+
+// A committed view carries sorted scene offsets. Probe them in selection
+// order for small highlights, retaining the viewport cache for large groups.
+function visibilityCache(items) {
+  let positions;
+  const views = new WeakMap();
+  return (view, indexes, selected) => {
+    if (!indexes) return selected;
+    const result = [];
+    if (!selected.size || !indexes.length) return result;
+    if (indexes.length <= selected.size) {
+      for (const index of indexes) {
+        const item = items[index];
+        if (selected.has(item)) result.push(item);
+      }
+      return result;
+    }
+    let visible = views.get(view);
+    if (!visible && selected.size * (32 - Math.clz32(indexes.length)) < indexes.length) {
+      if (!positions) {
+        positions = new Map();
+        for (let i = 0; i < items.length; i++) positions.set(items[i], i);
+      }
+      for (const item of selected) if (containsIndex(indexes, positions.get(item))) result.push(item);
+      return result;
+    }
+    if (!visible) {
+      visible = new Set();
+      for (const index of indexes) visible.add(items[index]);
+      views.set(view, visible);
+    }
+    for (const item of selected) if (visible.has(item)) result.push(item);
+    return result;
+  };
+}
+
+function containsIndex(indexes, target) {
+  let low = 0, high = indexes.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (indexes[mid] === target) return true;
+    if (indexes[mid] < target) low = mid + 1;
+    else high = mid;
+  }
+  return false;
 }
 
 function normalizeGroup(value) {

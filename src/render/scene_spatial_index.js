@@ -7,7 +7,6 @@ const HIT_KIND = ["bus-tap", "pin", "port", "node", "wire"];
 const HIT_PRIORITY = [0, 1, 2, 2, 3];
 const KIND_STRIDE = 8;
 const NODE_GEOMETRY = 1, WIRE_GEOMETRY = 2, ALL_GEOMETRY = NODE_GEOMETRY | WIRE_GEOMETRY;
-const EMPTY_BUCKET = Object.freeze([]);
 const MAX_STANDARD_GRID_COORDINATE = CELL_SIZE * (Number.MAX_SAFE_INTEGER / 2);
 const indexByScene = new WeakMap();
 const geometryByIndex = new WeakMap();
@@ -114,7 +113,7 @@ export function prepareAdjustedSceneSpatialIndex(previousScene, scene) {
 function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
   const { grids, sceneBox, base } = geometry;
   const levels = [...grids.values()].flatMap(rows => [...rows.values()]);
-  let fullViewport;
+  let fullViewport, availableMarks;
 
   function recordIndex(record, kind) {
     if (!positions) return typeof record === "number" ? Math.floor(record / (KIND_STRIDE * base.slotStride)) : record.index;
@@ -122,7 +121,7 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
     return (kind === WIRE ? positions.wires : positions.nodes).get(id);
   }
 
-  function* candidateBuckets(box, category = ALL_GEOMETRY) {
+  function visitCandidates(box, category, visit) {
     // Every center entry belongs to a single bucket. Keep the sparse-grid
     // ranges, without constructing query result sets for already unique items.
     for (const { buckets, scaleX, scaleY, halfWidth, halfHeight, categories } of levels) {
@@ -135,11 +134,11 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
       if (columnSpan <= buckets.size * 2) {
         for (let offset = 0; offset < columnSpan; offset++) {
           const rows = buckets.get(firstColumn + offset);
-          if (rows) yield* bucketsInRows(rows, firstRow, lastRow);
+          if (rows) visitRows(rows, firstRow, lastRow, base, visit);
         }
       } else {
         for (const [column, rows] of buckets) {
-          if (column >= firstColumn && column <= lastColumn) yield* bucketsInRows(rows, firstRow, lastRow);
+          if (column >= firstColumn && column <= lastColumn) visitRows(rows, firstRow, lastRow, base, visit);
         }
       }
     }
@@ -152,29 +151,44 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
     const left = rect?.left ?? rect?.x ?? 0, top = rect?.top ?? rect?.y ?? 0;
     const right = rect?.right ?? left + rect?.width, bottom = rect?.bottom ?? top + rect?.height;
     const box = { left: left - margin, right: right + margin, top: top - margin, bottom: bottom + margin };
-    if (validBox(box) && containsBox(box, sceneBox)) {
+    if (!validBox(box)) return { nodeIndexes: [], wireIndexes: [] };
+    if (containsBox(box, sceneBox)) {
       fullViewport ??= Object.freeze({ nodeIndexes: Object.freeze(scene.nodes.map((_, index) => index)),
         wireIndexes: Object.freeze(scene.wireItems.map((_, index) => index)) });
       return fullViewport;
     }
-    const nodes = new Set(), wires = new Set();
-    if (validBox(box)) {
-      for (const bucket of candidateBuckets(box)) {
-        for (const record of bucketRecords(bucket, base)) {
-          const packed = typeof record === "number";
-          const kind = packed ? record % KIND_STRIDE : record.kind;
-          const index = recordIndex(record, kind);
-          const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
-          if (kind === WIRE) {
-            const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
-            const paint = slot === 1 && wirePaintBounds(wire);
-            if (paint && boxBoundsOverlap(paint, box) ||
-                segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box)) wires.add(index);
-          } else if (nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) nodes.add(index);
+    // Keep one scratch pair per index, outside the transferable geometry. A
+    // nested query (e.g. from a lazy scene reader) cannot reuse active marks.
+    const marks = availableMarks ?? {
+      stamp: 0, nodes: new Uint32Array(scene.nodes.length), wires: new Uint32Array(scene.wireItems.length)
+    };
+    availableMarks = null;
+    const nodeIndexes = [], wireIndexes = [];
+    const stamp = advanceViewportStamp(marks);
+    try {
+      visitCandidates(box, ALL_GEOMETRY, record => {
+        const packed = typeof record === "number";
+        const kind = packed ? record % KIND_STRIDE : record.kind;
+        const index = recordIndex(record, kind);
+        const seen = kind === WIRE ? marks.wires : marks.nodes;
+        if (seen[index] === stamp) return;
+        const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
+        if (kind === WIRE) {
+          const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
+          const paint = slot === 1 && wirePaintBounds(wire);
+          if (!(paint && boxBoundsOverlap(paint, box) ||
+              segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box))) return;
+          wireIndexes.push(index);
+        } else {
+          if (!nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) return;
+          nodeIndexes.push(index);
         }
-      }
+        seen[index] = stamp;
+      });
+    } finally {
+      availableMarks = marks;
     }
-    return { nodeIndexes: [...nodes].sort(numeric), wireIndexes: [...wires].sort(numeric) };
+    return { nodeIndexes: nodeIndexes.sort(numeric), wireIndexes: wireIndexes.sort(numeric) };
   }
 
   function hitTestPoint(x, y, tolerance = 0, hitWireLabel) {
@@ -187,72 +201,80 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
 
     function findHit(category) {
       let best = null;
-      for (const bucket of candidateBuckets(box, category)) {
-        for (const record of bucketRecords(bucket, base)) {
-          const packed = typeof record === "number";
-          const kind = packed ? record % KIND_STRIDE : record.kind;
-          if (geometryCategory(kind) !== category) continue;
-          const priority = HIT_PRIORITY[kind];
-          if (best && priority > best.priority) continue;
-          const index = recordIndex(record, kind);
-          const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
-          let distance = 0;
-          if (kind === WIRE) {
-            const wire = scene.wireItems[index];
-            // The first segment's indexed paint bounds include the label. Only
-            // a click inside its conservative text box needs a font measurement.
-            if (slot === 1 && hitWireLabel && (!best?.labelHit || index > best.index)) {
-              const label = getWireLabelPaintBox(wire);
-              if (label && x >= label.left && x <= label.right && y >= label.top && y <= label.bottom) {
-                const labelHit = hitWireLabel(wire, x, y);
-                if (labelHit) best = { index, priority, labelHit };
-              }
+      visitCandidates(box, category, record => {
+        const packed = typeof record === "number";
+        const kind = packed ? record % KIND_STRIDE : record.kind;
+        if (geometryCategory(kind) !== category) return;
+        const priority = HIT_PRIORITY[kind];
+        if (best && priority > best.priority) return;
+        const index = recordIndex(record, kind);
+        const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
+        let distance = 0;
+        if (kind === WIRE) {
+          const wire = scene.wireItems[index];
+          // The first segment's indexed paint bounds include the label. Only
+          // a click inside its conservative text box needs a font measurement.
+          if (slot === 1 && hitWireLabel && (!best?.labelHit || index > best.index)) {
+            const label = getWireLabelPaintBox(wire);
+            if (label && x >= label.left && x <= label.right && y >= label.top && y <= label.bottom) {
+              const labelHit = hitWireLabel(wire, x, y);
+              if (labelHit) best = { index, priority, labelHit };
             }
-            if (best?.labelHit) continue;
-            const points = wire.points, start = points[slot - 1], end = points[slot];
-            if (!segmentBoundsOverlap(start, end, box)) continue;
-            distance = distanceToSegment(x, y, start, end);
-            if (distance > radius) continue;
-          } else if (kind === PIN) {
-            const point = scene.nodes[index].ports[slot];
-            if (!pinBoundsOverlap(point, box)) continue;
-            distance = Math.hypot(x - point.x, y - point.y);
-            if (distance > Math.max(PIN_HIT_RADIUS, radius)) continue;
-          } else {
-            const node = scene.nodes[index];
-            const shape = kind === BUS_TAP ? node.busTaps[slot] : node;
-            if (x < shape.x || y < shape.y || x > shape.x + shape.width || y > shape.y + shape.height) continue;
           }
-          if (!best || priority < best.priority || distance < best.distance ||
-              (distance === best.distance && (index > best.index || index === best.index && slot < best.slot))) {
-            best = { kind, slot, priority, distance, index };
-          }
+          if (best?.labelHit) return;
+          const points = wire.points, start = points[slot - 1], end = points[slot];
+          if (!segmentBoundsOverlap(start, end, box)) return;
+          distance = distanceToSegment(x, y, start, end);
+          if (distance > radius) return;
+        } else if (kind === PIN) {
+          const point = scene.nodes[index].ports[slot];
+          if (!pinBoundsOverlap(point, box)) return;
+          distance = Math.hypot(x - point.x, y - point.y);
+          if (distance > Math.max(PIN_HIT_RADIUS, radius)) return;
+        } else {
+          const node = scene.nodes[index];
+          const shape = kind === BUS_TAP ? node.busTaps[slot] : node;
+          if (x < shape.x || y < shape.y || x > shape.x + shape.width || y > shape.y + shape.height) return;
         }
-      }
+        if (!best || priority < best.priority || distance < best.distance ||
+            (distance === best.distance && (index > best.index || index === best.index && slot < best.slot))) {
+          best = { kind, slot, priority, distance, index };
+        }
+      });
       return best;
     }
   }
 }
 
-function bucketRecords(bucket, base) {
-  if (typeof bucket === "number") return linkedRecords(bucket, base);
-  return bucket ?? EMPTY_BUCKET;
+export function advanceViewportStamp(marks) {
+  if (marks.stamp === 0xffffffff) {
+    marks.nodes.fill(0);
+    marks.wires.fill(0);
+    marks.stamp = 0;
+  }
+  return ++marks.stamp;
 }
 
-function* linkedRecords(first, { values, links }) {
-  for (let handle = first; handle; handle = links[handle]) yield values[handle];
+function visitBucket(bucket, base, visit) {
+  if (typeof bucket === "number") {
+    const { values, links } = base;
+    for (let handle = bucket; handle; handle = links[handle]) visit(values[handle]);
+  } else if (bucket) {
+    // Adjusted tiles can contain both packed and explicit records.
+    for (let i = 0; i < bucket.length; i++) visit(bucket[i]);
+  }
 }
 
-function* bucketsInRows(rows, first, last) {
+function visitRows(rows, first, last, base, visit) {
   const span = last - first + 1;
   if (span <= rows.size * 2) {
     for (let offset = 0; offset < span; offset++) {
       const bucket = rows.get(first + offset);
-      if (bucket) yield bucket;
+      if (bucket) visitBucket(bucket, base, visit);
     }
   } else {
     for (const [row, bucket] of rows) {
-      if (row >= first && row <= last) yield bucket;
+      if (row >= first && row <= last) visitBucket(bucket, base, visit);
     }
   }
 }
@@ -382,11 +404,11 @@ function patchGridGeometry(previous, base, nodes, wires) {
         const buckets = new Map(level.buckets.get(column));
         for (const [row, change] of rows) {
           const records = [];
-          for (const record of bucketRecords(buckets.get(row), base)) {
+          visitBucket(buckets.get(row), base, record => {
             const kind = typeof record === "number" ? record % KIND_STRIDE : record.kind;
             const removed = kind === WIRE ? change.wires : change.nodes;
             if (!removed.has(itemIdentity(base, record, kind))) records.push(record);
-          }
+          });
           for (const record of change.added) {
             expandLevel(level, record);
             level.categories |= geometryCategory(record.kind);

@@ -45,9 +45,10 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   let visibleNodeCount = 0;
   let visibleCount = 0;
   let painting = false;
+  let restoring = false;
   let overlayFrame = null;
   let dragFrame = null;
-  let previewing = false;
+  let previewTransform = "";
   let resolution = null;
   const gestures = new Set();
   const renderer = createCanvasRenderer({ scene: displayScene, painter, context: bufferContext,
@@ -70,8 +71,6 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     if (disposed || failed || matchesTransform(value)) return;
     transform = normalizeTransform(value);
     if (gestures.size && paintedView && visibleCount >= MAX_REALTIME_ITEMS) {
-      renderer.cancel();
-      painting = false;
       moveRetainedLayers(createViewportProjection(paintedView.rect, bounds, transform));
     } else paint();
   }
@@ -82,8 +81,39 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
 
   function setGesturePreview(kind, active) {
     if (disposed || failed || (kind !== "pan" && kind !== "wheel")) return;
-    if (active) gestures.add(kind);
-    else if (gestures.delete(kind) && !gestures.size && previewing) paint();
+    if (active) {
+      gestures.add(kind);
+      if (restoring) {
+        renderer.cancel();
+        painting = restoring = false;
+      }
+    } else if (gestures.delete(kind) && !gestures.size) restorePreview();
+  }
+
+  function restorePreview() {
+    if (!previewTransform || painting) return;
+    const rect = getViewportRect();
+    if (!sameSize(rect)) return paint();
+    if (matchesTransform(paintedView.camera)) resetPreview();
+    else paint(true);
+  }
+
+  function resetPreview() {
+    if (!previewTransform) return;
+    previewTransform = "";
+    for (const canvas of canvases) {
+      if (canvas.style.display === "none") continue;
+      canvas.style.transform = "";
+      canvas.style.willChange = "";
+    }
+  }
+
+  function showLayer(canvas, visible) {
+    const display = visible ? "block" : "none";
+    if (canvas.style.display === display) return;
+    canvas.style.transform = visible ? previewTransform : "";
+    canvas.style.willChange = visible && previewTransform ? "transform" : "";
+    canvas.style.display = display;
   }
 
   function moveRetainedLayers(projection) {
@@ -93,13 +123,14 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     const y = projection.y - previous.y * scale;
     const css = `translate(${x}px, ${y}px) scale(${scale})`;
     for (const canvas of canvases) {
-      if (!previewing) canvas.style.willChange = "transform";
+      if (canvas.style.display === "none") continue;
+      if (!previewTransform) canvas.style.willChange = "transform";
       canvas.style.transform = css;
     }
-    previewing = true;
+    previewTransform = css;
   }
 
-  function paint() {
+  function paint(recovery = false) {
     if (!paintIsCurrent()) {
       if (!paintedView && !disposed && !failed) onPaintCancelled?.();
       return;
@@ -109,7 +140,8 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     const dpr = deviceScale(window.devicePixelRatio, width, height);
     resizeCanvas(buffer, width, height, dpr);
     painting = true;
-    renderer.paint({ width, height, dpr, rect, projection: createViewportProjection(rect, bounds, transform), compare,
+    restoring = recovery;
+    renderer.paint({ width, height, dpr, rect, camera: transform, projection: createViewportProjection(rect, bounds, transform), compare,
       isCurrent: paintIsCurrent, initial: !paintedView, onPaintCancelled, onProgress: paintedView ? null : onProgress });
   }
 
@@ -121,30 +153,36 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
       getSceneSpatialIndex(displayScene);
     }
     paintedView = view;
-    painting = false;
+    painting = restoring = false;
     detail = nextDetail;
     visibleNodeCount = nodes;
     visibleCount = nodes + wires;
-    for (const canvas of canvases) {
-      resizeCanvas(canvas, view.width, view.height, view.dpr);
-      canvas.style.transform = "";
-      canvas.style.willChange = "";
-    }
-    previewing = false;
+    for (const canvas of canvases) resizeCanvas(canvas, view.width, view.height, view.dpr);
+    resetPreview();
     clearCanvas(baseContext);
     baseContext.drawImage(buffer, 0, 0);
     drag.replaceBase(view);
     drawSelection();
-    drag.draw(view, detail);
+    drawDrag();
+    // A resize, theme or Compare paint may have finished during a gesture.
+    // Retain its updated pixels under the newest camera until settlement.
+    if (!matchesTransform(view.camera)) {
+      moveRetainedLayers(createViewportProjection(view.rect, bounds, transform));
+      if (!gestures.size) restorePreview();
+    }
     mountElement.dataset.canvasDetail = detail;
     onPaintComplete?.({ initial, detail, visibleNodeCount, visibleCount });
+  }
+
+  function sameSize(rect) {
+    return paintedView?.width === rect.width && paintedView.height === rect.height &&
+      paintedView.dpr === deviceScale(window.devicePixelRatio, rect.width, rect.height);
   }
 
   function resize() {
     if (!paintIsCurrent()) return;
     const rect = getViewportRect();
-    if (paintedView?.width === rect.width && paintedView.height === rect.height &&
-        paintedView.dpr === deviceScale(window.devicePixelRatio, rect.width, rect.height)) return;
+    if (sameSize(rect)) return;
     paint();
   }
 
@@ -157,7 +195,14 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   }
 
   function drawSelection() {
-    selection.draw(paintedView, detail, drag.getNodeId());
+    if (!selection.hasContent() && overlay.style.display === "none") return;
+    showLayer(overlay, selection.draw(paintedView, detail, drag.getNodeId()));
+  }
+
+  function drawDrag() {
+    const active = drag.getNodeId() !== null && paintedView.width > 0 && paintedView.height > 0;
+    if (active || gesture.style.display !== "none") drag.draw(paintedView, detail);
+    showLayer(gesture, active);
   }
 
   function scheduleSelection() {
@@ -212,7 +257,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     drawWhileCurrent(() => {
       drag.begin(nodeId, edgeIds, paintedView);
       drawSelection();
-      drag.draw(paintedView, detail);
+      drawDrag();
     });
   }
 
@@ -222,7 +267,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     if (dragFrame !== null) return;
     dragFrame = requestFrame(() => {
       dragFrame = null;
-      drawWhileCurrent(() => drag.draw(paintedView, detail));
+      drawWhileCurrent(drawDrag);
     });
   }
 
@@ -231,6 +276,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     dragFrame = null;
     drawWhileCurrent(() => {
       drag.end();
+      showLayer(gesture, false);
       scheduleSelection();
     });
   }
@@ -298,6 +344,7 @@ function createLayer(document, name) {
   canvas.className = `schematic-canvas-${name}`;
   canvas.setAttribute("aria-hidden", "true");
   Object.assign(canvas.style, LAYER_STYLE);
+  if (name !== "base") canvas.style.display = "none";
   return canvas;
 }
 

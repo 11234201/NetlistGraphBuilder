@@ -100,6 +100,47 @@ test("Canvas counterpart and path share the outline policy and keep unmatched da
   }
 });
 
+test("small Canvas highlights probe sorted offsets, larger groups reuse the view and preserve paint order", () => {
+  const nodes = Array.from({ length: 10001 }, (_, i) => ({ id: String(i) }));
+  const wires = nodes.map(({ id }) => ({ id }));
+  const indexes = { nodeById: new Map(nodes.map(node => [node.id, node])), addEdgeWires(selected, ids) {
+    for (const id of ids) selected.add(wires[Number(id)]);
+  } };
+  const painted = [];
+  const painter = { drawNodeHighlight: (_, node) => painted.push(node.id), drawWireHighlight: (_, wire) => painted.push(wire.id) };
+  const overlay = createCanvasSelectionOverlay({ nodes, wireItems: wires, indexes }, painter, fixture().context);
+  let probes = 0;
+  const sorted = new Proxy(Array.from({ length: 5001 }, (_, i) => i * 2), {
+    get(target, key) {
+      if (/^\d+$/.test(String(key))) probes++;
+      return target[key];
+    }
+  });
+  const view = offsets => ({ width: 100, height: 100, projection: { x: 0, y: 0, scale: 1 }, dpr: 1,
+    nodeIndexes: offsets, wireIndexes: offsets });
+  const ids = ["10000", "7", "0"];
+  overlay.setSelection({ nodeIds: ids, edgeIds: ids });
+  for (let i = 0; i < 3; i++) {
+    probes = 0;
+    assert.equal(overlay.draw(view(sorted), "full"), true);
+    assert.deepEqual(painted.splice(0), ["10000", "0", "10000", "0"]);
+    assert.ok(probes < 180);
+  }
+  assert.equal(overlay.draw(view([]), "full"), false);
+  const group = nodes.slice(0, 2500).reverse().map(node => node.id);
+  overlay.setSelection({ nodeIds: group });
+  const current = view(sorted);
+  overlay.draw(current, "full");
+  const expected = group.filter(id => Number(id) % 2 === 0);
+  assert.deepEqual(painted.splice(0), expected);
+  probes = 0;
+  overlay.draw(current, "full");
+  assert.equal(probes, 0);
+  assert.deepEqual(painted.splice(0), expected);
+  overlay.draw(view([0, 3, 20]), "full");
+  assert.deepEqual(painted, ["0", "3", "20"]);
+});
+
 test("Canvas selection preserves both conventional XOR and XNOR arcs under a group", () => {
   for (const gateKind of ["xor", "xnor"]) {
     const { overlay, draw } = fixture(gateKind);

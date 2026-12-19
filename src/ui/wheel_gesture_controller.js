@@ -13,12 +13,12 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
   let previewTimer = null;
   let generation = 0;
   let interacting = false;
+  let applied = false;
   let releaseGesture = null;
   function settle(token) {
     if (token !== generation || pending) return;
     cancelPreviewTimer();
     frames.flush();
-    setInteracting(false);
     releaseOwnership();
     onSettled?.();
   }
@@ -55,16 +55,19 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
   });
   const frames = schedulerFactory((sample) => {
     if (pending === sample) pending = null;
+    const token = generation;
     try { apply(sample); }
     catch (error) { cancel(); throw error; }
-    afterPaint.schedule(generation);
+    if (token !== generation) return;
+    applied = true;
+    afterPaint.schedule(token);
   });
 
   function setInteracting(value) {
     if (interacting === value) return;
     interacting = value;
-    setViewportGesturePreview(canvas, "wheel", value);
-    canvas.classList[value ? "add" : "remove"]("is-view-interacting");
+    try { setViewportGesturePreview(canvas, "wheel", value); }
+    finally { canvas.classList[value ? "add" : "remove"]("is-view-interacting"); }
   }
 
   function cancelPreviewTimer() {
@@ -82,9 +85,19 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
   }
 
   function queue(sample) {
-    finishCanvasPan(canvas);
     cancelSettlement();
-    releaseGesture ||= registerCanvasGesture(canvas, cancel);
+    releaseGesture ||= registerCanvasGesture(canvas, cancel, { onBlur });
+    // The pan flushes its last frame before releasing its preview. Acquire
+    // both Compare panes first so neither starts restoring that old frame.
+    const token = generation;
+    try {
+      setInteracting(true);
+      if (finishCanvasPan(canvas) && token === generation) applied = true;
+    } catch (error) {
+      cancel();
+      throw error;
+    }
+    if (token !== generation) return;
     const sameTarget = pending && pending.mode === sample.mode && pending.side === sample.side;
     if (sameTarget) {
       pending.clientX = sample.clientX;
@@ -92,22 +105,31 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
       pending.steps += sample.deltaY < 0 ? -1 : 1;
     } else {
       frames.flush();
+      if (token !== generation) return;
       pending = { ...sample, steps: sample.deltaY < 0 ? -1 : 1 };
     }
-    setInteracting(true);
     frames.schedule(pending);
   }
 
   function releaseOwnership() {
-    releaseGesture?.();
-    releaseGesture = null;
+    try { setInteracting(false); }
+    finally {
+      releaseGesture?.();
+      releaseGesture = null;
+      applied = false;
+    }
+  }
+
+  function onBlur() {
+    const commit = applied;
+    cancel();
+    if (commit) onSettled?.();
   }
 
   function cancel() {
     cancelSettlement();
     frames.cancel();
     pending = null;
-    setInteracting(false);
     releaseOwnership();
   }
 
@@ -118,7 +140,6 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
       cancelSettlement();
       frames.flush();
       afterPaint.cancel();
-      setInteracting(false);
       releaseOwnership();
     }
   });

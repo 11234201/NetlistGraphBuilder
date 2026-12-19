@@ -48,6 +48,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
     }
 
     function start() {
+      const deadline = now() + FRAME_BUDGET_MS;
       clearCanvas(context);
       if (view.width <= 0 || view.height <= 0) {
         onPaint(view, 0, 0, "overview");
@@ -64,12 +65,17 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
       detail = getCanvasDetailLevel(projection.scale);
       applySceneTransform(context, view);
       if (scene.background?.length) painter.drawBackground(context, scene.background);
-      batch();
+      // A clipped query or background can use the whole frame. On the
+      // full-scene fast path the first chunk supplies the initial progress.
+      if ((nodeIndexes || scene.background?.length) && nodeCount + wireCount > 0 && now() >= deadline) {
+        if (current()) schedule(batch);
+        return;
+      }
+      batch(deadline);
     }
 
-    function batch() {
+    function batch(deadline = now() + FRAME_BUDGET_MS) {
       const sliced = view.initial || nodeCount + wireCount > LARGE_PAINT_THRESHOLD;
-      const deadline = now() + FRAME_BUDGET_MS;
       const chunk = detail === "overview" ? OVERVIEW_CHUNK_SIZE : DETAIL_CHUNK_SIZE;
       const compare = view.compare;
       while (nextWire < wireCount) {
@@ -85,12 +91,16 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
         nextWire = end;
         if (sliced && now() >= deadline && nextWire + nextNode < wireCount + nodeCount) return yieldPaint();
       }
+      const overview = detail === "overview" && painter.drawOverviewNode;
+      let lastFillStyle;
       while (nextNode < nodeCount) {
         const end = Math.min(nextNode + chunk, nodeCount);
         for (; nextNode < end; nextNode++) {
           const node = scene.nodes[nodeIndexes?.[nextNode] ?? nextNode];
           const kind = compare?.unmatchedNodeIds.has(node.id) ? "unmatched" : compare?.matchedNodeIds.has(node.id) ? "matched" : null;
-          painter.drawNode(context, node, detail, kind, compare?.mappingKinds?.get(node.id));
+          const mapping = compare?.mappingKinds?.get(node.id);
+          if (overview) lastFillStyle = overview(context, node, kind, mapping, lastFillStyle);
+          else painter.drawNode(context, node, detail, kind, mapping);
         }
         if (sliced && now() >= deadline && nextNode < nodeCount) return yieldPaint();
       }

@@ -14,6 +14,8 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   let colors = null;
   const failedItems = new WeakSet();
   const failedLabelHits = new WeakSet();
+  const nodeColorKeys = new WeakMap();
+  const matchedIndexes = [], unmatchedIndexes = [];
   let wireLabels = new WeakMap();
 
   function drawBackground(context, items) {
@@ -25,14 +27,31 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   }
 
   function drawNode(context, node, detail, compareKind, mappingKind) {
-    colors ??= theme.readOverview();
-    const mappingClass = Object.hasOwn(MAPPING_CLASS, mappingKind) ? MAPPING_CLASS[mappingKind] : undefined;
-    const primaryPort = node.kind === "input" || node.kind === "output" || node.kind === "focus-input" || node.kind === "focus-output";
-    if (detail === "overview" && !primaryPort) {
-      context.fillStyle = (mappingClass && colors.mapping?.[mappingKind]) || colors[compareKind] || nodeColor(node, colors);
-      context.fillRect(node.x, node.y, node.width, node.height);
+    if (detail === "overview") drawOverviewNode(context, node, compareKind, mappingKind);
+    else drawSymbolNode(context, node, detail, compareKind, mappingKind);
+  }
+
+  function drawOverviewNode(context, node, compareKind, mappingKind, lastFillStyle) {
+    if (node.kind === "input" || node.kind === "output" || node.kind === "focus-input" || node.kind === "focus-output") {
+      // Port primitives can change fillStyle. Invalidate the batch's last color.
+      drawSymbolNode(context, node, "overview", compareKind, mappingKind);
       return;
     }
+    colors ??= theme.readOverview();
+    let color = (mappingKind && Object.hasOwn(MAPPING_CLASS, mappingKind) && colors.mapping?.[mappingKind]) || colors[compareKind];
+    if (!color) {
+      let key = nodeColorKeys.get(node);
+      if (!key) nodeColorKeys.set(node, key = nodeColorKey(node));
+      color = colors[key];
+    }
+    if (color !== lastFillStyle) context.fillStyle = color;
+    context.fillRect(node.x, node.y, node.width, node.height);
+    return color;
+  }
+
+  function drawSymbolNode(context, node, detail, compareKind, mappingKind) {
+    colors ??= theme.readOverview();
+    const mappingClass = Object.hasOwn(MAPPING_CLASS, mappingKind) ? MAPPING_CLASS[mappingKind] : undefined;
     if (failedItems.has(node)) { drawFallbackNode(context, node, colors.node); return; }
     try {
       const groupClass = [COMPARE_CLASS[compareKind], mappingClass].filter(Boolean).join(" ");
@@ -81,14 +100,16 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   function drawOverviewWires(context, wires, first, last, scale, indexes = null, matchedNetNames) {
     colors ??= theme.readOverview();
     if (matchedNetNames) {
-      const byStatus = { matched: [], unmatched: [] };
+      // Keep only numeric positions from a bounded chunk, never scene objects.
+      let matched = 0, unmatched = 0;
       for (let position = first; position < last; position++) {
-        const wire = wires[indexes?.[position] ?? position];
-        byStatus[matchedNetNames.has(wire.selectionNet ?? wire.net) ? "matched" : "unmatched"].push(wire);
+        const index = indexes?.[position] ?? position;
+        const wire = wires[index];
+        if (matchedNetNames.has(wire.selectionNet ?? wire.net)) matchedIndexes[matched++] = index;
+        else unmatchedIndexes[unmatched++] = index;
       }
-      for (const [kind, selected] of Object.entries(byStatus)) {
-        drawStraightWires(context, selected, 0, selected.length, 1 / scale, colors[kind]);
-      }
+      drawStraightWires(context, wires, 0, matched, 1 / scale, colors.matched, matchedIndexes);
+      drawStraightWires(context, wires, 0, unmatched, 1 / scale, colors.unmatched, unmatchedIndexes);
       return;
     }
     drawStraightWires(context, wires, first, last, 1 / scale, colors.wire, indexes);
@@ -171,7 +192,7 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     colors = null;
   }
 
-  return Object.freeze({ drawNode, drawWire, hitWireLabel, drawOverviewWires, drawNodeHighlight, drawWireHighlight, drawBackground,
+  return Object.freeze({ drawNode, drawOverviewNode, drawWire, hitWireLabel, drawOverviewWires, drawNodeHighlight, drawWireHighlight, drawBackground,
     drawOverviewHighlights, refreshTheme });
 }
 
@@ -195,11 +216,11 @@ export function traceWirePoints(context, points) {
   for (let index = 1; index < points.length; index++) context.lineTo(points[index].x, points[index].y);
 }
 
-function nodeColor(node, colors) {
-  if (node.timingClass === "timing-critical") return colors.critical;
-  if (node.isHinst) return colors.module;
-  if (REGISTER_KIND.test(node.gateKind || "")) return colors.register;
-  return colors.node;
+function nodeColorKey(node) {
+  if (node.timingClass === "timing-critical") return "critical";
+  if (node.isHinst) return "module";
+  if (REGISTER_KIND.test(node.gateKind || "")) return "register";
+  return "node";
 }
 
 function drawStraightWires(context, wires, first, last, width, color, indexes = null, selectionRim, dash = []) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { startCanvasPan } from "../../src/ui/canvas_pan_controller.js";
+import { canPersistCanvasView } from "../../src/ui/canvas_gesture_lifecycle.js";
 
 function pointerTarget() {
   const listeners = {};
@@ -35,6 +36,35 @@ test("shared canvas pan commits frame-coalesced transforms and reports click ver
 
 test("canvas pan rejects missing surfaces", () => {
   assert.equal(startCanvasPan({}), false);
+});
+
+test("window blur ends pointer capture and commits only previously applied pan frames", async () => {
+  for (const state of ["stationary", "queued", "applied"]) {
+    const target = pointerTarget(), endings = [], commits = [];
+    const view = new EventTarget();
+    target.ownerDocument = { defaultView: view };
+    const svg = { viewBox: { baseVal: { width: 200, height: 100 } },
+      getBoundingClientRect: () => ({ width: 200, height: 100 }) };
+    let resolveFrame;
+    const applied = new Promise(resolve => { resolveFrame = resolve; });
+    startCanvasPan({ event: { clientX: 10, clientY: 10, pointerId: 1 }, target, svg,
+      transform: { x: 0, y: 0, scale: 1 },
+      commit(value) { commits.push(value); resolveFrame(); },
+      onEnd(value) { endings.push(value); }
+    });
+    const lateUp = target.listeners.pointerup;
+    if (state === "applied") {
+      target.listeners.pointermove({ clientX: 30, clientY: 20, pointerId: 1 });
+      await applied;
+    }
+    if (state !== "stationary") target.listeners.pointermove({ clientX: 50, clientY: 40, pointerId: 1 });
+    view.dispatchEvent(new Event("blur"));
+    lateUp({ type: "pointerup", pointerId: 1 });
+    assert.deepEqual(commits, state === "applied" ? [{ x: 20, y: 10, scale: 1 }] : []);
+    assert.deepEqual(endings, [{ didPan: state !== "stationary", cancelled: state !== "applied" }]);
+    assert.equal(canPersistCanvasView(target), true);
+    assert.deepEqual(Object.keys(target.listeners), []);
+  }
 });
 
 test("a stationary click or sub-threshold motion preserves full detail and viewport", () => {

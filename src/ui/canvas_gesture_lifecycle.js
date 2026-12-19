@@ -9,11 +9,14 @@ export function canPersistCanvasView(canvas) {
   return !activeGestures.has(canvas) && !canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting");
 }
 
-export function registerCanvasGesture(canvas, cancel) {
+export function registerCanvasGesture(canvas, cancel, { onBlur } = {}) {
   let gestures = activeGestures.get(canvas);
   if (!gestures) activeGestures.set(canvas, gestures = new Set());
   gestures.add(cancel);
+  const view = canvas.ownerDocument?.defaultView;
+  if (onBlur) view?.addEventListener?.("blur", onBlur);
   return () => {
+    if (onBlur) view?.removeEventListener?.("blur", onBlur);
     gestures.delete(cancel);
     if (!gestures.size && activeGestures.get(canvas) === gestures) activeGestures.delete(canvas);
   };
