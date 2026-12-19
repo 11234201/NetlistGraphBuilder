@@ -63,7 +63,7 @@ export function createQueryStream({ read, current, onChange, onFailure, onCancel
         return;
       }
       for (const id of ids) seen.add(id);
-      if (nextCursor == null) stopped = truncated ? "Partial results · refine search" : "complete";
+      if (nextCursor == null) stopped = truncated ? batch.partialMessage || "Partial results · refine search" : "complete";
       else if (!items.length || cursors.has(nextCursor)) stopped = "Partial results · no progress";
       else if (!pageSize && cached.size + 1 >= RETAINED_BATCHES) stopped = "Search limit reached · refine search";
       if (!pageSize) cursors.add(nextCursor);

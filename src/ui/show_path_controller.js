@@ -164,14 +164,30 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     empty: () => "No matching endpoints",
     onFailure: (error, start, end) => candidateFailure(error, "show-path.candidates", current, { start, end }),
     renderRow(i, e) {
-      return `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(e.kind)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`;
+      const direction = e.direction === "unknown" ? "unknown direction" : e.direction;
+      const detail = [e.kind, direction, e.owner && "in " + e.owner].filter(Boolean).join(" · ");
+      return `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(detail)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`;
     }
   });
-  const lookup = createPathSearch({ context, getDraft: () => draft, redraw: drawDraft, fail: candidateFailure, display });
-  let endpointError;
+  const lookup = createPathSearch({ context, getDraft: () => draft, fail: candidateFailure, display,
+    redraw() {
+      drawDraft();
+      if (labelError && message.textContent === labelError) message.textContent = "";
+      if (labelError && reportMessage?.textContent === labelError) {
+        reportMessage.hidden = true;
+        reportMessage.textContent = "";
+      }
+      labelError = null;
+    },
+    partial(owner, details) {
+      log("warning", "graph", "Endpoint search is partial", { ...owner.diagnostic, operation: "show-path.find",
+        code: "show-path.find.partial", outcome: "partial", ...details });
+    } });
+  let endpointError, labelError;
   function candidateFailure(error, operation, owner, details) {
     reportFailure(error, operation, { ...owner, diagnostic: { ...owner?.diagnostic, ...details } });
     if (operation === "show-path.find") endpointError = message.textContent;
+    if (operation === "show-path.inspect") labelError = message.textContent;
   }
   function candidates(edited = false) { if (!editorHidden()) lookup.refresh(search.value, edited); }
   function display(rows, { changed, term, index } = {}) {

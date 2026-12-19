@@ -33,6 +33,8 @@
 2. 把对象加入 Starts 或 Ends，点击 **Apply**。两侧都选时，只显示符合条件的有向路径。只选起点时，在 **Auto ends** 查看向前追踪得到的终点。只选终点时，在 **Auto starts** 查看向后追踪得到的起点。虚线分组标出实例路径，SVG 导出保留这些分组。
 3. 选中图中的叶子单元，在 Inspector 点击 **Open in module**，即可打开它所属的实例并定位该单元。按 **Alt+Left** 返回跨层路径。
 
+如果 `top/u1/a` 同时指父层实例引脚（pin）、子模块端口（port）和线网（net），请根据候选的种类、方向及所属层次选择。草稿保留各项身份。端点列表显示 **Partial results** 时，可输入从根模块开始的完整路径，或切到更小的模块再查。完整路径可以定位层次树尚未列出的实例。
+
 时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
 
 **Starts** 和 **Ends** 分别标出符合全部途经点约束的连接。显式选择的引脚和位范围保留在端点名称中，可在详情、复制列表和导出图中区分同一实例的不同引脚。已证实的端点为 **reachable**，完整搜索排除连接后为 **unreachable**，搜索受限且无法判断时为 **unknown connection**。绘图数量受限时，已证实的连接仍可显示为 **reachable · not drawn**。跨层追踪不计算级数，报告、复制列表和导出图中的 **—** 表示无级数数据。可按名称排序，无法使用 **From this start** 或 **Object levels**。远程报告返回 `distancesAvailable: false`，级数请求返回 `DISTANCES_UNAVAILABLE`。
@@ -85,6 +87,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
   - 使用 `File → Save Golden` 可将 Single 工作区和 Show Path 查询保存为 **Golden v5**。重新加载同一源码时，可恢复连接模式和仍可识别的查询端点。
   - 点击 `Path information` 中的 **`Export SVG`**（或 Single 下 `File → Export SVG`），导出的独立 SVG 会在图下方附上当前路径查询摘要；**Compare 模式下可通过此入口分别导出 A 侧或 B 侧的 SVG**。
   - 远程命令 `path find <文本> --page-number <N>`、`ui page path-search <N>` 可定位端点候选。`path report --page-number <N>`、`ui page path-report <N>` 用于当前排序和筛选后的报告。两者都从第 1 页起，每页最多 20 项。
+  - 跨层查找遇到上限时，最后一页返回 `partial: true`，`coverage` 说明限制原因和已查范围。遇到同名候选，请把目标行的 `key` 传给 `path add`。
 
 ---
 

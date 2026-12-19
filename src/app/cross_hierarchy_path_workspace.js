@@ -1,9 +1,9 @@
-import { pathError, SHOW_PATH_POLICY, crossHierarchyEndpointKey } from "../contracts/show_path.js";
+import { pathError, crossHierarchyEndpointKey } from "../contracts/show_path.js";
 export { crossHierarchyEndpointKey } from "../contracts/show_path.js";
 import { queryCrossHierarchyPath } from "../domains/netlist/cross_hierarchy_path.js";
 import { netlistPathIndex } from "../domains/netlist/show_path.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
-import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
+import { createHierarchyEndpoints, hierarchyEndpointLabel, hierarchyEndpointOwner } from "../domains/netlist/hierarchy_endpoints.js";
 import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
 import { netlistRecognitionOptions } from "../domains/netlist/netlist_graph_projection.js";
 
@@ -26,90 +26,61 @@ function readCrossHierarchyEndpoint(key, documentId) {
     ...(range && { signalSpan: { signalId: localId, left: range[0], right: range[1] } }) };
 }
 
-const occurrenceCatalogs = new WeakMap();
-function occurrenceCatalog(design, rootModuleName) {
-  let roots = occurrenceCatalogs.get(design);
-  if (!roots) { roots = new Map(); occurrenceCatalogs.set(design, roots); }
-  if (roots.has(rootModuleName)) return roots.get(rootModuleName);
-  const modules = new Map((design.modules || []).map(module => [module.name, module]));
-  const result = { modules, tree: buildModuleHierarchy(design, { rootModuleName }) };
-  if (roots.size >= 8) roots.delete(roots.keys().next().value);
-  roots.set(rootModuleName, result);
-  return result;
-}
-
-function endpointEntry(unitId, occurrencePath, rootModuleName, kind, localId, terminalId) {
-  const ref = { unitId, occurrencePath, kind, localId, terminalId };
-  return { key: crossHierarchyEndpointKey(ref), kind: terminalId ? "pin" : kind,
-    label: [rootModuleName, ...occurrencePath, localId, terminalId].filter(part => part != null).join("/") };
-}
-
 export function createCrossHierarchyEndpointPicker(design, documentId, rootModuleName) {
-  function* entries(root = rootModuleName, exactLabel = null) {
-    const { modules, tree } = occurrenceCatalog(design, root);
-    const work = [...tree];
-    let remaining = SHOW_PATH_POLICY.maximumObjects;
-    while (work.length && remaining > 0) {
-      const occurrence = work.pop();
-      const path = occurrence.canonicalOccurrencePath;
-      if (exactLabel && !exactLabel.startsWith([root, ...path, ""].join("/"))) continue;
-      work.push(...[...occurrence.children].reverse());
-      const { name, ports, nets, cells } = modules.get(occurrence.moduleName);
-      for (const [kind, declarations] of [["port", ports], ["net", nets]]) {
-        for (const declaration of declarations || []) {
-          if (--remaining < 0) return;
-          yield endpointEntry(name, path, root, kind, declaration.name);
-        }
-      }
-      for (const cell of cells || []) {
-        if (--remaining < 0) return;
-        yield endpointEntry(name, path, root, "cell", cell.instance);
-        for (const pin of cell.pins || []) {
-          if (!pin.pin) continue;
-          if (--remaining < 0) return;
-          yield endpointEntry(name, path, root, "cell", cell.instance, pin.pin);
-        }
-      }
-    }
+  const read = createHierarchyEndpoints(design);
+  const entries = (root = rootModuleName, options) => read(root, options);
+  function describe(key, root = rootModuleName) {
+    const value = readCrossHierarchyEndpoint(key, documentId);
+    if (!value) return null;
+    const { ref, signalSpan } = value;
+    const name = hierarchyEndpointLabel(root, ref.occurrencePath, ref.localId, ref.terminalId);
+    const label = signalSpan ? name + `[${signalSpan.left}${signalSpan.left === signalSpan.right ? "" : ":" + signalSpan.right}]` : name;
+    return { key, label, kind: ref.terminalId ? "pin" : ref.kind, owner: hierarchyEndpointOwner(root, ref.occurrencePath) };
   }
-  function resolve(label, root = rootModuleName) {
-    if (readCrossHierarchyEndpoint(label, documentId)) return label;
+  function choices(label, root = rootModuleName, coverage = {}) {
+    const encoded = describe(label, root);
+    if (encoded) return [encoded];
     const matching = name => {
       const matches = new Map();
-      for (const entry of entries(root, name)) if (entry.label === name) matches.set(entry.key, entry);
+      for (const entry of entries(root, { exact: name, coverage })) matches.set(entry.key, entry);
       return [...matches.values()];
     };
-    const exact = chooseExactEndpoint(matching(label), label, documentId);
-    if (exact) return exact.key;
+    const exact = matching(label);
+    if (exact.length || coverage.reason) return canonicalChoices(exact, documentId);
     const slice = label.match(/^(.*)\[(-?\d+)(?::(-?\d+))?\]$/);
-    if (!slice) return null;
-    const declarations = matching(slice[1]).filter(entry => entry.kind === "port" || entry.kind === "net");
-    const declaration = chooseExactEndpoint(declarations, label, documentId);
-    if (!declaration) return null;
-    const [, unitId, path, , name] = JSON.parse(declaration.key);
-    return JSON.stringify([ENDPOINT, unitId, path, "net", name, null, [Number(slice[2]), Number(slice[3] ?? slice[2])]]);
-  }
-  return {
-    rootModuleName, entries, resolve,
-    label(key, root = rootModuleName) {
-      const value = readCrossHierarchyEndpoint(key, documentId);
-      if (!value) return null;
-      const { ref, signalSpan } = value;
-      const label = endpointEntry(ref.unitId, ref.occurrencePath, root, ref.kind, ref.localId, ref.terminalId).label;
-      return signalSpan ? label + `[${signalSpan.left}${signalSpan.left === signalSpan.right ? "" : ":" + signalSpan.right}]` : label;
+    if (!slice) return [];
+    const ranges = new Map();
+    for (const entry of matching(slice[1])) {
+      if (entry.kind !== "port" && entry.kind !== "net") continue;
+      const { ref } = readCrossHierarchyEndpoint(entry.key, documentId);
+      const key = crossHierarchyEndpointKey({ ...ref, kind: "net" },
+        { signalId: ref.localId, left: Number(slice[2]), right: Number(slice[3] ?? slice[2]) });
+      ranges.set(key, { ...describe(key, root), direction: entry.direction });
     }
-  };
+    return [...ranges.values()];
+  }
+  function resolve(label, root = rootModuleName) {
+    const coverage = {};
+    const matches = choices(label, root, coverage);
+    if (coverage.reason) throw Object.assign(pathError("budget",
+      "Endpoint lookup reached the " + coverage.reason + " limit. Choose a smaller root module."), { pathContext: coverage });
+    if (matches.length > 1) throw pathError("ambiguous-endpoint", `More than one object has the path ${label}.`);
+    return matches[0]?.key ?? null;
+  }
+  return { rootModuleName, entries, choices, resolve, describe,
+    label: (key, root) => describe(key, root)?.label ?? null };
 }
 
-function chooseExactEndpoint(matches, label, documentId) {
-  if (matches.length < 2) return matches[0];
-  // Ports and their own declared signals can share a name.
+function canonicalChoices(matches, documentId) {
+  // Retain the established identity for a port and its own declared signal.
+  // A same-name parent pin introduces a real choice of occurrence.
+  if (matches.length !== 2) return matches;
   const port = matches.find(entry => entry.kind === "port"), net = matches.find(entry => entry.kind === "net");
-  if (matches.length === 2 && port && net) {
+  if (port && net) {
     const { ref } = readCrossHierarchyEndpoint(port.key, documentId);
-    if (crossHierarchyEndpointKey({ ...ref, kind: "net" }) === net.key) return port;
+    if (crossHierarchyEndpointKey({ ...ref, kind: "net" }) === net.key) return [port];
   }
-  throw pathError("ambiguous-endpoint", `More than one object has the path ${label}.`);
+  return matches;
 }
 
 export function resolveLocalCrossHierarchyEndpoint(graph, key, { documentId, unitId, occurrencePath }) {

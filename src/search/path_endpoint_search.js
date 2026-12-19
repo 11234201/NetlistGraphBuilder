@@ -1,36 +1,45 @@
 import { SHOW_PATH_POLICY } from "../contracts/show_path.js";
 
-function *matchingEndpoints({ index, hierarchy }, { term, acrossHierarchy, root }) {
+function *matchingEndpoints({ index, hierarchy }, { term, acrossHierarchy, root }, coverage) {
   if (!term.trim()) return;
   const terms = term.toLowerCase().trim().split(/\s+/);
   if (acrossHierarchy && hierarchy) {
-    const key = hierarchy.resolve(term.trim(), root);
-    if (key) {
-      yield { key, label: hierarchy.label(key, root), kind: "endpoint" };
+    const exact = hierarchy.choices(term.trim(), root, coverage);
+    if (exact.length || coverage.reason) {
+      yield* exact;
       return;
     }
   }
-  const entries = acrossHierarchy && hierarchy ? hierarchy.entries(root) : index().endpoints.values();
-  for (const { key, label, kind, displayId } of entries) {
+  const entries = acrossHierarchy && hierarchy ? hierarchy.entries(root, { term, coverage }) : index().endpoints.values();
+  for (const entry of entries) {
+    const { key, label, kind, displayId } = entry;
     const text = (label + " " + kind + " " + key).toLowerCase();
-    if (terms.every(term => text.includes(term))) yield { key, label, kind, displayId };
+    if (terms.every(term => text.includes(term))) yield acrossHierarchy && hierarchy ? entry : { key, label, kind, displayId };
   }
 }
 
-function readBatch(rows, first, skip = 0) {
-  while (skip-- > 0) if (rows.next().done) return [];
-  const found = first ? [first] : [];
+function beginScan(owner, query) {
+  const coverage = {};
+  return { rows: matchingEndpoints(owner, query, coverage), coverage };
+}
+
+function readBatch({ rows, next, coverage }, skip = 0) {
+  const found = next ? [next] : [];
   while (found.length <= SHOW_PATH_POLICY.pageSize) {
     const row = rows.next();
     if (row.done) break;
+    if (skip > 0) { skip--; continue; }
     found.push(row.value);
   }
+  // Structured clone preserves enumerable array fields. The command boundary
+  // lifts incomplete coverage into its JSON envelope before slicing the rows.
+  if (coverage.reason && found.length <= SHOW_PATH_POLICY.pageSize) found.coverage = coverage;
   return found;
 }
 
 // Unrelated random-access command reads do not displace a scrolling reader.
 export function findPathEndpoints(owner, query) {
-  return readBatch(matchingEndpoints(owner, query), null, SHOW_PATH_POLICY.pageSize * query.page);
+  return readBatch(beginScan(owner, query), SHOW_PATH_POLICY.pageSize * query.page);
 }
 
 // At most one sequential scan lives in the shared lookup Worker or local
@@ -52,10 +61,10 @@ export function createEndpointScan() {
     // Repeated reads after Home must not rescan the prefix for each batch.
     if (!same || page !== scan.page) {
       release();
-      scan = { stream, term, root, acrossHierarchy, page, rows: matchingEndpoints(owner, query) };
+      scan = { stream, term, root, acrossHierarchy, page, ...beginScan(owner, query) };
     }
     try {
-      const batch = readBatch(scan.rows, scan.next, scan.next ? 0 : page * SHOW_PATH_POLICY.pageSize);
+      const batch = readBatch(scan, scan.next ? 0 : page * SHOW_PATH_POLICY.pageSize);
       scan.page++;
       scan.next = batch[SHOW_PATH_POLICY.pageSize];
       if (!scan.next) release();

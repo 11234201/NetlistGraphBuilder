@@ -30,7 +30,17 @@ await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  // Count main-thread index reads separately from the lookup and layout Workers.
+  await page.route("**/src/domains/netlist/show_path.js", async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const body = source.replace("function netlistPathIndex(graph) {",
+      "$&\n  if (typeof window !== 'undefined') window.pathIndexReads++;");
+    assert.notEqual(body, source, "The index counter must be installed");
+    await route.fulfill({ response, body });
+  });
   await page.addInitScript(() => {
+    window.pathIndexReads = 0;
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     const stroke = CanvasRenderingContext2D.prototype.stroke;
     const paints = window.pathCanvasPaints = { labels: new Set(), dashed: 0 };
@@ -109,7 +119,15 @@ await runBrowserTest(async ({ browser, url }) => {
   }
   await add("top/a", "starts");
   await add("top/yl", "ends");
+  const beforeReport = await page.evaluate(() => window.pathIndexReads);
   await apply();
+  const summary = report.locator(".path-query-summary");
+  assert.equal(await summary.innerText(), "Applied query: top/a → top/yl");
+  await closeReport();
+  await page.locator("#showPathButton").click();
+  assert.equal(await summary.innerText(), "Applied query: top/a → top/yl");
+  assert.equal(await page.evaluate(() => window.pathIndexReads), beforeReport,
+    "Known occurrence labels must not construct a local path index on first open or reopen");
   assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
   assert.equal(await drawing.getAttribute("data-render-backend"), "svg");
   assert.match(await report.locator(".path-report-summary").innerText(), /Complete.*9 nodes.*8 wires/);

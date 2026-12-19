@@ -230,6 +230,56 @@ test("Path ignores candidates and command completions for an obsolete draft root
   picker.clear();
 });
 
+test("Path retries only missing local labels after switching sides, cancellation or lookup failure", async () => {
+  const key = '["pin","cell:U","Z"]', draft = { starts: [key], ends: ["hierarchy"] };
+  for (const outcome of ["switch", "cancel", "failure"]) {
+    const calls = [], errors = [];
+    const left = { scope: "left", graph: {}, hierarchy: { label: id => id === "hierarchy" ? "top/leaf/y" : null },
+      lookup: request => new Promise((resolve, reject) => calls.push({ request, resolve, reject })) };
+    let owner = left, paints = 0;
+    const search = createPathSearch({ context: () => owner, getDraft: () => draft, redraw: () => paints++,
+      fail: (...args) => errors.push(args) });
+    search.prepareLabels(owner, draft);
+    search.prepareLabels(owner, draft);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].request, { kind: "labels", keys: [key] });
+    assert.equal(search.label("hierarchy"), "top/leaf/y");
+    const error = new Error("Lookup failed", { cause: new Error("Missing pin") });
+    if (outcome === "switch") {
+      owner = { scope: "right", graph: {} };
+      calls[0].resolve(["inactive"]);
+    } else calls[0].reject(outcome === "cancel" ? new DOMException("Cancelled", "AbortError") : error);
+    await tick();
+    assert.deepEqual(errors, outcome === "failure" ? [[error, "show-path.inspect", left]] : []);
+    assert.equal(paints, 0);
+    owner = left;
+    search.prepareLabels(owner, draft);
+    assert.equal(calls.length, 2);
+    calls[1].resolve(["U.Z"]);
+    await tick();
+    assert.equal(search.label(key), "U.Z");
+    assert.equal(paints, 1);
+  }
+});
+
+test("removed draft endpoints cannot overwrite a newer label or surface stale failures", async () => {
+  const pending = [], draft = { starts: ["pin"] };
+  const owner = { scope: "left", graph: {}, lookup: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) };
+  let redraws = 0;
+  const search = createPathSearch({ context: () => owner, getDraft: () => draft, fail: assert.fail, redraw: () => redraws++ });
+  for (let i = 0; i < 3; i++) {
+    search.prepareLabels(owner, { starts: [] });
+    search.prepareLabels(owner, draft);
+  }
+  pending[2].resolve(["new"]);
+  await tick();
+  pending[0].resolve(["old"]);
+  pending[1].reject(new Error("obsolete"));
+  await tick();
+  assert.equal(redraws, 1);
+  assert.equal(search.label("pin"), "new");
+});
+
 test("Path replays evicted batches, preserves command page semantics and rejects stale scopes", async () => {
   const owner = endpointSource(441);
   let rows;

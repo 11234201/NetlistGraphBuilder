@@ -487,6 +487,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 
 Netlist 工作区 Worker 执行当前层和跨层 Show Path 查询。端点检索与按起点读取距离使用 [Show Path Worker](../src/app/show_path_worker.js)，保留按需查询语义。面板取消和前景取消共享同一操作生命周期。
 
+[跨层端点枚举](../src/domains/netlist/hierarchy_endpoints.js)与层次树共享同源模块解析。完整路径沿匹配前缀遍历实际实例，保留转义名称中的斜杠。每次枚举受 2,000 个实例（含根）、深度 64 和 40 万个对象的上限约束。搜索末批携带未查完的原因与计数，活动读者记录一次 `show-path.find.partial`。交互搜索保留全部歧义候选，单值解析遇到歧义或预算不足分别返回 `show-path.ambiguous-endpoint` 或 `show-path.budget`。
+
 本地跨层查询在 `cross_hierarchy_path.js` 中按双向搜索相遇点和有序途经点阶段确认端点连接，再由 `cross_hierarchy_path_projection.js` 分配画布身份。端点的 `reachable` 与 `reachabilityUnknown` 仅依赖搜索证据，`displayId` 则取决于实际绘出的对象。跨层结果与端点行标记 `distancesAvailable: false`，工作区 Worker 不为它们构造逐起点距离读取器。报告、复制、SVG 和远程命令按相同能力标记处理缺失级数。
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例或表达式运算计一级，接线转换计零级。AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。

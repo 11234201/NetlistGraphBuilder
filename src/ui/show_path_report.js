@@ -93,9 +93,15 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
   unknownCount = 0, unreachableCount = 0 }) {
   const { path } = current;
   const namesOnly = section === "boundaries" || path.distancesAvailable === false;
-  const endpoints = current.index().endpoints;
   const query = current.query;
-  const labelFor = key => current.hierarchy?.label(key, query?.rootModuleName) || endpoints.get(key)?.label || key;
+  // A hierarchical key carries its own label. Only local keys need the module index.
+  let endpoints;
+  function labelFor(key) {
+    const label = current.hierarchy?.label(key, query?.rootModuleName);
+    if (label) return label;
+    endpoints ??= current.index().endpoints;
+    return endpoints.get(key)?.label || key;
+  }
   const through = query?.through?.length ? querySide(query.through, labelFor) + " → " : "";
   const queryText = querySide(query?.starts, labelFor, "Auto starts", path.startCount) + " → " +
     through + querySide(query?.ends, labelFor, "Auto ends", path.endCount);

@@ -77,6 +77,34 @@ function snapshot(f) {
     active: f.node(".path-report-items").getAttribute("aria-activedescendant") };
 }
 
+test("report labels use hierarchy first and share a lazy local index only within the current render", () => {
+  const f = fixture(makeRows(3));
+  const query = { enabled: true, acrossHierarchy: true, rootModuleName: "root",
+    starts: ["a"], through: ["u"], ends: ["z"] };
+  const labels = new Map([["a", "root/a"], ["u", "root/u<0>"], ["z", "root/z"]]);
+  let reads = 0;
+  const current = { ...f.owner, graph: {}, query,
+    hierarchy: { label(key, root) { assert.equal(root, "root"); return labels.get(key); } },
+    index() {
+      reads++;
+      return { endpoints: new Map([["a", { label: "wrong" }], ["u", { label: "root/u<0>" }], ["z", { label: "root/z" }]]) };
+    }
+  };
+  const next = { ...f.state, current, section: "starts" };
+  f.view.update(next);
+  assert.equal(reads, 0);
+  const html = f.host.innerHTML, copy = f.view.copy();
+  assert.match(html, /root\/a → root\/u&lt;0&gt; → root\/z/);
+  labels.delete("u"); labels.delete("z");
+  f.view.update({ ...next, current: { ...current, graph: {} } });
+  assert.equal(reads, 1);
+  assert.equal(f.host.innerHTML, html);
+  assert.equal(f.view.copy(), copy);
+  f.view.update({ ...next, current: { ...current, scope: "doc:2:right",
+    index: () => ({ endpoints: new Map([["u", { label: "replacement" }]]) }) } });
+  assert.match(f.host.innerHTML, /root\/a → replacement → z/);
+});
+
 test("the view filters the complete report and scrolls a bounded window without rebuilding the shell", () => {
   const f = fixture();
   assert.ok((f.node(".path-report-items").innerHTML.match(/role="option"/g) || []).length <= 16);
@@ -312,6 +340,7 @@ test("a failed replacement report retires stale action rows and can be retried",
   let first = true;
   const rows = makeRows(3).map((row) => ({ ...row, id: "next:" + row.id, label: "next:" + row.label }));
   const current = { ...f.owner, scope: "doc:2:right", graph: {},
+    query: { enabled: true, starts: [rows[0].key], ends: [] },
     path: { ...f.owner.path, levels: new Map(rows.map((row) => [row.id, row])), starts: rows, ends: rows },
     index() { if (first) { first = false; throw error; } return { endpoints: new Map() }; } };
   const next = { ...f.state, current };
