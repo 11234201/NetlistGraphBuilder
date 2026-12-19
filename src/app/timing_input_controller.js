@@ -29,7 +29,7 @@ function formatCount({ instanceCount, pathCount }) {
 }
 
 export function createTimingInput({ state, services, compareSideActions, activity }) {
-  return function loadTimingText(text, label, { signal, append = false, compareSide = null } = {}) {
+  return function loadTimingText(text, label, { signal, append = false, compareSide = null, preparedAttachment } = {}) {
     const task = activity?.forSignal(signal);
     const context = { operation: "timing.import", fileName: label, compareSide, append,
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision };
@@ -37,7 +37,7 @@ export function createTimingInput({ state, services, compareSideActions, activit
     const shared = state.timing?.builtInSample ? null : state.timing;
     const existingTiming = append && (side ? state.compare.sideTiming?.[compareSide] : shared);
     writeTimingLog(services.logProcess, "info", `Parsing timing ${label}`, { ...context, code: "timing.parse-started" });
-    return parseInput(() => importTimingText(text, { name: label, signal, existingTiming, onProgress: task?.update }),
+    return parseInput(() => preparedAttachment ?? importTimingText(text, { name: label, signal, existingTiming, onProgress: task?.update }),
       ready, error => {
         if (error?.name === "AbortError" || signal?.aborted) throw error;
         writeTimingLog(services.logProcess, "error", `Timing parse failed: ${errorMessage(error)}`,

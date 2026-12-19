@@ -7,6 +7,7 @@ import { createInputController } from "../../src/app/input_controller.js";
 import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { createAigCollection } from "../../src/app/aig_collection.js";
@@ -400,6 +401,53 @@ test("a single design selected with a generic extension can place its module bey
   assert.deepEqual(loaded, [text]);
 });
 
+test("drop and multi-file classification handle split UTF-8 characters and late module headers", async () => {
+  const loaded = [], statuses = [];
+  const controller = createQuickInputController({ elements: inputElements(), setStatus: message => statuses.push(message),
+    loadText: (text, { label, kind }) => loaded.push({ text, label, kind }) });
+  const start = "`timescale 1ns/1ps\n// ";
+  const suffix = "芯片\nmodule top; endmodule";
+  const endAtSample = 65536 - Buffer.byteLength(suffix);
+  for (const offset of [endAtSample - 1, endAtSample, endAtSample + 1, 65527, 65531, 65535, 65536, 65537, 140000]) {
+    const text = start.padEnd(offset) + suffix;
+    const file = new File([text], "design.txt");
+    const peer = new File(["module peer; endmodule"], "peer.v");
+    await controller.loadFiles([file]);
+    assert.deepEqual(loaded.pop(), { text, label: file.name, kind: "netlist" });
+    const result = await controller.loadFiles([file, peer], { operation: "import-batch" });
+    assert.deepEqual(loaded.splice(0).map(item => item.text), [text, "module peer; endmodule"]);
+    assert.equal(result.counts.committed, 2);
+    assert.match(statuses.at(-1), /Imported 2\/2/);
+  }
+});
+
+test("late-header reads are sequential, cancellable and never retain the batch of generic files", async () => {
+  const requests = createImportRequests(), reads = [], messages = [];
+  const start = "`timescale 1ns/1ps\n" + "// generated metadata\n".repeat(4000);
+  const controller = createQuickInputController({ elements: inputElements(), importRequests: requests,
+    loadText: (_text, { label }) => reads.push("commit " + label), setStatus: value => messages.push(value) });
+  const make = name => {
+    const file = new File([start + "module top; endmodule"], name);
+    file.text = () => { reads.push(name); return Blob.prototype.text.call(file); };
+    return file;
+  };
+  await controller.loadFiles([make("one.txt"), make("two.txt")]);
+  assert.deepEqual(reads, ["one.txt", "two.txt", "one.txt", "commit one.txt", "two.txt", "commit two.txt"]);
+  const held = make("held.txt");
+  let release;
+  const started = new Promise(resolve => {
+    held.text = () => new Promise(finish => { release = finish; resolve(); });
+  });
+  const pending = controller.loadFiles([held, make("skipped.txt")]);
+  await started;
+  messages.length = reads.length = 0;
+  requests.begin();
+  release(start + "module obsolete; endmodule");
+  assert.equal((await pending).superseded, true);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(messages, []);
+});
+
 test("Level file reads bound decoded text for standalone and paired inputs while preserving multibyte names", async () => {
   const elements = inputElements(), log = createProcessLog(), loaded = [];
   const controller = createQuickInputController({ elements, windowTarget:eventTarget(), setStatus() {},
@@ -654,7 +702,7 @@ test("mixed dropped files classify timing JSON before sorting dependencies", asy
   ]);
   assert.deepEqual(loaded.map(([kind]) => kind), ["liberty", "netlist", "timing", "golden"]);
   assert.equal(loaded[2][1], timing);
-  assert.deepEqual(statuses, []);
+  assert.deepEqual(statuses, ["Imported 4/4"]);
 });
 
 test("a domain transition can prepare the netlist before applying its batch attachments", async () => {
@@ -776,6 +824,104 @@ test("batch loading keeps a successful design available after a later netlist fa
   assert.deepEqual(loaded, ["module good; endmodule", "inst <u>"]);
   assert.match(statuses[0], /bad\.v: invalid/);
   assert.equal(statuses.some((message) => message.startsWith("Skipped")), false);
+});
+
+test("batch receipts preserve input order, partial commits and one failure per invalid file", async () => {
+  const good = new File(["module good; endmodule"], "good.v"), bad = new File(["invalid"], "bad.v");
+  const unknown = new File(["invalid".repeat(12000)], "bad.txt"), timing = new File(["point at rt"], "good.rpt");
+  for (const order of [[bad, good], [good, bad], [bad, unknown]]) {
+    const messages = [], errors = [], loads = [];
+    let disposed = 0;
+    const batch = { dispose: () => disposed++ };
+    const controller = createQuickInputController({ elements: inputElements(), setStatus: value => messages.push(value),
+      logProcess: (level, phase, message, details) => errors.push(details), createNetlistImportBatch: () => batch,
+      loadText: (text, { label, netlistBatch }) => {
+        assert.equal(disposed, 0);
+        assert.equal(netlistBatch, label === timing.name ? undefined : batch);
+        if (text === "invalid") throw new Error("wrong input");
+        loads.push(label);
+      } });
+    const files = [timing, ...order];
+    const result = await controller.loadFiles(files, { append: true });
+    const success = order.includes(good);
+    assert.equal(disposed, 1);
+    assert.deepEqual(loads, success ? ["good.v", "good.rpt"] : []);
+    assert.deepEqual(result.files.map(item => item.name), files.map(file => file.name));
+    assert.deepEqual(result.files.map(item => item.status), [success ? "committed" : "skipped",
+      ...order.map(file => file === good ? "committed" : "failed")]);
+    assert.deepEqual(result.counts, { committed: success ? 2 : 0, failed: success ? 1 : 2, skipped: success ? 0 : 1, cancelled: 0 });
+    assert.equal(errors.length, result.counts.failed);
+    assert.equal(result.partial, true);
+    assert.match(messages.at(-1), success ? /Imported 2\/3.*1 failed/ : /Imported 0\/3.*2 failed.*1 skipped/);
+    assert.match(messages.at(-1), /bad\./);
+  }
+});
+
+test("cancelled batch retains prior commits and does not publish a superseded receipt", async () => {
+  for (const mode of ["cancel", "abort", "replace"]) {
+    const messages = [], errors = [], loads = [];
+    const controller = createQuickInputController({ elements: inputElements(), setStatus: value => messages.push(value),
+      logProcess: (...args) => errors.push(args), async loadText(_text, { label, request }) {
+        if (label === "hold.v") {
+          if (mode === "abort") throw new DOMException("Stop", "AbortError");
+          if (mode === "cancel") request.cancel();
+          else await controller.loadFiles([new File(["new"], "new.v")]);
+          throw Error("late rejection");
+        }
+        loads.push(label);
+      } });
+    const result = await controller.loadFiles(["first.v", "hold.v", "last.v"].map(name => new File(["..."], name)));
+    assert.deepEqual(loads, mode === "replace" ? ["first.v", "new.v"] : ["first.v"]);
+    assert.deepEqual(result.counts, { committed: 1, failed: 0, skipped: 0, cancelled: 2 });
+    assert.equal(result.superseded, mode === "replace");
+    if (result.superseded) assert.deepEqual(messages, []);
+    else assert.match(messages.at(-1), /Imported 1\/3.*2 cancelled/);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("batch receipts count both members of a pair and never report rejected attachments as committed", async () => {
+  const controller = createQuickInputController({ elements: inputElements(), setStatus() {},
+    logProcess() { throw Error("log unavailable"); },
+    loadText: (_text, { kind, levelFile }) => {
+      if (kind === "liberty") return null;
+      if (levelFile?.name === "bad.level") throw Object.assign(Error("bad level"), { code: "aig.level-header" });
+    } });
+  const run = async (...names) => (await controller.loadFiles(names.map(name => new File(["..."], name))))
+    .files.map(item => item.status);
+  assert.deepEqual(await run("a.level", "a.blif"), ["committed", "committed"]);
+  assert.deepEqual(await run("a.blif", "bad.level"), ["skipped", "failed"]);
+  assert.deepEqual(await run("a.blif", "bad.level", "b.blif"), ["skipped", "failed", "skipped"]);
+  assert.deepEqual(await run("bad.txt", "a.level"), ["failed", "skipped"]);
+  assert.deepEqual(await run("a.lib", "b.lib", "a.v"), ["failed", "failed", "skipped"]);
+  assert.deepEqual(await run("a.lib", "a.blif"), ["skipped", "committed"]);
+});
+
+test("a different foreground activity supersedes a pending batch without a cancellation message", async () => {
+  const activity = createWorkbenchActivity({ delayMs: 0 }), messages = [];
+  const controller = createQuickInputController({ elements: inputElements(), importRequests: createImportRequests(activity),
+    loadText() { activity.begin({ operation: "view.single" }); }, setStatus: message => messages.push(message) });
+  const result = await controller.loadFiles(["a.v", "b.v"].map(name => new File(["..."], name)));
+  assert.equal(result.superseded, true);
+  assert.deepEqual(messages, []);
+  activity.dispose();
+});
+
+test("misidentified or failed AIG batches never send Timing or Golden to the previous Netlist", async () => {
+  const attached = [];
+  const controller = createQuickInputController({ elements: inputElements(), setStatus() {},
+    loadText(_text, { kind }) {
+      if (kind === "aig") throw Error("failed AIG");
+      attached.push(kind);
+    } });
+  const attachments = [new File(["point at rt"], "a.rpt"), new File(["{}"], "a.json")];
+  for (const name of ["main.txt", "main.blif"]) {
+    const result = await controller.loadFiles([new File(["???"], name), ...attachments]);
+    assert.deepEqual(result.files.map(item => item.status), ["failed", "skipped", "skipped"]);
+  }
+  assert.deepEqual(attached, []);
+  await controller.loadFiles(attachments);
+  assert.deepEqual(attached, ["timing", "golden"]);
 });
 
 test("batch loading skips timing and Golden when every netlist failed", async () => {

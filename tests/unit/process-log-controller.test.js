@@ -33,6 +33,21 @@ function setupLog(options = {}) {
   return { elements, statuses, controller };
 }
 
+test("batch error navigation returns the owning sequence and never opens unrelated rows after eviction", () => {
+  const { controller, elements, statuses } = setupLog({ capacity: 1 });
+  const error = new Error("parse failed");
+  const sequence = controller.append("error", "parse", "original", { error, operation: "import.netlist" });
+  const correlated = controller.append("error", "import", "batch", { error }, { onlyIfUnreported: true });
+  assert.equal(correlated, sequence);
+  assert.equal(sequence, controller.model.entries()[0].sequence);
+  controller.append("error", "parse", "replacement", { error: new Error("independent failure") });
+  controller.toggle(false);
+  controller.revealFailures([sequence]);
+  assert.equal(elements.list.hidden, true);
+  assert.match(statuses.at(-1), /no longer in Log/);
+  controller.dispose();
+});
+
 test("Process Log emits bounded classifications across clearing, duplicate reporting and observer failures", () => {
   const events = [];
   const windowTarget = {

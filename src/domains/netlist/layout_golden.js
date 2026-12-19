@@ -3,6 +3,7 @@ import { compareLayoutQuality } from "../../layout/layoutQuality.js";
 import { cloneNetRoutingOverrides } from "./net_routing.js";
 import { normalizeLayoutPolicy, normalizeLegacyNetlistLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundation/view_policy.js";
+import { parseJsonAttachmentText } from "../../foundation/json_error_location.js";
 import { isObjectRef } from "../../contracts/object_ref.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "./netlist_bus_projection.js";
 
@@ -64,7 +65,7 @@ export function parseLayoutGolden(value) {
   let golden = value;
   if (typeof value === "string") {
     try {
-      golden = JSON.parse(value);
+      golden = parseJsonAttachmentText(value);
     } catch (error) {
       throw new Error(`Invalid Golden JSON: ${error.message}`, { cause: error });
     }

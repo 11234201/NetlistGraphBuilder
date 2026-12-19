@@ -69,17 +69,47 @@ try {
       } finally { await context.close(); }
     }
 
-    await check("completed-aig-import-does-not-cancel-remaining-batch-designs", async (page) => {
+    await check("mixed-batch-commits-both-netlists-before-switching-to-aig", async (page) => {
       await page.evaluate(({ blif, netlist }) => {
+        // Hold the next read so each committed design can be inspected. The
+        // Netlist merge preserves the current module, then AIG takes over.
+        const read = File.prototype.text;
+        File.prototype.text = async function () {
+          if (["final.v", "intermediate.blif"].includes(this.name)) {
+            await new Promise(resolve => { window.resumeRead = { name: this.name, resolve }; });
+          }
+          return read.call(this);
+        };
         const transfer = new DataTransfer();
         transfer.items.add(new File([blif], "intermediate.blif"));
         transfer.items.add(new File([netlist], "middle.v"));
         transfer.items.add(new File([netlist.replace("SPECIAL u(", "SPECIAL u_final(")], "final.v"));
         window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
       }, { blif, netlist });
-      await page.locator('#schematicMount [data-node-id="cell:u_final"]').waitFor();
+      await page.waitForFunction(() => window.resumeRead?.name === "final.v");
+      assert.match(await page.locator("#statusBar").textContent(), /Loaded middle\.v: 1 module/);
+      await page.evaluate(() => window.resumeRead.resolve());
+      await page.waitForFunction(() => window.resumeRead?.name === "intermediate.blif");
+      assert.match(await page.locator("#statusBar").textContent(), /Loaded middle\.v \+ final\.v: 2 module/);
+      assert.deepEqual(await page.locator("#leftModuleSelect option").evaluateAll(options => options.map(o => o.value)),
+        ["top [middle.v]", "top [final.v]"]);
+      await page.locator('#schematicMount [data-node-id="cell:u"]').waitFor();
       assert.equal(await page.locator("#domainToolbar").isVisible(), false);
       assert.equal(await page.evaluate(() => sessionStorage.getItem("ngb.domain-workspace.v1")), null);
+      await page.evaluate(() => window.resumeRead.resolve());
+      await page.locator("#statusBar").filter({ hasText: /Imported 3\/3.*Loaded intermediate\.blif/ }).waitFor();
+      await page.locator("#schematicMount [data-aig-node]").first().waitFor();
+      assert.equal(await page.locator("#domainToolbar").isVisible(), true);
+      assert.ok(await page.evaluate(() => sessionStorage.getItem("ngb.domain-workspace.v1")));
+    }, { startInAig: false });
+
+    await check("completed-aig-import-does-not-cancel-remaining-batch-designs", async (page) => {
+      await page.locator("#fileInput").setInputFiles([file("first.blif", blif), file("next.blif", blif)]);
+      await page.locator("#statusBar").filter({ hasText: "Imported 2/2" }).waitFor();
+      const graphs = page.locator("#aigGraphSelect option");
+      assert.equal(await graphs.count(), 2);
+      assert.match(await graphs.first().textContent(), /first\.blif/);
+      assert.match(await graphs.last().textContent(), /next\.blif/);
     }, { startInAig: false });
 
     await check("aig-to-netlist-keeps-batch-library", async (page) => {

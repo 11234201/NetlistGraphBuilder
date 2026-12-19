@@ -1,19 +1,22 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { completeQuickInputHeader, detectQuickInputKind, getQuickInputPriority, isIncompleteInputHeader, planAigLevelBatch, sortQuickInputBatch } from "../app/quickInput.js";
 import { createBulkTextInput } from "./bulk_text_input.js";
+import { finishInputBatch, showInputBatchResult } from "./input_batch_result.js";
 import { captureDialogFocus } from "./dialog_focus.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
-export function createQuickInputController({ elements, windowTarget, loadText, setStatus, logProcess,
+export function createQuickInputController({ elements, windowTarget, loadText, setStatus, logProcess, revealFailures, createNetlistImportBatch, parseJsonAttachmentFile,
   importRequests, getInputPriority = getQuickInputPriority, getLevelTarget, readLevelFile, schedule = defaultSchedule }) {
   const reportFailure = (error, message, context = {}) => {
     if (readErrorField(error, "name") === "AbortError") return;
+    let sequence;
     try {
-      logProcess?.("error", "import", message, { error, code: readErrorField(error, "code") || context.operation + ".failed", ...context },
+      sequence = logProcess?.("error", "import", message, { error, code: readErrorField(error, "code") || context.operation + ".failed", ...context },
         { onlyIfUnreported: context.kind === "netlist" || context.kind === "timing" || context.kind === "level" ||
           context.kind === "liberty" || context.kind === "golden" || Boolean(context.levelFileName) });
     } catch { /* The failed input and its status remain available if logging fails. */ }
     setStatus(message);
+    return Number.isInteger(sequence) ? sequence : undefined;
   };
   let dragDepth = 0;
   let textKind = "netlist";
@@ -95,23 +98,40 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
   const loadFiles = async (files, batchOptions = {}) => {
     const requestId = beginRequest(batchOptions.preferredKind || "files");
     const ticket = importRequest;
-    try { await readBatch(requestId, files, batchOptions); }
-    finally { ticket.finish?.(); }
+    const netlistBatch = files.length > 1 ? createNetlistImportBatch?.() : null;
+    // Keep the receipt in caller order even when dependencies reorder the reads.
+    const results = Array.from(files, file => ({ name: file.name }));
+    const previousStatus = elements.status?.textContent;
+    try {
+      const outcome = await readBatch(requestId, files, batchOptions, netlistBatch, results);
+      const superseded = requestId !== latestFileRequest || !ticket.isLatest() || ticket.signal.reason === "superseded";
+      const receipt = finishInputBatch(results, superseded, ticket.signal.aborted || outcome === "cancelled");
+      if (results.length > 1 && !superseded) {
+        showInputBatchResult(receipt, { status: elements.status, previousStatus, reason: outcome?.reason, setStatus, revealFailures });
+      }
+      return receipt;
+    }
+    finally {
+      netlistBatch?.dispose();
+      ticket.finish?.();
+    }
   };
-  const readBatch = async (requestId, files, batchOptions) => {
+  const readBatch = async (requestId, files, batchOptions, netlistBatch, results) => {
     const entries = [];
-    let classificationFailed = false;
-    for (const file of files) {
+    for (const [index, result] of results.entries()) {
       if (!isCurrent(requestId)) return;
+      const file = files[index];
       let classificationText = null;
-      let kind;
+      let kind, prepared;
       const classify = (text) => detectQuickInputKind(text, { name: file.name, preferredKind: batchOptions.preferredKind });
       try {
-        try {
-          kind = classify("");
-        } catch {
-          // JSON root fields and headers following source comments may be
-          // outside the sample or split across its last line.
+        const autoJson = parseJsonAttachmentFile && !batchOptions.preferredKind && file instanceof Blob;
+        let json = autoJson && /\.json$/i.test(file.name);
+        if (!json) {
+          try { kind = classify(""); }
+          catch { /* Unknown extensions and tables need a sample. */ }
+        }
+        if (!kind && !json) {
           const sampleBytes = 65536;
           classificationText = file.slice ? await file.slice(0, sampleBytes).text() : await file.text();
           if (!isCurrent(requestId)) return;
@@ -119,35 +139,50 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
             classificationText = await completeQuickInputHeader(file, classificationText, sampleBytes, importRequest.signal);
             if (!isCurrent(requestId)) return;
           }
-          const needsFullText = file.slice && (/\.json$/i.test(file.name) || classificationText.trimStart().startsWith("{"));
-          if (!needsFullText) {
+          json = file.slice && (/\.json$/i.test(file.name) || classificationText.trimStart().startsWith("{"));
+          if (!json) {
             try { kind = classify(classificationText); }
             catch (error) {
-              // An individually selected design may put its module after a long preamble.
-              if (batchOptions.operation !== "import-file" || !file.slice || !(file.size > sampleBytes)) throw error;
+              // A compiler directive can precede an arbitrarily long comment
+              // block. Retry this file alone, regardless of how it was opened.
+              if (error.code || !file.slice || !(file.size > sampleBytes)) throw error;
             }
           }
-          if (!kind) {
-            classificationText = await file.text();
-            if (!isCurrent(requestId)) return;
-            kind = classify(classificationText);
-          }
-          // Re-read real Files at import time instead of retaining every JSON
-          // source in a batch. Test doubles without slice() reuse their only read.
-          if (file.slice) classificationText = null;
         }
+        if (autoJson && json && !/\.(csv|tsv)$/i.test(file.name)) {
+          ({ kind, prepared } = await parseJsonAttachmentFile(file, {
+            signal: importRequest.signal, onProgress: importRequest.update,
+            classifyOnly: files.length > 1 || Boolean(batchOptions.append || batchOptions.compareSide)
+          }));
+          if (!isCurrent(requestId)) return;
+        } else if (!kind) {
+          classificationText = await file.text();
+          if (!isCurrent(requestId)) return;
+          kind = classify(classificationText);
+        }
+        // Only adapters without slice() need to retain their sole read.
+        if (file.slice) classificationText = null;
       } catch (error) {
         if (!isCurrent(requestId)) return;
-        classificationFailed = true;
-        reportFailure(error, `Load failed ${file.name}: ${errorMessage(error)}`, { fileName: file.name, operation: "classify-file" });
+        if (error?.name === "AbortError") return "cancelled";
+        result.status = "failed";
+        result.logSequence = reportFailure(error, `Load failed ${file.name}: ${errorMessage(error)}`,
+          { fileName: file.name, operation: "classify-file", phase: error?.workerPhase });
         continue;
       }
-      entries.push({ file, classificationText, kind, name: file.name });
+      result.kind = kind;
+      entries.push({ file, classificationText, kind, prepared, name: file.name, result });
     }
     if (!isCurrent(requestId)) return;
-    if (entries.filter((entry) => entry.kind === "liberty").length > 1) {
-      reportFailure(undefined, "Load failed: choose one Liberty file per batch", { operation: "import-batch" });
-      return;
+    const classificationFailed = entries.length !== files.length;
+    const libraries = entries.filter(entry => entry.kind === "liberty");
+    if (libraries.length > 1) {
+      const error = Object.assign(new Error("Choose one Liberty file per batch"), { code: "MULTIPLE_LIBRARIES" });
+      const reason = "Load failed: choose one Liberty file per batch";
+      const logSequence = reportFailure(error, reason,
+        { operation: "import-batch", libraryCount: libraries.length });
+      for (const { result } of libraries) Object.assign(result, { status: "failed", logSequence });
+      return { reason };
     }
     // An unreadable generic file may have been the Level file's intended
     // main design. Never apply its companion to an older active graph.
@@ -155,20 +190,22 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     let pairs;
     try { pairs = planAigLevelBatch(entries); }
     catch (error) {
-      reportFailure(error, error.message, { kind: "level", fileName: error.fileName, operation: "pair-aig-level" });
-      return;
+      const result = entries[error.entryIndex].result;
+      result.status = "failed";
+      result.logSequence = reportFailure(error, error.message,
+        { kind: "level", fileName: error.fileName, operation: "pair-aig-level" });
+      return { reason: error.message };
     }
     sortQuickInputBatch(entries, getInputPriority);
-    const hasNetlist = entries.some(entry => entry.kind === "netlist");
-    let designLoaded = Boolean(batchOptions.append);
+    const needsNetlist = classificationFailed || entries.some(entry => entry.kind === "netlist" || entry.kind === "aig");
     const seenKind = { netlist: false, timing: false, aig: false };
     for (const entry of entries) {
       if (!isCurrent(requestId)) return;
       if (pairs.attachedLevels.has(entry)) continue;
-      // A failed read of a generic text file may hide the batch's only
-      // Verilog design. Its Timing report must not modify the previous design.
-      const requiresDesign = hasNetlist || (classificationFailed && entry.kind === "timing");
-      if (requiresDesign && !designLoaded && !["netlist", "aig", "liberty"].includes(entry.kind)) {
+      // A mixed batch must not send attachments to the previous design if
+      // its main input was unreadable, failed to load, or was an AIG.
+      if (needsNetlist && !seenKind.netlist && (entry.kind === "timing" || entry.kind === "golden")) {
+        entry.result.status = "skipped";
         setStatus(`Skipped ${entry.name}: no netlist in this batch loaded successfully`);
         continue;
       }
@@ -180,7 +217,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
         const source = entry.kind === "liberty" && typeof entry.file.stream === "function" ? {
           size: entry.file.size, compressed: /\.gz$/i.test(entry.name), open: () => entry.file.stream()
         } : null;
-        const text = source ? undefined : await readEntry(entry);
+        const text = source || entry.prepared ? undefined : await readEntry(entry);
         if (!isCurrent(requestId)) return;
         let levelFile;
         if (companion) {
@@ -194,17 +231,33 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
         const appendable = ["netlist", "timing", "aig"].includes(entry.kind);
         const shouldAppend = appendable && (Boolean(batchOptions.append) || seenKind[entry.kind]);
         const extra = {
+          ...(entry.prepared && { preparedAttachment: entry.prepared }),
+          ...(netlistBatch && entry.kind === "netlist" ? { netlistBatch } : {}),
           ...(shouldAppend ? { append: true } : {}), ...(levelFile ? { levelFile } : {}), ...(source ? { source } : {}),
           ...(entry.kind === "level" && batchOptions.levelTarget !== undefined ? { levelTarget: batchOptions.levelTarget } : {}),
           ...(batchOptions.compareSide ? { compareSide: batchOptions.compareSide } : {})
         };
-        await loadText(text, { kind: entry.kind, label: entry.name, ...requestOptions(entry.kind, details), ...extra });
-        if (appendable) seenKind[entry.kind] = true;
-        if (entry.kind === "netlist") designLoaded = true;
-      } catch (error) {
-        if (error?.name === "AbortError") return;
+        const loaded = await loadText(text, { kind: entry.kind, label: entry.name, ...requestOptions(entry.kind, details), ...extra });
         if (!isCurrent(requestId)) return;
-        reportFailure(error, `Load failed ${details.fileName}: ${errorMessage(error)}`, details);
+        // A domain route can reject an unavailable attachment without throwing.
+        if (loaded === null || loaded === false) {
+          entry.result.status = "skipped";
+          if (companion) companion.result.status = "skipped";
+          continue;
+        }
+        entry.result.status = "committed";
+        if (companion) companion.result.status = "committed";
+        if (appendable) seenKind[entry.kind] = true;
+      } catch (error) {
+        if (!isCurrent(requestId)) return;
+        if (error?.name === "AbortError" || error?.code === "CANCELLED") return "cancelled";
+        const levelFailed = companion && (details.operation === "aig.level.read" ||
+          details.operation === "aig.level.import" || String(error?.code || "").startsWith("aig.level"));
+        const failed = levelFailed ? companion : entry;
+        if (companion) (levelFailed ? entry : companion).result.status = "skipped";
+        failed.result.status = "failed";
+        failed.result.logSequence = reportFailure(error, `Load failed ${failed.name}: ${errorMessage(error)}`,
+          { ...details, fileName: failed.name });
       }
     }
   };

@@ -1,11 +1,19 @@
-import { mergeTimingDatasets, parseTimingLog } from "../../timing/timingParser.js";
+import { mergeTimingDatasets, parseTimingJsonValue, parseTimingLog } from "../../timing/timingParser.js";
 import { TIMING_SAMPLE_LIMIT, timingNameSample } from "../../timing/timing_diagnostics.js";
 
 export function importTimingSource(text, options = {}) {
   if (typeof text !== "string") throw new Error("Timing source must be text");
-  const fileName = String(options.name || "timing");
   let parseError;
   const dataset = parseTimingLog(text, { onParseError(error) { parseError = error; } });
+  return finishTimingImport(dataset, options.name, text.length, parseError);
+}
+
+export function importTimingJson(value, name, size) {
+  return finishTimingImport(parseTimingJsonValue(value), name, size);
+}
+
+function finishTimingImport(dataset, name, size, parseError) {
+  const fileName = String(name || "timing");
   const timing = mergeTimingDatasets([{ ...dataset, fileName }]);
   const summary = summarizeTimingDataset(timing);
   const unknownUnit = timing.diagnostics.find((item) => item.code === "unknown-unit");
@@ -16,7 +24,7 @@ export function importTimingSource(text, options = {}) {
   }
   return Object.freeze({
     timing,
-    source: Object.freeze({ name: fileName, kind: "text", size: text.length }),
+    source: Object.freeze({ name: fileName, kind: "text", size }),
     summary
   });
 }

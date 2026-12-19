@@ -1,4 +1,5 @@
 import { findLastUnescapedSlash } from "./timing_names.js";
+import { parseJsonAttachmentText } from "../foundation/json_error_location.js";
 export { annotateGraphTiming } from "./timingAnnotation.js";
 
 const DEFAULT_COLUMNS = Object.freeze([
@@ -136,18 +137,19 @@ function parseTimingJson(source, onParseError) {
   const diagnostics = [];
   let parsed;
   try {
-    parsed = JSON.parse(source);
+    parsed = parseJsonAttachmentText(source);
   } catch (error) {
     onParseError?.(error);
-    const location = error.message.match(/line (\d+) column (\d+)/i);
-    const offset = Number(error.message.match(/position (\d+)/i)?.[1] ?? source.length);
-    const prefix = location ? null : source.slice(0, offset).split("\n");
-    diagnostics.push({ line: location ? Number(location[1]) : prefix.length,
-      column: location ? Number(location[2]) : prefix.at(-1).length + 1,
+    diagnostics.push({ line: error.line, column: error.column,
       severity: "error", code: "invalid-json", message: `Invalid timing JSON: ${error.message}` });
     return buildTimingDataset({ format: "json", module: null, stage: "post_map", unit: "ns", records: [], diagnostics });
   }
 
+  return parseTimingJsonValue(parsed);
+}
+
+export function parseTimingJsonValue(parsed) {
+  const diagnostics = [];
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     diagnostics.push({ line: 1, severity: "error", code: "invalid-json-root", message: "Timing JSON root must be an object" });
     return buildTimingDataset({ format: "json", module: null, stage: "post_map", unit: "ns", records: [], diagnostics });

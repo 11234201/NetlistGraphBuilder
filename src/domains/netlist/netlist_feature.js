@@ -47,10 +47,10 @@ export const netlistFeature = defineDomainFeature({
     diagramContract: NETLIST_LEGACY_DIAGRAM_CONTRACT
   },
 
-  importSource(input, context = {}) {
+  importSource(input, context = {}, parse = parseVerilog) {
     const source = normalizeSourceInput(input);
     if (source.kind !== "text") throw new Error("Structural Verilog input must be text");
-    const model = parseVerilog(source.text);
+    const model = parse(source.text);
     if (model.modules.length === 0) throw new Error("No module declarations found");
     disambiguateSingleSourceModules(model.modules);
     const documentId = context.documentId || `netlist:${encodeURIComponent(source.name)}`;

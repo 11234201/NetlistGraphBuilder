@@ -214,6 +214,7 @@ AIG 切换到 Netlist 时，`domain_view_commands.js` 在原 `onDesignParsed` �
 node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller.test.js tests/unit/parse_worker.test.js tests/unit/import_transition.test.js tests/unit/startup-controller.test.js
 node tests/e2e/paste_cancellation_e2e.mjs
 node tests/e2e/aig-import-batch-e2e.mjs
+node tests/e2e/local_import_batch_e2e.mjs
 ```
 
 ### liberty-stream

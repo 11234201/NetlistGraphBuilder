@@ -132,6 +132,7 @@ export function createWorkbenchElements(document) {
 
 export function createQuickInputElements(elements, body) {
   return {
+    status: elements.status,
     netlistInput: elements.fileInput,
     addDesignInput: elements.addDesignInput,
     aigSearchFirstInput: elements.aigSearchFirstInput,

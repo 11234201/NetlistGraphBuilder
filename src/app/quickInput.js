@@ -1,4 +1,6 @@
 import { AIG_IMPORT_LIMITS } from "../contracts/aig_import_limits.js";
+import { jsonAttachmentKind } from "../contracts/json_attachment.js";
+import { parseJsonAttachmentText } from "../foundation/json_error_location.js";
 import { areNumericOrMissingFields, splitDelimitedHeader } from "../foundation/delimited_fields.js";
 
 const INPUT_KINDS = new Set(["netlist", "aig", "level", "golden", "timing", "liberty"]);
@@ -29,7 +31,7 @@ export function detectQuickInputKind(text, options = {}) {
   }
   if (TIMING_EXTENSIONS.has(extension)) return "timing";
   if (extension === ".json" || source.startsWith("{")) {
-    return isTimingJsonSource(source) ? "timing" : "golden";
+    return jsonAttachmentKind(parseJsonAttachmentText(String(text || "").replace(/^\uFEFF/, "")));
   }
   if (hasLibertyHeader(source)) return "liberty";
   const header = source.slice(skipCommentTrivia(source, 0));
@@ -162,14 +164,6 @@ export function isIncompleteInputHeader(sample, { name } = {}) {
 function hasLibertyHeader(source) {
   const start = skipCommentTrivia(source, 0);
   return source.startsWith("library", start) && source[skipCommentTrivia(source, start + 7)] === "(";
-}
-
-function isTimingJsonSource(source) {
-  // A filename or a truncated prefix cannot distinguish Timing JSON from Golden.
-  const value = JSON.parse(source);
-  const isRecord = (item) => item !== null && typeof item === "object" && !Array.isArray(item);
-  if (!isRecord(value) || value.kind === "netlist-layout-golden" || value.kind === "netlist-cell-config") return false;
-  return ["points", "modules"].some((key) => Object.hasOwn(value, key) && isRecord(value[key]));
 }
 
 export function getQuickInputPriority(kind) {

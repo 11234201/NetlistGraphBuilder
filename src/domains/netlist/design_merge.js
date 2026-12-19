@@ -53,7 +53,7 @@ function formatSourceLabels(labels) {
  * netlist document envelope while preserving `originalName` and `sourceFile`
  * metadata and only disambiguating colliding module names across files.
  */
-export function mergeNetlistSources(sourceEntries = [], context = {}) {
+export function mergeNetlistSources(sourceEntries = [], context = {}, parse = parseVerilog) {
   const entries = (Array.isArray(sourceEntries) ? sourceEntries : [sourceEntries])
     .filter((entry) => entry && typeof entry.text === "string");
   if (entries.length === 0) {
@@ -70,14 +70,14 @@ export function mergeNetlistSources(sourceEntries = [], context = {}) {
   if (normalized.length === 1) {
     const doc = netlistFeature.importSource(
       { ...normalized[0], name: sourceLabels[0].label },
-      context
+      context, parse
     );
     return doc;
   }
 
   const parsedGroups = normalized.map((entry, index) => {
     const { label: sourceLabel, moduleKeyLabel } = sourceLabels[index];
-    const parsed = parseVerilog(entry.text);
+    const parsed = parse(entry.text);
     if (!parsed.modules || parsed.modules.length === 0) {
       throw new Error(`No module declarations found in ${sourceLabel}`);
     }

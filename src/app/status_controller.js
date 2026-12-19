@@ -8,7 +8,7 @@ export function createStatusController({ state, elements, services }) {
   }
 
   function logProcess(level, phase, message, details = undefined, options = {}) {
-    services.processLogController.append(level, phase, message, details, options);
+    return services.processLogController.append(level, phase, message, details, options);
   }
 
   return Object.freeze({ setStatus, logProcess });

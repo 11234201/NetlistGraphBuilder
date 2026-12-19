@@ -114,11 +114,11 @@ export function createInputController({ state, elements, services, activity, rea
     if (signal?.aborted) return Promise.reject(createStartupCancellationError("Input cancelled"));
     if (kind === "netlist") {
       return loadDesign(text, label, prepareProviderView(options.preparedDocument, options.preparedView), { signal, append, compareSide, onDesignParsed: options.onDesignParsed,
-        preparedDocument: options.preparedDocument }).then(() => kind);
+        preparedDocument: options.preparedDocument, netlistBatch: options.netlistBatch }).then(() => kind);
     }
     if (kind === "golden") {
       const task = activity?.forSignal(signal);
-      return Promise.resolve().then(() => parseGoldenInput(text, { signal, onProgress: task?.update }))
+      return Promise.resolve().then(() => options.preparedAttachment ?? parseGoldenInput(text, { signal, onProgress: task?.update }))
         .then(imported => { assertCurrentImport(signal); return services.loadLayoutGolden(imported, label, { signal }); })
         .then(() => kind, error => {
           if (!signal?.aborted && error?.name !== "AbortError") {
@@ -132,7 +132,9 @@ export function createInputController({ state, elements, services, activity, rea
         });
     }
 
-    return Promise.resolve(loadTimingText(text, label, { signal, append, compareSide })).then(() => kind);
+    return Promise.resolve(loadTimingText(text, label, {
+      signal, append, compareSide, preparedAttachment: options.preparedAttachment
+    })).then(() => kind);
   }
 
   const loadTimingText = createTimingInput({ state, services, compareSideActions, activity });
@@ -141,7 +143,8 @@ export function createInputController({ state, elements, services, activity, rea
     writeProcessLogSafely(services.logProcess, level, phase, message, details);
   }
 
-  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed, archiveRestore = false, preparedDocument = null } = {}) {
+  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed,
+    archiveRestore = false, preparedDocument = null, netlistBatch } = {}) {
     assertCurrentImport(signal);
     emitImportLog("info", "import", `Loading design ${label}`);
     const { nextSourceFiles, restoreMulti, canAppend, effectiveLabel } =
@@ -159,7 +162,7 @@ export function createInputController({ state, elements, services, activity, rea
     return parseInput(() => {
       assertProviderFileMerge(state.document, append, compareSide);
       const documentEnvelope = prepareProviderDocument(preparedDocument, { append, compareSide, source });
-      if (!documentEnvelope) return importNetlistSources(nextSourceFiles, parseOptions);
+      if (!documentEnvelope) return (netlistBatch?.importSources || importNetlistSources)(nextSourceFiles, parseOptions);
       if (documentEnvelope.model.lazy) return { documentEnvelope, searchIndex: [] };
       return Promise.resolve(indexNetlistDocument(documentEnvelope, parseOptions)).then(searchIndex => ({ documentEnvelope, searchIndex }));
     }, prepare, error => {

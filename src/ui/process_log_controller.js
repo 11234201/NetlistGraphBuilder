@@ -133,8 +133,9 @@ export function createProcessLogController({ elements, setStatus, copyText, down
 
   function append(level, phase, message, details, options = {}) {
     if (options.onlyIfUnreported && details?.error && log.correlate(reportedErrors.get(details.error),details)) {
-      render(reportedErrors.get(details.error));
-      return;
+      const sequence = reportedErrors.get(details.error);
+      render(sequence);
+      return sequence;
     }
     const entry = options.progressKey
       ? log.progress({ level, phase, message, details, key: options.progressKey })
@@ -144,6 +145,25 @@ export function createProcessLogController({ elements, setStatus, copyText, down
         (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
     if (level === "error" && elements.list.hidden) toggle(true);
     else render(entry.sequence);
+    return entry.sequence;
+  }
+
+  function revealFailures(sequences) {
+    // A cleared or evicted diagnostic must never jump to a different batch.
+    const requested = new Set(sequences);
+    const target = log.entries().find(entry => requested.has(entry.sequence));
+    if (!target) {
+      setStatus("These import errors are no longer in Log.");
+      return;
+    }
+    elements.levelFilter.value = target.level;
+    elements.phaseFilter.value = "";
+    toggle(true);
+    const row = elements.list.querySelector(`[data-log-sequence="${target.sequence}"]`);
+    const details = row?.querySelector("details");
+    if (details) details.open = true;
+    details?.querySelector("summary")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
   }
   const dispose = installRuntimeErrorHandlers({
     target: windowTarget,
@@ -157,6 +177,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
   notify("info", "log.ready");
   return Object.freeze({
     append,
+    revealFailures,
     dispose,
     render,
     toggle,
