@@ -50,3 +50,16 @@ test("search action locates positioned targets and focuses only full-graph misse
   assert.equal(resolveSearchTargetAction({ kind: "cell", name: "missing" }, graph, fullGraph), "unavailable");
   assert.equal(resolveSearchTargetAction({ kind: "port", name: "in", direction: "input" }, graph, fullGraph), "unavailable");
 });
+
+test("a search-first port opens its own declared endpoint, never a same-name signal or cell", () => {
+  for (const direction of ["input", "output"]) {
+    const target = { kind: "port", name: "a[0]", direction };
+    const node = { id: direction + ":escaped", kind: direction, ref: { name: "a[0]" } };
+    const near = { nodes: [{ id: "cell:a", kind: "cell", ref: { instance: "a[0]" } }], edges: [{ net: "a[0]" }] };
+    const full = { ...near, nodes: [...near.nodes, node] };
+    assert.equal(resolveSearchTargetAction(target, near, near), "unavailable");
+    assert.equal(resolveSearchTargetAction(target, near, full), "focus");
+    assert.equal(resolveSearchTargetAction(target, full, full), "locate");
+    assert.equal(findSearchTargetNode(target, full), node);
+  }
+});

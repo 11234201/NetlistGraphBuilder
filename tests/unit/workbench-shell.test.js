@@ -176,6 +176,20 @@ test("search shortcut leaves editable targets alone and Escape returns drawer fo
   controller.dispose();
 });
 
+test("path drawer retains its launcher through report editing and falls back when hidden", () => {
+  const { document, elements, create } = createFixture(1024);
+  const controller = create();
+  const opener = new Target(document);
+  for (const hidden of [false, true]) {
+    document.dispatch("workbench-open-path", {detail:{opener}});
+    document.dispatch("workbench-open-path", {detail:{focusSearch:true}});
+    opener.getClientRects = () => hidden ? [] : [{}];
+    document.dispatch("keydown", {key:"Escape", target:elements.pathFind});
+    assert.equal(document.activeElement, hidden ? elements.toggleNavigatorButton : opener);
+  }
+  controller.dispose();
+});
+
 test("hierarchy opens only when requested and remains lazy in a hidden navigator or Design tab", () => {
   const fixture = createFixture(1920);
   const controller = fixture.create();

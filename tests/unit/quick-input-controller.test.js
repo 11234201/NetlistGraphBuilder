@@ -44,6 +44,78 @@ function inputElements() {
   };
 }
 
+test("JSON paste reuses a prepared attachment, ignores unrelated text and cannot outlive newer work", async () => {
+  const elements = inputElements(), windowTarget = eventTarget(), activity = createWorkbenchActivity();
+  const importRequests = createImportRequests(activity), prior = importRequests.begin({operation:"before"});
+  const loaded = [], errors = [], prepared = { timing: {} };
+  let finish, signal;
+  const parseJsonAttachmentFile = (_file, options) => {
+    assert.equal(options.clipboard, true);
+    signal = options.signal;
+    return new Promise((resolve, reject) => { finish = (result, error) => error ? reject(error) : resolve(result); });
+  };
+  createQuickInputController({ elements, windowTarget, importRequests, parseJsonAttachmentFile, setStatus() {},
+    logProcess: (_level, _phase, _msg, details) => errors.push(details),
+    loadText: (text, options) => loaded.push({text, options}) });
+  const paste = () => windowTarget.listeners.paste({ clipboardData:{getData:() => '{"points":{}}'}, preventDefault() {} });
+  const first = paste();
+  assert.ok(prior.isCurrent());
+  finish({kind:"unrelated"});
+  await first;
+  assert.ok(prior.isCurrent());
+  const late = paste();
+  const next = importRequests.begin({operation:"other"});
+  assert.ok(signal.aborted);
+  finish({kind:"timing", prepared});
+  await late;
+  next.finish();
+  const cancelled = paste();
+  assert.ok(activity.cancelChannel());
+  assert.ok(signal.aborted);
+  finish(null, Error("obsolete"));
+  await cancelled;
+  assert.deepEqual([loaded, errors], [[], []]);
+  const failed = paste();
+  const error = Object.assign(Error("Malformed"), {line:12,workerPhase:"parse"});
+  finish(null, error);
+  await failed;
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].error, error);
+  assert.equal(errors[0].operation, "paste-json");
+  assert.equal(errors[0].phase, "parse");
+  const ready = paste();
+  finish({kind:"timing", prepared});
+  await ready;
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].options.preparedAttachment, prepared);
+  assert.equal(loaded[0].text, undefined);
+  assert.equal(activity.snapshot().foreground, null);
+});
+
+test("modal dialogs isolate clipboard and drops without interrupting the prior import", async () => {
+  const elements = inputElements(), windowTarget = eventTarget(), importRequests = createImportRequests();
+  const prior = importRequests.begin(), loaded = [];
+  let modal = true, prevented = 0;
+  windowTarget.document = { querySelector: selector => selector === "dialog[open]" && modal };
+  createQuickInputController({ elements, windowTarget, importRequests, setStatus() {},
+    loadText: text => loaded.push(text) });
+  const text = "module clipboard; endmodule", files = [{ name: "x.v", text: async () => text }];
+  const dataTransfer = { files, types: ["Files"] }, preventDefault = () => prevented++;
+  const paste = { clipboardData: { getData: () => text }, preventDefault };
+  await windowTarget.listeners.paste(paste);
+  await windowTarget.listeners.paste({ clipboardData: dataTransfer, preventDefault });
+  assert.equal(prevented, 0);
+  for (const name of ["dragenter", "dragover", "drop"]) windowTarget.listeners[name]({ dataTransfer, preventDefault });
+  assert.equal(prevented, 3);
+  assert.equal(dataTransfer.dropEffect, "none");
+  assert.ok(prior.isCurrent());
+  modal = false;
+  await windowTarget.listeners.paste({ ...paste, target: { closest: () => true } });
+  assert.ok(prior.isCurrent());
+  await windowTarget.listeners.paste(paste);
+  assert.deepEqual(loaded, [text]);
+});
+
 test("AIG file, drop, direct paste and dialog share the cancellable input request", async () => {
   const elements = inputElements(), windowTarget = eventTarget(), loaded = [];
   const controller = createQuickInputController({ elements, windowTarget, setStatus() {}, schedule: (run) => run(),

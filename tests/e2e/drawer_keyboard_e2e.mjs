@@ -14,7 +14,14 @@ async function keyboard({ page }) {
     await focused("#" + id);
     assert.equal(await button(id).getAttribute("aria-expanded"), "false");
   };
+  await activate("showPathButton", "Enter");
+  await focused("#pathFind");
+  await press("Escape");
+  await focused("#showPathButton");
+  assert.equal(await button("navigatorPanel").isVisible(), false);
   await activate("toggleNavigatorButton", "Enter");
+  await focused("#pathTab");
+  await press("Home");
   await focused("#hierarchyTab");
   await press("ArrowRight");
   await focused("#designTab");

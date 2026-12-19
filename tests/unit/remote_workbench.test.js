@@ -25,8 +25,14 @@ test("default browser scope follows user permissions while its initial directory
   assert.deepEqual((await files.list(outside, "", 1)).entries, [{name:"design.v",directory:false}]);
   assert.equal((await files.read(source, true)).text, "module top; endmodule");
   await assert.rejects(files.read(hidden, true), {code:"ACCESS_DENIED"});
-  const restricted = await createWorkbenchFiles([process.cwd()], () => false);
-  assert.equal(restricted.defaultPath, files.defaultPath);
+  const cwdOnly = await createWorkbenchFiles([process.cwd()], () => false);
+  assert.equal(cwdOnly.defaultPath, files.defaultPath);
+  // TMPDIR may be inside the checkout. Use a contained root so its parent
+  // is always outside the permitted tree, regardless of the runner's cwd.
+  const allowed = join(outside, "allowed");
+  await mkdir(allowed);
+  const restricted = await createWorkbenchFiles([allowed], () => false);
+  assert.equal((await restricted.list("", "", 1)).path, allowed);
   await assert.rejects(restricted.list(outside, "", 1), {code:"ACCESS_DENIED"});
 });
 

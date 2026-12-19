@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAigStructureRuntime } from "../../src/domains/aig/structure_runtime.js";
+import { aigFeature } from "../../src/domains/aig/aig_feature.js";
+import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
 import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { createWorkspaceAnalysis } from "../../src/application/workspace_analysis.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
@@ -90,6 +92,76 @@ function analysisHarness(overrides = {}, logProcess, activity) {
   return { manager, workspace, runs: () => runs,
     async flush() { for (const callback of scheduled.splice(0)) callback(); await new Promise((resolve) => setImmediate(resolve)); } };
 }
+
+test("a third analysis feature owns its title, progress and partial diagnostics through the shared coordinator", async () => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const logs = [], observed = [];
+  activity.subscribe(({ background }) => { if (background) observed.push(background); });
+  const harness = analysisHarness({
+    run({ onProgress }) {
+      onProgress({ stage: "cluster", completed: 2, total: 5 });
+      return { status: "partial", clusters: [1, 2] };
+    }
+  }, (...args) => logs.push(args), activity);
+  const target = harness.workspace();
+  target.feature.analysisActivity = {
+    title: "Clustering",
+    stages: { cluster: "Reading cluster" },
+    partialSummary: result => ({ clusterCount: result.clusters.length })
+  };
+  harness.manager.bind(target);
+  await harness.flush();
+  assert.equal(observed.at(-1).title, "Clustering");
+  assert.equal(observed.at(-1).detail, "Reading cluster");
+  assert.equal(observed.at(-1).completed, 2);
+  assert.equal(logs.length, 1);
+  const [level, , , details] = logs[0];
+  assert.equal(level, "warning");
+  assert.equal(details.clusterCount, 2);
+  assert.equal(details.sessionId, target.sessionId);
+  assert.equal(details.code, "reconvergence.run.partial");
+  assert.equal(harness.manager.read().status, "partial");
+  harness.manager.dispose();
+});
+
+test("a broken optional summary preserves the partial result and includes the original exception once", async () => {
+  const error = new Error("Cannot read statistics"), logs = [];
+  const harness = analysisHarness({ run: () => ({ status: "partial", marker: 42 }) }, (...args) => logs.push(args));
+  const target = harness.workspace();
+  target.feature.analysisActivity = { partialSummary() { throw error; } };
+  harness.manager.bind(target);
+  await harness.flush();
+  assert.equal(harness.manager.read().data.marker, 42);
+  assert.equal(logs.length, 1);
+  const [level, , , details] = logs[0];
+  assert.equal(level, "warning");
+  assert.equal(details.code, "reconvergence.run.partial");
+  assert.equal(details.error, error);
+  assert.equal(details.summaryUnavailable, true);
+  assert.equal(details.sessionId, target.sessionId);
+  harness.manager.dispose();
+});
+
+test("analysis features expose only bounded statistics for partial reports and details", () => {
+  const reconvergence = { reasons: ["work-limit"], work: 3, stemsChecked: 2, witnessItems: 1, results: ["private"] };
+  const blocks = { reasons: ["work-limit", "block-limit"], work: 4 };
+  for (const feature of [aigFeature, netlistFeature]) {
+    const { title, stages, partialSummary } = feature.analysisActivity;
+    assert.equal(title, feature === aigFeature ? "AIG structure" : "Reconvergence");
+    assert.equal(stages.reconvergence, "Checking reconvergence");
+    const output = partialSummary({ reconvergence, blocks });
+    assert.equal(output.stemsChecked, 2);
+    assert.equal(output.work, 3);
+    assert.equal(output.witnessItems, 1);
+    assert.equal(output.blockWork, feature === aigFeature ? 4 : undefined);
+    assert.deepEqual(output.reasons, feature === aigFeature ? ["work-limit", "block-limit"] : ["work-limit"]);
+    assert.doesNotMatch(JSON.stringify(output), /private/);
+    assert.equal(partialSummary({ work: 40, reasons: ["partial"] }).work, 40);
+    const overflow = partialSummary({ reasons: Array.from({ length: 1000 }, (_, i) => String(i)) });
+    assert.ok(overflow.reasons.length <= 32 && overflow.reasonsTruncated);
+  }
+  assert.equal(aigFeature.analysisActivity.stages.blocks, "Finding blocks");
+});
 
 test("analysis uses the background slot and never promotes an obsolete error to the current view", async () => {
   const cancellations = [], logs = [], pending = [];

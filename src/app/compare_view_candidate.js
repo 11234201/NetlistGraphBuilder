@@ -14,8 +14,9 @@ export function preparePairCandidate(state, leftModule, rightModule,
   const changed = Boolean(occurrencePair) || comparePairChanged(state, leftModule.name, rightModule.name);
   const next = changed ? createCompareState(compare) : compare;
   if (occurrencePair) {
-    next.occurrenceContexts = bySide(side => ({ rootModuleName: occurrencePair[side].rootModuleName,
-      occurrencePath: [...occurrencePair[side].occurrencePath] }));
+    next.occurrenceContexts = bySide(side => occurrencePair[side].occurrencePath.length
+      ? { rootModuleName: occurrencePair[side].rootModuleName, occurrencePath: [...occurrencePair[side].occurrencePath] }
+      : null);
   } else if (changed) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
   // File reports belong to their side. A live overlay belongs to an
   // occurrence, including when returning to a bare definition.
@@ -144,8 +145,9 @@ export function createCompareViewActions({
 
   function applyCompareSelectionImpl(options = {}) {
     pendingPicker?.abort();
-    const pair = options.occurrencePair;
-    if (pair && (readCompare().active || !pair.left?.occurrencePath?.length || !pair.right?.occurrencePath?.length ||
+    const pair = options.occurrencePair || options.restoredPair;
+    if (pair && (readCompare().active || (options.occurrencePair &&
+        (!pair.left?.occurrencePath?.length || !pair.right?.occurrencePath?.length)) ||
         pair.left.rootModuleName === pair.right.rootModuleName &&
         JSON.stringify(pair.left.occurrencePath) === JSON.stringify(pair.right.occurrencePath))) {
       throw Object.assign(new Error("Choose two distinct instances in Single"), { code: "hierarchy.invalid-pair" });

@@ -106,7 +106,7 @@ test("closed module hierarchy defers expansion until the panel opens", () => {
   assert.equal(queries, 1);
 });
 
-test("open module hierarchy filters a cached tree and closes after navigation", () => {
+test("open module hierarchy filters a cached tree and preserves sibling navigation", () => {
   let clickHandler;
   let inputHandler;
   let removedInputHandler;
@@ -153,8 +153,8 @@ test("open module hierarchy filters a cached tree and closes after navigation", 
   assert.match(container.innerHTML, /u1 : child/);
   assert.doesNotMatch(container.innerHTML, /u0 : child/);
   assert.equal(clickHandler({ target: { closest: () => ({ dataset: { moduleHierarchyName: "child" } }) } }), true);
-  assert.equal(panel.open, false);
-  assert.equal(filterInput.value, "");
+  assert.equal(panel.open, true);
+  assert.equal(filterInput.value, "u1");
   assert.deepEqual(navigated, ["child"]);
 
   controller.dispose();
@@ -290,6 +290,67 @@ function lazyController(query) {
 }
 const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
 
+test("local hierarchy rejects a stale row and ignores a late navigation error after document replacement", async () => {
+  const logs = [], navigations = [];
+  let revision = 1;
+  const controller = createModuleHierarchyController({
+    container: { innerHTML: "", addEventListener() {} },
+    getHierarchy: () => [], getRevision: () => revision,
+    navigate: name => { navigations.push(name); return Promise.reject(new Error("stale")); },
+    reportFailure: error => logs.push(error)
+  });
+  const row = { dataset: { moduleHierarchyName: "leaf", ...localIdentity(["u1"]) } };
+  const event = { target: { closest: selector => selector === "[data-module-hierarchy-name]" ? row : null } };
+  controller.render();
+  assert.equal(controller.handleClick(event), true);
+  revision++;
+  await nextTurn();
+  assert.deepEqual(logs, []);
+  assert.equal(controller.handleClick(event), false);
+  assert.deepEqual(navigations, ["leaf"]);
+  controller.dispose();
+});
+
+test("hierarchy search and filter failures retain the original errors even with a broken log sink", () => {
+  const logs = [], focus = new Error("search focus"), render = new Error("filter");
+  const container = { innerHTML: "", addEventListener() {} };
+  const searchInput = { value: "previous", focus() { throw focus; } };
+  const filterInput = { value: "unlisted", addEventListener() {} };
+  const controller = createModuleHierarchyController({
+    container, searchInput, filterInput, getHierarchy: () => [], navigate() {},
+    reportFailure(error, details) { logs.push({error, details}); throw new Error("sink"); }
+  });
+  controller.render();
+  controller.handleClick({target:{closest: () => ({hasAttribute: () => true})}});
+  assert.equal(searchInput.value, "previous");
+  Object.defineProperty(container, "innerHTML", { set() { throw render; } });
+  assert.equal(controller.handleFilter(), false);
+  assert.deepEqual(logs.map(log => log.error), [focus, render]);
+  assert.deepEqual(logs.map(log => log.details.code), ["hierarchy.search-failed", "hierarchy.filter-failed"]);
+  assert.ok(logs.every(log => log.details.operation === "navigation.hierarchy" && log.details.retainedPreviousView));
+  controller.dispose();
+});
+
+test("a zero-hit Provider filter offers global search until the directory has loaded", async () => {
+  const h = lazyController();
+  h.controller.render();
+  h.input.value = "missing";
+  h.filter();
+  assert.match(h.container.innerHTML, /No matching module/);
+  assert.match(h.container.innerHTML, /Only loaded instances/);
+  assert.match(h.container.innerHTML, /data-hierarchy-search>/);
+  assert.equal(h.calls.length, 0);
+  h.controller.handleClick(h.event());
+  h.release();
+  await nextTurn();
+  assert.match(h.container.innerHTML, /No matching module/);
+  assert.doesNotMatch(h.container.innerHTML, /Only loaded instances|data-hierarchy-search/);
+  h.replace();
+  h.controller.render();
+  assert.equal(h.input.value, "");
+  h.dispose();
+});
+
 test("hierarchy navigation catches synchronous and asynchronous failures in their original source", async () => {
   const failure = new Error("opening failed", { cause: new Error("layout") });
   for (const result of ["throw", "reject", "query failure", "stale", "disposed"]) {
@@ -343,7 +404,7 @@ test("Provider hierarchy navigates complete JSON identities even when legacy sla
     moduleHierarchyPathJson:JSON.stringify(path),moduleHierarchyRootJson:JSON.stringify("top/escaped")};
   const event={target:{closest(selector){return selector==="[data-module-hierarchy-name]"?{dataset}:null;}}};
   assert.equal(h.controller.handleClick(event),true);assert.deepEqual(h.navigated,[["child",{rootModuleName:"top/escaped",occurrencePath:path}]]);
-  assert.equal(h.panel.open,false);h.dispose();
+  assert.equal(h.panel.open,true);h.dispose();
 });
 
 test("Provider hierarchy refuses stale-source navigation and reports malformed identities without changing the tree",()=>{

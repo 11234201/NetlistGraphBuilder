@@ -25,7 +25,7 @@ export function loadSessionStateResult(storage) {
     if (!target || typeof target.getItem !== "function") throw new Error("Session storage is unavailable");
     const encoded = target.getItem(SESSION_STATE_KEY) || target.getItem(LEGACY_SESSION_STATE_KEY);
     const value = encoded ? decodeSessionSnapshot(encoded) : null;
-    const marker = value && target.getItem(UNSAVED_SESSION_KEY);
+    const marker = target.getItem(UNSAVED_SESSION_KEY);
     if (marker?.startsWith("!")) return { ok: true, value: null, previous: value, unsavedName: marker.slice(1) };
     return { ok: true, value };
   } catch (error) {

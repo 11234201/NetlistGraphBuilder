@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { importDesign, readFailureLog } from "./inspector_test_helpers.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -32,6 +33,13 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/src/app/pin_hierarchy_workspace.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/function confirmPinHierarchyWorkspace\([^)]*\) \{/, `$&
+      if (target.kind === "module" && globalThis.failBodyNavigation)
+        throw new Error("Child unavailable", { cause: new Error("Injected child check") });`);
+    await route.fulfill({ response, body });
+  });
   await page.goto(url);
   await page.locator("#schematicMount svg").waitFor();
   await page.locator("#fileInput").setInputFiles({
@@ -117,6 +125,40 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   await chooser.getByRole("button", { name: "top / right" }).click();
   await node(right, "cell:right").locator('circle[data-pin-name="D"].is-selected').waitFor();
   assert.equal(await page.locator("#rightModuleSelect").inputValue(), "top");
+  await page.evaluate(() => { globalThis.failBodyNavigation = true; });
+  await node(left, "cell:left").locator(".node-shape").dblclick();
+  const failure = await readFailureLog(page, "error", "Hierarchy step failed: Child unavailable", 1);
+  const [details] = failure.visible;
+  assert.equal(details.code, "hierarchy.step-failed");
+  assert.equal(details.operation, "hierarchy.step");
+  assert.equal(details.side, "left");
+  assert.equal(details.nodeId, "cell:left");
+  assert.equal(details.targetModuleName, "mid");
+  assert.ok(details.requestId && details.documentId && details.error.stack);
+  assert.equal(details.error.cause.message, "Injected child check");
+  assert.deepEqual(failure.entries.filter(item => item.level === "error").map(item => item.details), [details]);
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "top");
+  await node(left, "cell:left").waitFor();
+  await node(right, "cell:right").waitFor();
+
+  await page.locator("#compareButton").click();
+  const padding = Array.from({ length: 2000 }, (_, index) => `filler f${index}();`).join("\n");
+  await importDesign(page, "partial.v", `module mid(input a,output y); leaf g(.a(a),.y(y)); endmodule
+    module leaf(input a,output y); BUF w(.A(a),.Y(y)); endmodule
+    module filler(); endmodule
+    module top(input a,output y,z); mid first(.a(a),.y(y)); ${padding} mid last(.a(a),.y(z)); endmodule`);
+  const body = node(single, "cell:g").locator(".node-shape");
+  await body.dblclick();
+  await chooser.getByText(/Other parent instances may exist/).waitFor();
+  await chooser.getByRole("button", { name: "Cancel" }).click();
+  await waitContext("mid");
+  await body.dblclick();
+  await chooser.getByRole("button", { name: "top / first" }).click();
+  await waitContext("leaf @ first / g");
+  await node(single, "cell:w").waitFor();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await waitContext("mid");
+  await body.waitFor();
   assert.deepEqual(errors, []);
   return { single: true, compare: true, history: true, warning: warning.code };
 }, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });

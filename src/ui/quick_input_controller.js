@@ -1,5 +1,6 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
-import { completeQuickInputHeader, detectQuickInputKind, getQuickInputPriority, isIncompleteInputHeader, planAigLevelBatch, sortQuickInputBatch } from "../app/quickInput.js";
+import { batchNeedsNetlist, completeQuickInputHeader, detectQuickInputKind, getQuickInputPriority,
+  isIncompleteInputHeader, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "../app/quickInput.js";
 import { createBulkTextInput } from "./bulk_text_input.js";
 import { finishInputBatch, showInputBatchResult } from "./input_batch_result.js";
 import { captureDialogFocus } from "./dialog_focus.js";
@@ -197,14 +198,14 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
       return { reason: error.message };
     }
     sortQuickInputBatch(entries, getInputPriority);
-    const needsNetlist = classificationFailed || entries.some(entry => entry.kind === "netlist" || entry.kind === "aig");
+    const needsNetlist = batchNeedsNetlist(entries, files.length);
     const seenKind = { netlist: false, timing: false, aig: false };
     for (const entry of entries) {
       if (!isCurrent(requestId)) return;
       if (pairs.attachedLevels.has(entry)) continue;
       // A mixed batch must not send attachments to the previous design if
       // its main input was unreadable, failed to load, or was an AIG.
-      if (needsNetlist && !seenKind.netlist && (entry.kind === "timing" || entry.kind === "golden")) {
+      if (needsNetlist && !seenKind.netlist && isNetlistAttachment(entry.kind)) {
         entry.result.status = "skipped";
         setStatus(`Skipped ${entry.name}: no netlist in this batch loaded successfully`);
         continue;
@@ -425,15 +426,21 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     return submitDraft();
   });
 
+  const modalOpen = () => elements.textDialog?.open || windowTarget?.document?.querySelector?.("dialog[open]");
   windowTarget?.addEventListener("dragenter", (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
+    if (modalOpen()) return clearDrag();
     dragDepth += 1;
     showDrag();
   });
   windowTarget?.addEventListener("dragover", (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
+    if (modalOpen()) {
+      event.dataTransfer.dropEffect = "none";
+      return clearDrag();
+    }
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     showDrag();
   });
@@ -447,11 +454,11 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     event.preventDefault();
     const files = [...(event.dataTransfer?.files || [])];
     clearDrag();
-    if (files.length > 0) loadFiles(files).catch((error) => reportFailure(error, `Drop failed: ${errorMessage(error)}`, { operation: "drop-files" }));
+    if (!modalOpen() && files.length > 0) loadFiles(files).catch((error) => reportFailure(error, `Drop failed: ${errorMessage(error)}`, { operation: "drop-files" }));
   });
   windowTarget?.addEventListener("dragend", clearDrag);
   windowTarget?.addEventListener("paste", async (event) => {
-    if (elements.textDialog?.open || isEditableInputTarget(event.target)) return;
+    if (event.defaultPrevented || modalOpen() || isEditableInputTarget(event.target)) return;
     const files = [...(event.clipboardData?.files || [])];
     if (files.length > 0) {
       event.preventDefault();
@@ -460,14 +467,31 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     }
     const text = event.clipboardData?.getData("text/plain") || "";
     if (!text.trim()) return;
-    let kind;
-    try { kind = detectQuickInputKind(text); } catch { return; }
-    event.preventDefault();
+    let kind, preparedAttachment;
+    if (parseJsonAttachmentFile && text.trimStart().startsWith("{")) {
+      event.preventDefault();
+      const probe = importRequests.probeClipboard();
+      try {
+        ({ kind, prepared: preparedAttachment } = await parseJsonAttachmentFile({ text }, {
+          clipboard: true, signal: probe.signal, onProgress: probe.update
+        }));
+        if (probe.signal.aborted || modalOpen() || kind === "unrelated") return;
+      } catch (error) {
+        if (!probe.signal.aborted) reportFailure(error, `Paste failed: ${errorMessage(error)}`, {
+          operation: "paste-json", activityId: probe.activityId, phase: error?.workerPhase || "parse",
+          recovery: "retained-previous-view"
+        });
+        return;
+      } finally { probe.finish(); }
+    } else {
+      try { kind = detectQuickInputKind(text); } catch { return; }
+      event.preventDefault();
+    }
     const requestId = beginRequest(kind);
     const ticket = importRequest;
     const label = pastedLabel(kind);
     const details = { kind, operation: "paste-text" };
-    try { await loadText(text, { kind, label, ...requestOptions(kind, details) }); }
+    try { await loadText(preparedAttachment ? undefined : text, { kind, label, preparedAttachment, ...requestOptions(kind, details) }); }
     catch (error) {
       if (isCurrent(requestId)) reportFailure(error, `Paste failed: ${errorMessage(error)}`, details);
     } finally { ticket.finish?.(); }

@@ -13,6 +13,16 @@ const TIMING_HEADER_PATTERN =
 const TIMING_ROW_PATTERN =
   /^\s*(?:\\\S+|"[^"]+"|[A-Za-z_$/][\w$.[\]/\\-]*)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)/im;
 
+// A failed classification could have been the main design. A known AIG
+// cannot own Netlist attachments even when it fails to open.
+export function batchNeedsNetlist(entries, fileCount) {
+  return entries.length !== fileCount || entries.some(({ kind }) => kind === "netlist" || kind === "aig");
+}
+
+export function isNetlistAttachment(kind) {
+  return kind === "timing" || kind === "golden";
+}
+
 export function detectQuickInputKind(text, options = {}) {
   const preferredKind = options.preferredKind;
   if (INPUT_KINDS.has(preferredKind)) return preferredKind;
@@ -31,6 +41,7 @@ export function detectQuickInputKind(text, options = {}) {
   }
   if (TIMING_EXTENSIONS.has(extension)) return "timing";
   if (extension === ".json" || source.startsWith("{")) {
+    if (options.deferJson) return "attachment-json";
     return jsonAttachmentKind(parseJsonAttachmentText(String(text || "").replace(/^\uFEFF/, "")));
   }
   if (hasLibertyHeader(source)) return "liberty";

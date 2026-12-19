@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { queryContext, runContextQuery } from "../../tools/context_query.mjs";
@@ -207,10 +207,14 @@ test("context query limits scans to source, direct unit tests and the specified 
   });
   const read = [];
   const result = queryContext({ file: "src/app/entry.js" }, { root, readText(path, encoding) {
-    read.push(path);
+    // The checkout or TMPDIR may itself live under dc_runs or dist.
+    read.push(relative(root, path));
     return readFileSync(path, encoding);
   } });
-  assert.ok(!read.some(path => /(?:dc_runs|dist|unrelated|other\.md|hidden\.js)/.test(path)));
+  for (const path of read) {
+    assert.ok(!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep), path);
+    assert.doesNotMatch(path, /(?:dc_runs|dist|unrelated|other\.md|hidden\.js)/);
+  }
   assert.ok(result.tests.items.some(item => item.file === "tests/unit/manual.test.js" && item.evidence === "manual-map"));
   assert.ok(result.tests.items.some(item => item.file === "tests/unit/nested/manual.test.js" && item.evidence === "ast-direct-test-import"));
 });

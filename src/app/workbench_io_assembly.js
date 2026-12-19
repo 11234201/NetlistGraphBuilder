@@ -1,4 +1,5 @@
-import { comparePathSnapshot } from "./sessionState.js";
+import { comparePathSnapshot, sessionTimingDisabled } from "./sessionState.js";
+import { createSessionComparePair } from "./session_compare_pair.js";
 import { restoreSessionSelection } from "./session_view_restore.js";
 import { canPersistCanvasView } from "../ui/canvas_gesture_lifecycle.js";
 import { showSessionSaveNotice } from "../ui/session_save_notice.js";
@@ -15,13 +16,18 @@ import { prepareCompareWorkspace, buildCompareSideWorkspace, assembleCompareWork
 export function createIoAssembly({ state, services, actions, getElements, routeAction, activity, compute,
   readSource, readSelection, debugEditing, netRouting, presentation, onWorkspaceMounted,
   validateSavedPath, readAnalysisTarget, renderCompletion }) {
+  const pair = createSessionComparePair({
+    readDocument: () => state.document, readFingerprint: () => state.sourceIdentity?.fingerprint,
+    readCompare: () => state.compare, apply: options => actions.applyCompareSelection(options),
+    logProcess: (...entry) => services.logProcess(...entry), setStatus: text => services.setStatus(text)
+  });
   const refreshCompareSelection = () => {
     if (state.compare.active && state.compare.selectedName && state.compare.selectedKind) {
       actions.refreshCompareSelection();
     }
   };
   const capabilities = {
-    "input": { validateSavedPath, activity,
+    "input": { validateSavedPath, activity, restoreComparePair: pair.restore,
       restoreSelection: (saved, graph) => restoreSessionSelection(saved, {
         graph, document: state.document, sourceIdentity: state.sourceIdentity, occurrence: state.occurrenceContext,
         setSelectedNode: actions.setSelectedNode, setSelectedNet: actions.setSelectedNet, logProcess: services.logProcess
@@ -50,6 +56,7 @@ export function createIoAssembly({ state, services, actions, getElements, routeA
       return actions.restoreViewHistoryEntry({ ...entry, compare: { ...compare, showPath } }, undefined, { archive: true });
     } },
     "session-persistence": { readComparePath: () => comparePathSnapshot(state), readSingleSelection: () => readSelection(),
+      readSessionHints: () => ({ timingDisabled: sessionTimingDisabled(state), comparePair: pair.snapshot() }),
       showSaveNotice: (failure, retry) => showSessionSaveNotice(getElements().status?.ownerDocument, failure, retry),
       canPersist: () => canPersistCanvasView(getElements().canvas)
     },
@@ -82,6 +89,8 @@ export function createIoAssembly({ state, services, actions, getElements, routeA
         if (fit) actions.fitToView();
       }) };
     actions.compareSettings = { isActive:compareSettings.active, setSynchronized:compareSettings.syncViewport,
+      readResume: () => routeAction("readCompareResume", pair.read, []),
+      resume: saved => routeAction("resumeCompare", pair.open, [saved]),
       setSelectionSynchronized:compareSettings.syncSelection, setRootsSynchronized:compareSettings.syncRoots, setLayout:compareSettings.layout };
     actions.runRemoteDesign = createRemoteDesignCommands({getElements, actions, completed:renderCompletion.run,
       settings:() => ({...compareSettings,timing:services.timingDisplayController}),

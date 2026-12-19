@@ -30,7 +30,7 @@
 
 ### 工作台浏览器回归
 
-运行 `npm run test:ux` 串行检查 10 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
+运行 `npm run test:ux` 串行检查 20 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
 
 | 套件名 | 核对范围 |
 | --- | --- |
@@ -39,6 +39,11 @@
 | `inspector_list_failure`、`fanout_hub_inspection` | 列表失败恢复、扇出中继检查及定位 |
 | `session_selection`、`compare_sample_import`、`local_import_batch` | 刷新选区、示例 Compare 换侧、本地文件批量导入 |
 | `drawer_keyboard` | 抽屉键盘入口、退出、焦点归还 |
+| `keyboard_import`、`json_attachment` | 工具栏菜单命中、模态窗口粘贴隔离、附件 Worker 识别、取消与错误详情 |
+| `timing_occurrence`、`hierarchy_browsing` | 相似实例时序归属、筛选范围、输入法和键盘连续导航 |
+| `compare_body_navigation`、`pin_hierarchy_jump` | 分侧钻取和历史、过期命令、服务器批次、父实例消歧 |
+| `golden_roundtrip`、`session_recovery`、`session_compare` | 下载原件回读、恢复身份、保存失败、时序来源及可选续接对比 |
+| `status_sources` | 窄屏结果、A/B 来源、键盘复制及特殊字符 |
 
 复跑时可指定一个或多个套件，例如 `npm run test:ux -- continuous_search drawer_keyboard`。每次运行输出独立的 `dc_runs/ux-*` 目录。先看 `report.json` 的套件计数、阶段、耗时、退出码和日志路径，再看同名 `.log` 的原始堆栈与服务退出记录。失败另写 `failures.jsonl`。每个脚本独立计为一组，失败不阻止下一组执行。浏览器不可用、未完成、超时或清理失败均使命令返回非零。场景主体默认限时 120000 ms，可用正整数 `NGB_UX_TIMEOUT_MS` 调整。启动和清理有各自的超时。修改执行器时运行 `node --test tests/unit/ux_runner.test.js tests/unit/browser_test_session.test.js`。
 

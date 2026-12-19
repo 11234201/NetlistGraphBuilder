@@ -10,6 +10,7 @@ import { createWorkbenchContextController } from "../ui/workbench_context_contro
 import { createActivityIndicatorController } from "../ui/activity_indicator_controller.js";
 import { createProcessLogController } from "../ui/process_log_controller.js";
 import { createProcessLogElements } from "../ui/workbench_elements.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 export function createWorkbenchProcessLog({ activity, elements, windowTarget, setStatus, browserDownload }) {
   return createProcessLogController({
@@ -51,7 +52,9 @@ export function createWorkbenchUi({
     onTabChange: shell.setInspectorTab
   });
   const unbindAnalysis = bindAnalysisNavigation({ document, shell, inspector });
-  const context = createWorkbenchContextController({ document, windowTarget, readContext, closeLog });
+  const context = createWorkbenchContextController({ document, windowTarget, readContext, closeLog,
+    onStatusFailure: details => writeProcessLogSafely(logProcess, "warning", "navigation",
+      "Could not open status and sources", details) });
   const indicator = createActivityIndicatorController({ activity, document, windowTarget });
   const unsubscribe = subscribe(context.scheduleRefresh);
   return Object.freeze({

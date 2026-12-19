@@ -4,6 +4,10 @@ import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 
 export function pinHierarchyQuery(graph, module, target, threshold, depths = {}) {
+  if (target.kind === "module") {
+    return { viewMode: shouldUseSearchFirst(module, threshold) ? "search-first" : "whole",
+      showPath: null, coneRootNodeId: null, focusedRootNodeIds: [], activeFocusedRootNodeId: null };
+  }
   if (target.kind === "net") {
     const { coneDepth = 3, faninDepth = coneDepth, fanoutDepth = coneDepth } = depths;
     return { ...resolveModuleNavigationQuery(graph, { navigationFocus: { target, replace: true } }),
@@ -30,6 +34,10 @@ export function findPinHierarchyNodes(graph, target) {
 }
 
 export function confirmPinHierarchyWorkspace(workspace, target) {
+  if (target.kind === "module") {
+    if (workspace.graph?.moduleName !== target.moduleName) throw missingTarget(target);
+    return workspace;
+  }
   if (target.kind === "net") {
     const graph = workspace.graph;
     if (!findGraphNetEdges(graph, target.name).length && !graph.unroutedNets?.includes(target.name)) {

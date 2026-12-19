@@ -113,18 +113,17 @@ export function createSearchNavigationController({ state, elements, services, ac
     }
 
     const fullNode = findSearchTargetNode(target, state.fullGraph);
-    if ((["cell", "expression"].includes(target.kind) || (state.graph?.path && target.kind === "port")) && fullNode) {
-      const action = state.graph?.path && target.kind === "port" && !findSearchTargetNode(target, state.graph) ? "focus"
-        : resolveSearchTargetAction(target, state.graph, state.fullGraph);
+    if (["cell", "expression", "port"].includes(target.kind) && fullNode) {
+      const action = resolveSearchTargetAction(target, state.graph, state.fullGraph);
       const positioned = action === "locate" ? findSearchTargetNode(target, state.graph) : null;
       if (action === "locate" && positioned) {
-        selectLocatedNode(positioned, fullNode, target, false);
+        selectLocatedNode(positioned, fullNode, target, target.kind === "port" && !state.graph.path ? undefined : false);
         centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
         services.setStatus(`Search: ${result.kind} ${result.label}`);
         return;
       }
       if (action === "focus") revealSearchTarget(result.objectRef || services.singleViewSession.objectRefForNode(fullNode), () => {
-        const positioned = findGraphNodeById(state.graph, fullNode.id);
+        const positioned = target.kind === "port" ? findSearchTargetNode(target, state.graph) : findGraphNodeById(state.graph, fullNode.id);
         if (positioned) selectLocatedNode(positioned, fullNode, target, false);
         else services.setSelectedNode(null, false);
         if (positioned) centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);

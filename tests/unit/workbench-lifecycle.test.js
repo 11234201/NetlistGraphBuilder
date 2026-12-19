@@ -714,10 +714,46 @@ test("activating a visible port search result selects its positioned node", () =
   assert.equal(selected, "input:a");
 });
 
-test("activating an unavailable port search result preserves the current selection", () => {
+test("a hidden port is selected only after committing its Focused view", () => {
+  const port = { id: "input:a", kind: "input", ref: { name: "a" } };
+  const state = { currentModule: { name: "top" }, graph: { nodes: [], edges: [] },
+    fullGraph: { nodes: [port], edges: [] }, faninDepth: 3, fanoutDepth: 3 };
+  const selected = [];
+  let pending, status, rejected = true;
+  const controller = createSearchNavigationController({ state, elements: { searchResults: {} }, services: {
+    setSelectedNode: id => selected.push(id), setStatus: message => { status = message; },
+    singleViewSession: {
+      objectRefForNode: node => ({ kind: node.kind, localId: node.ref.name }),
+      visibleObjectKeys: () => [],
+      dispatch(command) {
+        assert.equal(command.type, "selection.reveal");
+        assert.deepEqual(command.objectRef, { kind: "input", localId: "a" });
+        return rejected ? { rejected: "capacity" } : { effects: { query: true } };
+      }
+    },
+    renderCurrentModuleGraph: callbacks => { pending = callbacks; }, setSingleTransform() {}
+  } });
+  const activate = () => controller.activateSearchResult({ moduleName: "top", kind: "port",
+    label: "a", target: { kind: "port", name: "a", direction: "input" } });
+  activate();
+  assert.match(status, /could not be added/);
+  assert.equal(pending, undefined);
+  rejected = false;
+  activate();
+  pending.onCancelled();
+  pending.onRendered(state.fullGraph);
+  activate();
+  assert.deepEqual(selected, []);
+  state.graph = { nodes: [{ ...port, x: 10, y: 20, width: 40, height: 20 }], edges: [] };
+  pending.onRendered(state.graph);
+  assert.deepEqual(selected, ["input:a"]);
+  assert.match(status, /Focused a/);
+});
+
+test("activating a port absent from the full graph preserves the current selection", () => {
   const state = {
     currentModule: { name: "top" }, graph: { nodes: [], edges: [] },
-    fullGraph: { nodes: [{ id: "input:a", kind: "input", ref: { name: "a" } }], edges: [] }
+    fullGraph: { nodes: [{ id: "input:b", kind: "input", ref: { name: "b" } }], edges: [] }
   };
   let selected = "cell:keep";
   let status = "";

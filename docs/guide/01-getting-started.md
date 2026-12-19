@@ -137,6 +137,7 @@ python3 -u tools/serve.py
   - AIG 模式三页签：`Connections`、`Analysis`、`Source`。
 - **中央主画布**：通过 `Settings → Display → Renderer` 以 `Auto`、`SVG` 或 `Canvas 2D` 显示网表，Compare 分屏展示 A/B 两侧；AIG 使用 SVG。切换渲染后端不更改网表连接，Canvas 下仍可导出 SVG。
 - **底部状态栏**：显示最新操作状态、当前布局 provider，以及带计数的 `Diagnostics` 与 `Log` 抽屉开关。
+  - 选择 `Status & sources` 可查看完整状态和当前来源。Compare 分别显示 A、B 画布已应用的来源，重名文件用 `(2)` 等后缀区分。按 `Tab` 切换只读字段，可用 `Ctrl+A`、`Ctrl+C` 复制整段，按 `Esc` 返回。窗口打开期间内容保持不变，重新打开可读取最新状态。
 
 ### 任务进度与取消
 

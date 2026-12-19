@@ -59,6 +59,25 @@ test("cross-module search computes the destination and focus before publishing a
   assert.deepEqual([...state.moduleWorkspaces.keys()], ["first"]);
 });
 
+test("changing either an occurrence root or its canonical path clears only the destination Show Path", () => {
+  for (const [rootModuleName, occurrencePath, changed] of [
+    ["A", ["u/v"], false], ["B", ["u/v"], true], ["A", ["u", "v"], true]
+  ]) {
+    const { state, services, requests, elements } = harness();
+    state.occurrenceContext = { rootModuleName: "A", occurrencePath: ["u/v"] };
+    services.singleViewSession.setShowPath({ enabled: true, starts: ["input:a"], ends: ["output:y"] });
+    const saved = state.showPath;
+    services.selectModule("first", { rootModuleName, occurrencePath });
+    const candidate = requests[0].viewCandidate;
+    assert.equal(candidate.single.showPath, changed ? null : undefined);
+    assert.equal(state.showPath, saved);
+    assert.equal(state.occurrenceContext.rootModuleName, "A");
+    candidate.commit({});
+    assert.deepEqual(state.showPath, changed ? null : saved);
+    assert.ok(elements.moduleHierarchySummary.title.includes(rootModuleName + " / " + occurrencePath.join(" / ")));
+  }
+});
+
 test("Search-first reveal leaves roots and camera intact until the candidate commits", () => {
   const { state, services, requests } = harness();
   const node = { kind: "cell", id: "cell:u", ref: { instance: "u" } };

@@ -4,6 +4,7 @@ import { createAppState } from "../../src/app/appState.js";
 import { createGoldenController } from "../../src/app/golden_controller.js";
 import { createDebugEditing } from "../../src/app/debug_editing.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 
 function fixture(debug = false) {
@@ -100,4 +101,47 @@ test("Debug Golden cannot export a hidden Single workspace while Compare is acti
   controller.saveLayoutGolden(false, { diagnostics: true });
   assert.equal(downloads.length, 0);
   assert.equal(log.size, 0);
+});
+
+test("Search-first capture and Debug Golden roundtrip without geometry, SVG waits for a visible view", () => {
+  const { controller, state, statuses, log } = fixture(true);
+  state.viewMode = "search-first";
+  Object.assign(state.graph, { nodes: [], view: { mode: state.viewMode } });
+  for (const diagnostics of [false, true]) {
+    const captured = controller.saveLayoutGolden(true, { diagnostics });
+    const restored = getLayoutGoldenState(captured.text);
+    assert.equal(restored.display.viewMode, "search-first");
+    assert.equal(restored.nodePositions.size, 0);
+    assert.equal(restored.moduleName, "top");
+    for (const viewMode of ["whole", "focused", null]) {
+      const invalid = JSON.parse(captured.text);
+      invalid.layoutOptions.display.viewMode = viewMode;
+      assert.throws(() => getLayoutGoldenState(invalid), /does not contain layout nodes/);
+    }
+  }
+  assert.throws(() => controller.exportCurrentSvg(null, true), { code: "WORKSPACE_UNAVAILABLE", message: /Focused/ });
+  controller.exportCurrentSvg();
+  assert.match(statuses.pop(), /Search-first/);
+  assert.equal(log.size, 0, "a remote rejection is logged by the command owner");
+});
+
+test("cancelled definition loads never clear an active occurrence, including legacy Golden files", async () => {
+  const { state, services } = fixture();
+  const occurrence = { rootModuleName: "parent", occurrencePath: ["u"] };
+  state.occurrenceContext = occurrence;
+  state.design = { modules: [state.currentModule] };
+  let pending;
+  services.renderCurrentModuleGraph = options => { pending = options; };
+  services.selectModule = () => assert.fail("must not navigate before commit");
+  const controller = createGoldenController({ state, elements: {}, services, activity: {} });
+  for (const version of [1, 3, 4, 5]) {
+    const imported = getLayoutGoldenState({ kind: "netlist-layout-golden", version,
+      moduleName: "top", nodes: [{ id: "cell:u", x: 10, y: 22 }] });
+    const result = controller.loadLayoutGoldenImpl(imported, "definition.json");
+    assert.equal(pending.viewCandidate.single.occurrencePath, null);
+    assert.equal(pending.viewCandidate.single.occurrenceRootModuleName, null);
+    pending.onCancelled();
+    await assert.rejects(result, { name: "AbortError" });
+    assert.equal(state.occurrenceContext, occurrence);
+  }
 });

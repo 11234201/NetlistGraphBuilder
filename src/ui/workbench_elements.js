@@ -44,6 +44,7 @@ export function createWorkbenchElements(document) {
     moduleForwardButton: document.querySelector("#moduleForwardButton"),
     layoutProviderSelect: document.querySelector("#layoutProviderSelect"),
     compareButton: document.querySelector("#compareButton"),
+    resumeCompareButton: document.querySelector("#resumeCompareButton"),
     comparePanel: document.querySelector("#comparePanel"),
     leftModuleSelect: document.querySelector("#leftModuleSelect"),
     rightModuleSelect: document.querySelector("#rightModuleSelect"),

@@ -167,7 +167,8 @@ test("remote Compare opens the projected high half and selection get retains the
       view.selected = compareSelectionId(full, view.selectedRef);
     } });
   const execute = createNavigationCommands({ read: () => view, renderCompletion: createRemoteRenderCompletion(),
-    domainWorkbench: { navigation: { read: () => null } }, actions: { activateSearchResult: navigation.handle },
+    domainWorkbench: { navigation: { read: () => null } },
+    actions: { activateSearchResult: navigation.handle, acceptsCompareSearch: searchScope.accepts },
     search: query => searchDesignIndex(index, query, 24, searchScope.readSearchGraph) });
   const run = (name, ...args) => execute({ name, args, opts: { side: "B" } });
   const hit = (await run("search find", "y")).find(row => row.kind === "port" && row.side === "B");

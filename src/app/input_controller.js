@@ -1,7 +1,7 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
-import { prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
+import { isBuiltInSample, prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
 import { sampleNetlist } from "./sampleNetlist.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
@@ -20,7 +20,7 @@ import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInputController({ state, elements, services, activity, readPair, restoreComparePath, restoreSelection,
-  validateSavedPath, compareSideActions = null }) {
+  validateSavedPath, restoreComparePair, compareSideActions = null }) {
   async function initializeApplication(session) {
     const request = services.importRequests.begin({ operation: "import.startup", title: "Opening workspace" });
     let restoringSession = false;
@@ -42,6 +42,7 @@ export function createInputController({ state, elements, services, activity, rea
         openingSample = !session && startupSource === sampleNetlist;
         await loadDesign(startupSource, startupLabel, session, { archiveRestore: Boolean(session), signal: request.signal });
         restoringSession = false;
+        if (request.isCurrent() && session?.comparePair && !session.comparePathView) restoreComparePair?.(session);
         if (session?.comparePathView && !session.pathSourceUnverified && request.isCurrent() && session.sourceIdentity?.fingerprint === state.sourceIdentity?.fingerprint) await restoreComparePath?.(session.comparePathView);
         return;
       }
@@ -227,8 +228,12 @@ export function createInputController({ state, elements, services, activity, rea
         const firstModule = (canAppend && remapModule(design.modules, prevCurrentSnapshot))
           || restoredModule
           || design.modules[0];
+        const reloadTiming = archiveRestore && restore?.timingDisabled && !timing &&
+          nextSourceFiles.length === 1 && isBuiltInSample(nextSourceFiles[0]);
+        const reloadHint = "Reload your Timing report. Sample timing is off.";
         const readyMessage = timing
           ? `Loaded ${effectiveLabel}: ${design.modules.length} module(s), timing: ${timing.instanceCount} instance(s)`
+          : reloadTiming ? reloadHint
           : `Loaded ${effectiveLabel}: ${design.modules.length} module(s)`;
         if (restore?.showPath) {
           try { validateSavedPath?.(restore.showPath, firstModule, restore.occurrenceContext, undefined, undefined, documentEnvelope); }
@@ -285,6 +290,10 @@ export function createInputController({ state, elements, services, activity, rea
           signal, viewCandidate,
           readyMessage,
           onRendered: (graph) => {
+            if (reloadTiming) emitImportLog("warning", "persistence", reloadHint, {
+              operation: "session.restore", code: "session.timing-reload-required", recovery: "restored-without-timing",
+              documentId: documentEnvelope.documentId, documentRevision: documentEnvelope.sourceRevision, moduleName: firstModule.name
+            });
             if (archiveRestore && restore?.selectedObjectRef) restoreSelection?.(restore, graph);
             services.recordViewHistory({ label: "Open document" });
             restore?.onRendered?.(graph);

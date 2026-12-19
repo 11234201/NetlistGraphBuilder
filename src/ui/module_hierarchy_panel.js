@@ -1,13 +1,81 @@
 import { escapeAttr, escapeHtml } from "./html.js";
 
 export function renderModuleHierarchyPanel(roots, currentModuleName, options = {}) {
-  if (!roots?.length) return `<div class="module-hierarchy-empty">${escapeHtml(options.emptyMessage || "No modules")}</div>`;
-  const truncated = roots.truncated
-    ? '<div class="module-hierarchy-truncated">Hierarchy truncated at the configured display limit.</div>'
-    : "";
+  const scope = roots?.truncated ? "Hierarchy truncated. Only listed instances are included."
+    : options.unloaded ? "Only loaded instances are included. Expand branches to see more." : "";
+  const notice = scope ? `<div class="module-hierarchy-truncated">${scope}
+    <button type="button" class="module-hierarchy-load" data-hierarchy-search${options.query?.trim() ? "" : " hidden"}>Search design</button></div>` : "";
+  if (!roots?.length) return `<div class="module-hierarchy-empty">${escapeHtml(options.emptyMessage || "No modules")}</div>${notice}`;
   const { pair, currentOccurrenceContext } = options;
   const toolbar = pair ? renderPair(pair) : "";
-  return `${toolbar}<ul class="module-hierarchy-tree">${roots.map(node => renderNode(node, currentModuleName, currentOccurrenceContext, pair)).join("")}</ul>${truncated}`;
+  return `${toolbar}${notice}<ul class="module-hierarchy-tree">${roots.map(node => renderNode(node, currentModuleName, currentOccurrenceContext, pair)).join("")}</ul>`;
+}
+
+export function hasUnloadedInstances(nodes) {
+  return nodes.some(({providerChildren: state, children}) =>
+    state?.canLoad || state?.hasMore || state?.loading || hasUnloadedInstances(children));
+}
+
+// The local tree is immutable and already bounded. Keep its buttons mounted
+// across input and sibling navigation so focus and scroll anchors survive.
+export function mountLocalHierarchy(container, roots) {
+  container.innerHTML = renderModuleHierarchyPanel(roots, null) +
+    '<div class="module-hierarchy-empty" hidden>No matching module or instance</div>';
+  const search = container.querySelector("[data-hierarchy-search]");
+  const empty = container.querySelector(".module-hierarchy-empty");
+  const buttons = container.querySelectorAll("[data-module-hierarchy-name]");
+  const rows = [];
+  const groups = new Map();
+  function bind(node) {
+    const button = buttons[rows.length];
+    const row = {node, button, item:button.parentElement, labels:searchLabels(node)};
+    const parent = row.item.parentElement;
+    if (parent.classList.contains("hierarchy-leaves")) {
+      if (!groups.has(parent)) groups.set(parent, {count:0, last:null});
+      row.group = groups.get(parent);
+    }
+    rows.push(row);
+    row.children = node.children.map(bind);
+    return row;
+  }
+  const tree = roots.map(bind);
+  let lastQuery, selection;
+  function filter(row, query, parentMatches) {
+    const matches = parentMatches || row.labels.some(label => label.includes(query));
+    let visible = matches;
+    for (const child of row.children) if (filter(child, query, matches)) visible = true;
+    if (row.item.hidden === visible) row.item.hidden = !visible;
+    if (row.group && visible) row.group.count++;
+    return visible;
+  }
+  return { roots, update(query, moduleName, context) {
+    const normalized = query.trim().toLocaleLowerCase();
+    if (normalized !== lastQuery) {
+      let any = false;
+      for (const row of tree) if (filter(row, normalized, !normalized)) any = true;
+      for (const [list, group] of groups) {
+        if (group.last !== group.count) {
+          list.parentElement.hidden = !group.count;
+          list.style.setProperty("--visible-leaves", group.count);
+          group.last = group.count;
+        }
+        group.count = 0;
+      }
+      empty.hidden = any;
+      if (search) search.hidden = !normalized;
+      lastQuery = normalized;
+    }
+    const key = JSON.stringify([moduleName, context?.rootModuleName, context?.occurrencePath]);
+    if (selection === key) return;
+    for (const {node, button} of rows) {
+      const current = node.moduleName === moduleName && matchesOccurrence(node, context);
+      if (current === button.hasAttribute("aria-current")) continue;
+      button.classList.toggle("is-current", current);
+      if (current) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    selection = key;
+  } };
 }
 
 function renderPair(pair) {
@@ -29,6 +97,20 @@ export function filterModuleHierarchy(roots, query) {
 
 export function getModuleHierarchyTarget(event) {
   return event.target.closest?.("[data-module-hierarchy-name]")?.dataset.moduleHierarchyName || null;
+}
+
+// Keep leaf buttons in native Tab order. Only the nearby groups need text
+// layout and paint. Mixed-depth lists and provider controls have variable heights.
+const LEAVES_PER_GROUP = 32;
+function renderChildren(nodes, render) {
+  if (nodes.length < 2 * LEAVES_PER_GROUP || nodes.some(node =>
+    node.providerChildren || node.children.length || node.truncated)) return nodes.map(render).join("");
+  const groups = [];
+  for (let i = 0; i < nodes.length; i += LEAVES_PER_GROUP) {
+    const buttons = nodes.slice(i, i + LEAVES_PER_GROUP).map(render).join("");
+    groups.push(`<li role="presentation"><ul role="presentation" class="hierarchy-leaves">${buttons}</ul></li>`);
+  }
+  return groups.join("");
 }
 
 function renderNode(node, currentModuleName, currentOccurrenceContext, pair) {
@@ -54,7 +136,7 @@ function renderNode(node, currentModuleName, currentOccurrenceContext, pair) {
     }).join("") : "";
   const row = picks ? `<div class="hierarchy-instance">${button}${picks}</div>` : button;
   const children = node.children.length
-    ? `<ul>${node.children.map(child => renderNode(child, currentModuleName, currentOccurrenceContext, pair)).join("")}</ul>`
+    ? `<ul>${renderChildren(node.children, child => renderNode(child, currentModuleName, currentOccurrenceContext, pair))}</ul>`
     : "";
   const truncated = node.truncated
     ? '<span class="module-hierarchy-truncated">More instances omitted</span>'
@@ -81,13 +163,18 @@ function matchesOccurrence(node, context) {
     path.length === nodePath.length && path.every((segment, index) => segment === nodePath[index]);
 }
 
+function searchLabels(node) {
+  return [node.moduleName, node.moduleLabel, node.instanceName, node.instanceLabel]
+    .map(value => String(value || "").toLocaleLowerCase());
+}
+
 function filterNode(node, query) {
-  const matchesSelf = [node.moduleName, node.moduleLabel, node.instanceName, node.instanceLabel]
-    .some((value) => String(value || "").toLocaleLowerCase().includes(query));
+  const matchesSelf = searchLabels(node).some(label => label.includes(query));
+  if (matchesSelf) return node;
   const matchingChildren = node.children.map((child) => filterNode(child, query)).filter(Boolean);
-  if (!matchesSelf && matchingChildren.length === 0) return null;
+  if (matchingChildren.length === 0) return null;
   return Object.freeze({
     ...node,
-    children: matchesSelf ? node.children : Object.freeze(matchingChildren)
+    children: Object.freeze(matchingChildren)
   });
 }

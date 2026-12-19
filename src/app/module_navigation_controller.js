@@ -5,6 +5,12 @@ import { saveModuleWorkspace, restoreModuleWorkspace } from "./appState.js";
 import { fitViewport } from "./view_query_candidate.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { providerNavigationModule } from "./provider_navigation.js";
+import { sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
+
+function changedOccurrence(before, after) {
+  return before?.rootModuleName !== after?.rootModuleName ||
+    !sameOccurrencePath(before?.occurrencePath || [], after?.occurrencePath || []);
+}
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -50,8 +56,9 @@ export function createModuleNavigationController({ state, elements, services, ac
       ? `${moduleLabel} @ ${occurrencePath.join(" / ")}`
       : moduleLabel;
     elements.moduleHierarchyCurrent.textContent = label;
+    const location = occurrencePath.length ? [state.occurrenceContext.rootModuleName, ...occurrencePath].join(" / ") : "";
     elements.moduleHierarchySummary.title = state.currentModule
-      ? `Browse module hierarchy (current: ${label})`
+      ? `Browse module hierarchy (current: ${location ? moduleLabel + " @ " + location : label})`
       : "Browse module hierarchy";
     elements.moduleHierarchyMenu.hidden = state.compare.active;
     if (state.compare.active) elements.moduleHierarchyMenu.open = false;
@@ -110,7 +117,7 @@ export function createModuleNavigationController({ state, elements, services, ac
       if (switchingModule && !hasExplicitOccurrencePath) state.occurrenceContext = null;
       if (switchingModule) writeProcessLogSafely(services.logProcess, "info", "navigation", `Opened module ${module.displayName}`, { moduleName: module.name });
       const restoredWorkspace = switchingModule && restoreModuleWorkspace(state, module.name, (value) => services.singleViewSession.importNavigation(value));
-      const previousOccurrence = state.occurrenceContext?.occurrencePath || [];
+      const previousOccurrence = state.occurrenceContext;
       if (hasExplicitOccurrencePath) {
         state.occurrenceContext = options.occurrencePath.length
           ? {
@@ -121,7 +128,7 @@ export function createModuleNavigationController({ state, elements, services, ac
       }
       if (hasExplicitOccurrencePath) {
         services.singleViewSession.importNavigation({
-          ...(JSON.stringify(previousOccurrence) !== JSON.stringify(options.occurrencePath) ? { showPath: null } : {}),
+          ...(changedOccurrence(previousOccurrence, state.occurrenceContext) ? { showPath: null } : {}),
           focusedRootNodeIds: state.focusedRootNodeIds, activeFocusedRootNodeId: state.activeFocusedRootNodeId
         });
       }
@@ -161,7 +168,7 @@ function moduleViewInput(state, module, options, defaultViewMode) {
   const next = Array.isArray(occurrencePath)
     ? occurrencePath.length ? { occurrencePath, rootModuleName: rootModuleName || previous?.rootModuleName || module.name } : null
     : previous;
-  const moved = JSON.stringify(previous?.occurrencePath || []) !== JSON.stringify(next?.occurrencePath || []);
+  const moved = changedOccurrence(previous, next);
   return {
     module, ...restored, occurrenceRootModuleName: next?.rootModuleName || null,
     occurrencePath: next?.occurrencePath || null, legacyJoinPlacement: false,

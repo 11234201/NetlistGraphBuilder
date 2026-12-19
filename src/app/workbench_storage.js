@@ -17,7 +17,7 @@ export function restoreWorkbenchStorage({ windowTarget, logProcess, setCellConfi
   setCellConfig(cellConfig.value);
   const session = loadSessionStateResult();
   if (!session.ok) report(session.error, "load-session", "Stored session could not be restored");
-  if (session.previous) onPreviousSession?.(session.previous, session.unsavedName);
+  if (session.unsavedName !== undefined) onPreviousSession?.(session.previous, session.unsavedName);
 
   windowTarget.addEventListener("beforeunload", () => {
     let result, snapshot;

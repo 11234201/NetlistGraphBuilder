@@ -81,7 +81,11 @@ export function parseLayoutGolden(value) {
   if (typeof golden.moduleName !== "string" || golden.moduleName.length === 0) {
     throw new Error("Golden moduleName is missing");
   }
-  if (!Array.isArray(golden.nodes) || (golden.nodes.length === 0 && !(version >= 4 && golden.layoutOptions?.display?.showPath?.enabled))) {
+  const display = golden.layoutOptions?.display;
+  // An indexed view has no geometry until the user chooses a focus or Whole.
+  const acceptsEmpty = (version >= 4 && display?.showPath?.enabled) ||
+    (version === 5 && display?.viewMode === "search-first");
+  if (!Array.isArray(golden.nodes) || (!golden.nodes.length && !acceptsEmpty)) {
     throw new Error("Golden does not contain layout nodes");
   }
   return golden;
@@ -157,9 +161,8 @@ export function getLayoutGoldenState(value) {
     timingBadgePositions: cloneStringRecord(layoutOptions.timingBadgePositions),
     display: {
       ...(golden.version >= 5 && isRecord(display.presentationPolicy) ? { presentationPolicy: display.presentationPolicy } : {}),
-      ...(golden.version >= 4 ? { showPath: normalizeShowPath(display.showPath), occurrenceContext: typeof display.occurrenceContext?.rootModuleName === "string" &&
-        Array.isArray(display.occurrenceContext.occurrencePath) && display.occurrenceContext.occurrencePath.every((part) => typeof part === "string")
-        ? { rootModuleName: display.occurrenceContext.rootModuleName, occurrencePath: [...display.occurrenceContext.occurrencePath] } : null } : {}),
+      ...(golden.version >= 4 ? { showPath: normalizeShowPath(display.showPath),
+        occurrenceContext: readGoldenOccurrence(display.occurrenceContext) } : {}),
       viewMode: normalizeViewMode(display.viewMode),
       coneRootNodeId: typeof display.coneRootNodeId === "string" ? display.coneRootNodeId : null,
       focusedRootNodeIds,
@@ -177,6 +180,16 @@ export function getLayoutGoldenState(value) {
         : null
     }
   };
+}
+
+function readGoldenOccurrence(value) {
+  if (value == null) return null;
+  const { rootModuleName, occurrencePath } = value;
+  if (typeof rootModuleName !== "string" || !rootModuleName || !Array.isArray(occurrencePath) ||
+      occurrencePath.some(part => typeof part !== "string" || !part)) {
+    throw Object.assign(new Error("Invalid Golden occurrence path"), { code: "INVALID_GOLDEN_OCCURRENCE" });
+  }
+  return { rootModuleName, occurrencePath: [...occurrencePath] };
 }
 
 function normalizeRootIds(value, legacyRootNodeId = null) {

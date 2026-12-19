@@ -321,6 +321,12 @@ function findWorkerRequests(ast) {
 
   function resolvesWorker(node, scope) {
     if (node?.type === "Identifier") return resolveBinding(node.name, scope) === true;
+    if (node?.type === "ConditionalExpression") {
+      // Either reachable branch can start a Worker. Resolve nested aliases
+      // at the expression's lexical scope, including direct new (a ? B : C).
+      if (node.test.type === "Literal") return resolvesWorker(node.test.value ? node.consequent : node.alternate, scope);
+      return resolvesWorker(node.consequent, scope) || resolvesWorker(node.alternate, scope);
+    }
     if (node?.type !== "MemberExpression" || !isGlobal(node.object, scope)) return false;
     const property = node.computed ? literalString(node.property) : node.property?.name;
     return ["Worker", "SharedWorker"].includes(property);

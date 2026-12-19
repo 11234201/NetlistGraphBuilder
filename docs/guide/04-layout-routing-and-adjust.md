@@ -116,11 +116,14 @@ SVG 和 Golden 使用开始导出时已生效的视图。生成期间切换模�
 
 Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、接点或跨线装饰、标签、时序徽标与 CSS 样式，离线可用。导出使用当前 `Connections`、`Gate symbols` 和时序显示策略；即使当前使用 Canvas，也导出完整矢量 SVG，包含负坐标内容，不受当前窗口、平移或缩放裁剪。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
 
+在只建立了索引的 Search-first 视图中，`Export SVG` 暂不可用。先从搜索结果打开 Focused 局部图，或打开 Whole 整图，再导出 SVG。此时仍可直接保存 Golden v5，加载后回到 Search-first。
+
 ### Layout Golden 保存与加载
 
 - **`File → Save Golden`**：将当前 Single 模块身份、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸、布局策略、实例覆盖、不布线 net 等恢复数据保存为 Golden JSON（Compare 中不可用）。普通保存不附带导线路径、质量分析、布局差异或 SVG 快照。
 - **`File → Save Golden diagnostics`**：仅在 URL 显式启用 `?debug=1` 后显示，额外保存导线几何 `edges`、完整 `diff`（包含质量比较）及 `svgSnapshot`，用于排障和开发比较；无需开启 Adjust。普通 `Save Golden` 即使在 Debug 页面也保持精简。独立 SVG 文件仍由 `Export SVG` 导出。
 - **`File → Load Golden…`**：先载入对应网表后再加载 Golden JSON（在 Compare 中加载会退出对比并恢复对应的 Single 工作区）。
+- **模块与实例**　保存模块定义后，即使正在查看同名实例，加载时也会回到定义。保存实例时会记录顶层模块与逐段实例路径。即使树中只显示了部分实例，工作台也会在当前网表中逐段核对路径。找不到唯一对应实例时，加载失败并保留原视图。
 - **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。普通和诊断保存都明确记录当前布局策略的实际 topPadding，包括 0，并沿用现有版本；两者均不保存相机，加载后 Fit。加载继续支持 v1～v5，包括带旧诊断字段的完整存档；两类文件均按当前网表重新计算连接，不回放保存的导线路径。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
 - **旧布局迁移**：旧版总线抽头/汇合点的坐标可能被跳过，其余兼容坐标继续使用。来自旧 Simple 等布局的坐标也要通过当前引擎与布线规则校验；若旧坐标无法合法布线、当前自动布局通过校验，则恢复自动布局并保留实例语义覆盖，`Log` 给出 `golden.geometry-reset`。自动布局同样无效时恢复失败。迁移坐标或跳过旧显示节点可见 `golden.projection-migrated`，不保证旧折线坐标原样重现。
 
@@ -137,12 +140,17 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 | `Cell Config` 类型定义 | `localStorage` | 保留 | 保留 | 跨网表生效，可 JSON 导入导出 |
 | 工作台界面偏好（面板开关、宽度、最近页签） | `localStorage` | 保留 | 保留 | 按浏览器与站点地址（含端口）保存 |
 | Liberty `.lib` 库 | 页面内存 | **需重新加载** | 清除 | 不写入 `sessionStorage` 或 Golden |
+| 用户加载的 Timing 报告（含 A、B 侧覆盖） | 页面内存 | **需重新加载** | 清除 | 替换示例时序后刷新，状态栏提示重载报告，示例值保持关闭 |
 
 刷新通常先恢复 Single 画布；重新进入 Compare 时继续使用保存的 Compare 连接模式。需要跨标签页或跨机器保留手工位置、尺寸与实例覆盖时，使用 `Save Golden` 导出文件。
+
+如果刷新前正在对比同一本地网表中的两个模块或实例，打开 `File → Resume Compare` 可继续上次生效的 A/B 配对。菜单会列出两侧目标，长名称可悬停查看。未点 `Apply` 的选择、Compare 选区、Focused 根和视口不会恢复。请按需重新加载 Timing 报告和 Liberty 库。此入口不适用于 Live、快照对比或独立恢复的 Show Path。若配对失效，继续使用 Single，原因可在 Log 查看。
 
 刷新后，Single 会在原视口恢复选中的单元、端口、引脚、线网或总线位段。若原对象已不在当前视图中，画布保留原视口并清空选区。可在 Log 查看 `Saved selection could not be restored` 警告。
 
 **状态栏出现 Unsaved 时，请先保留当前标签页和原始网表。** 可点击 `Retry save` 重试，保存成功后提示消失。如果刷新时浏览器仍有上次成功的副本和本次失败标记，工作台会列出存档名称。选择 `Restore older copy` 打开旧副本，或选择 `Start empty` 后自行打开原文件。即使新旧文件同名，旧副本也可能缺少最新修改。若浏览器连失败标记都无法写入，状态栏会提示刷新可能打开旧设计。
+
+如果首次保存失败，浏览器仅保留了失败标记，刷新时会显示 `No saved copy is available`。选择 `Start empty`，再从原始文件打开设计。
 
 新会话同样明确保存实际 topPadding，避免旧工作区的 160/800 在刷新后被新默认 0 覆盖。新设计替换后的会话保存 0；追加、Reset 或 Focused/Compare 操作后保存仍在使用的值。旧留白兼容不改变 Debug 门禁，也不授予编辑能力。
 

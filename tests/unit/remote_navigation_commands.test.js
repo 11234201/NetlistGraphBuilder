@@ -12,8 +12,38 @@ import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_pro
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createNavigationCommands } from "../../src/app/remote_navigation_commands.js";
 import { createLayoutCommands } from "../../src/app/remote_layout_commands.js";
+import { buildModuleHierarchy } from "../../src/domains/netlist/module_hierarchy.js";
 
 const busSource = "module top(input [7:0] a, output [3:0] hi,lo); assign hi=a[7:4]; assign lo=a[3:0]; endmodule";
+
+test("hierarchy enter requires an explicit parent under truncation and exits Compare only on success", async () => {
+  const design = parseVerilog(`module top(); mid first(); mid last(); endmodule
+    module mid(); leaf g(); endmodule module leaf(); endmodule`);
+  const full = { nodes: [{ id: "cell:g", kind: "cell", referencedModuleName: "leaf", ref: { instance: "g" } }], edges: [] };
+  for (const compare of [false, true]) {
+    const calls = [];
+    const view = { full, graph: full, moduleName: "mid", compare, side: compare ? "left" : null };
+    const tree = buildModuleHierarchy(design, { maximumNodes: 3 });
+    assert.ok(tree.truncated);
+    const execute = createNavigationCommands({
+      read: () => view, hierarchy: () => tree, domainWorkbench: { navigation: { read: () => null } },
+      renderCompletion: createRemoteRenderCompletion(), actions: {
+        exitCompareView: options => calls.push(["exit", options]), selectModule: (...args) => calls.push(args)
+      }
+    });
+    const enter = () => execute({ name: "hierarchy enter", args: ["g"], opts: compare ? { side: "A" } : {} });
+    for (const occurrence of [null, { rootModuleName: "mid", occurrencePath: [] }]) {
+      view.occurrence = occurrence;
+      await assert.rejects(enter(), { code: "OCCURRENCE_REQUIRED", candidates: [JSON.stringify(["top", "first"])] });
+    }
+    assert.deepEqual(calls, []);
+    view.occurrence = { rootModuleName: "top", occurrencePath: ["first"] };
+    const target = await enter();
+    assert.deepEqual(target.occurrencePath, ["first", "g"]);
+    if (compare) assert.deepEqual(calls.shift(), ["exit", { deferSingleRender: true }]);
+    assert.deepEqual(calls, [["leaf", { rootModuleName: "top", occurrencePath: ["first", "g"] }]]);
+  }
+});
 
 test("remote hierarchy enter rejects an explicit blackbox implementation before navigation", async () => {
   const node = { id: "cell:macro", kind: "cell", referencedModuleName: "iface", ref: { instance: "macro", blackbox: true } };

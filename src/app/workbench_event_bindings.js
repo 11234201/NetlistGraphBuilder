@@ -1,4 +1,5 @@
 import { createSearchControls } from "../ui/searchControls.js";
+import { bindCompareResume } from "../ui/compare_module_options.js";
 
 export function bindWorkbenchEvents({ elements, commands, compare, search, windowTarget, refreshViewport }) {
   const {
@@ -20,6 +21,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.moduleBackButton.addEventListener("click", () => navigateViewHistory(-1));
   elements.moduleForwardButton.addEventListener("click", () => navigateViewHistory(1));
   elements.layoutProviderSelect.addEventListener("change", handleLayoutProviderChange);
+  bindCompareResume(elements.resumeCompareButton, compare);
   elements.compareButton.addEventListener("click", () => {
     if (compare.isActive()) exitCompareView();
     else enterCompareView({ interactive: true });

@@ -16,6 +16,7 @@
           <div class="toolbar-menu-popover">
             <label class="menu-action open-design-action" tabindex="0"><input id="fileInput" type="file" multiple accept=".v,.sv,.dot,.blif,.level,.txt,.csv,.tsv,.timing,.sta,.log,.rpt,.json,text/plain">Open design… <span class="help-text">Verilog / AIG</span></label>
             <button id="serverFiles" class="menu-action" type="button" hidden>Open from server…</button>
+            <button id="resumeCompareButton" class="menu-action" type="button" hidden>Resume Compare</button>
             <div class="file-import-groups">
               <div class="file-import-group" role="group" aria-labelledby="netlistFilesHeading">
                 <span class="menu-heading" id="netlistFilesHeading">Netlist + Timing</span>
@@ -43,6 +44,7 @@
             </div>
             <span class="menu-heading">Export & snapshots</span>
             <button id="exportSvgButton" class="menu-action" type="button" title="Export the current Single view">Export SVG</button>
+            <p id="searchFirstSvgHint" class="menu-note" hidden>Search-first has no drawing. Open a Focused or Whole view to export SVG.</p>
             <div id="compareSvgGuide" role="group" aria-label="Compare SVG" hidden>
               <p id="compareSvgHint" class="menu-note"></p>
               <button id="openLeftPathForSvg" class="menu-action" type="button" aria-describedby="compareSvgHint">Show Path for A…</button>
@@ -254,12 +256,24 @@
       </section>
       <footer class="status-bar">
         <span id="statusBar" role="status">Ready</span><span id="activityStatus" hidden></span><span id="providerStatus" class="context-note"></span>
+        <button id="statusSourcesButton" type="button" aria-haspopup="dialog" aria-controls="statusSourcesDialog" title="Read and copy the complete status and current sources">Status &amp; sources</button>
         <button id="toggleDiagnosticsButton" type="button" aria-controls="diagnosticsDrawer" aria-expanded="false">Diagnostics <span id="diagnosticsCount">0</span></button>
         <button id="toggleProcessLogButton" type="button" aria-controls="processLogDrawer" aria-expanded="false">Log <span id="processLogCount">0</span></button>
         <div id="sessionSaveNotice" hidden><span role="status"></span> <button type="button">Retry save</button></div>
       </footer>
     </main>
     <p id="narrowWindowNotice" hidden>Widen this window for the full workbench.</p>
+    <dialog id="statusSourcesDialog" class="text-input-dialog help-dialog" aria-labelledby="statusSourcesTitle">
+      <form method="dialog" class="text-input-form">
+        <header><h2 id="statusSourcesTitle">Status &amp; sources</h2></header>
+        <div class="status-fields">
+          <label>Latest status<textarea id="statusResultText" rows="4" readonly autofocus></textarea></label>
+          <label><span id="statusSourceLabel">Source</span><textarea id="statusSourceText" rows="3" readonly></textarea></label>
+          <label id="statusSourceB" hidden>B · Applied source<textarea id="statusSourceBText" rows="3" readonly></textarea></label>
+        </div>
+        <footer><span>Select text in any field to copy it.</span><button class="dialog-button" type="submit">Close</button></footer>
+      </form>
+    </dialog>
     <dialog id="helpDialog" class="text-input-dialog help-dialog" aria-labelledby="helpTitle"><header class="panel-title"><h2 id="helpTitle">Read, trace, compare</h2><button id="closeHelpButton" class="square-button" type="button" aria-label="Close help">×</button></header><div class="help-content"><p>Open or paste Verilog or AIG (ABC DOT / two-input BLIF) from File. Drag files onto the workbench, or paste outside a text field. A Verilog design can include a Timing report. An AIG can include a Level file. Select the design alone or together with its report.</p><dl><dt>/</dt><dd>Search cells, nets, ports and modules</dd><dt>F</dt><dd>Zoom to selection; a cell outside the current graph opens a Focused neighborhood</dd><dt>Ctrl+Z / Alt+Left</dt><dd>Previous view operation</dd><dt>Ctrl+Shift+Z / Ctrl+Y / Alt+Right</dt><dd>Next view operation</dd><dt>Escape</dt><dd>Close one dialog, menu, search result list or drawer at a time. With none open, cancel the pending view change or export</dd></dl><p><strong>Add to Focused</strong> keeps existing roots. <strong>Replace roots</strong> starts a neighborhood around the selection. Fanin/Fanout depth 0 disables that direction.</p><p>Drag empty canvas to pan; use the wheel to zoom. Double-click a module instance to enter it. Connections can cross to an explicitly identified parent occurrence.</p><p>Compare uses A/B identities in either split direction. Whole and Reset affect both views; depths are shared. Use the Show Path report to export one Compare side. Save Golden records the Single view. Loading Golden returns to Single.</p>
       <h3>Compare legend</h3>
       <dl class="compare-legend">
@@ -276,7 +290,7 @@
         <div id="sessionRecoveryDetails" class="help-content">
           <p id="sessionUnsavedName"></p>
           <p id="sessionPreviousName"></p>
-          <p>Restore the older copy or start with an empty workspace and open your original files.</p>
+          <p id="sessionRecoveryHint"></p>
         </div>
         <footer>
           <button class="dialog-button" value="empty">Start empty</button>

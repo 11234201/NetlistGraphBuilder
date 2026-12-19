@@ -69,6 +69,34 @@ test("worker analysis respects hoisting, var scope, branch flow and global-objec
   assert.deepEqual(graph.get("main.js").map((edge) => edge.target), ["a.js", "a.js"]);
 });
 
+test("conditional Worker constructors preserve dependencies through aliases, nesting and ordinary-class branches", () => {
+  const source = [
+    "const W = useShared ? SharedWorker : Worker;",
+    "new W('/src/app/worker.js');",
+    "class Local {}",
+    "let Either; Either = flag ? Local : other ? window.Worker : Local;",
+    "new Either(new URL('../app/worker.js', import.meta.url));",
+    "new (flag ? globalThis.SharedWorker : Local)('/src/app/worker.js');",
+    "function shadow(Worker, SharedWorker) { const C = flag ? Worker : SharedWorker; new C(path); }",
+    "new (false ? Worker : Local)(new URL('./image.png', import.meta.url));"
+  ].join("\n");
+  const { graph, diagnostics } = buildModuleGraph(new Map([
+    ["layout/entry.js", source], ["app/worker.js", "import '../layout/entry.js';"]
+  ]));
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(graph.get("layout/entry.js").map(edge => edge.line), [2, 5, 6]);
+  assert.equal(findBoundaryViolations(graph).length, 3);
+  assert.deepEqual(findModuleCycles(graph)[0], ["app/worker.js", "layout/entry.js", "app/worker.js"]);
+});
+
+test("conditional Worker aliases report opaque and missing entry points with locations", () => {
+  const source = "const W = useShared ? SharedWorker : Worker;\nnew W('/src/missing.js');\nnew W(path);";
+  const { diagnostics } = buildModuleGraph(new Map([["entry.js", source]]));
+  assert.equal(diagnostics.length, 2);
+  assert.match(diagnostics[0], /^entry.js:2: unresolved module .*missing.js/);
+  assert.match(diagnostics[1], /^entry.js:3: worker entry must use a statically resolvable string/);
+});
+
 test("ordinary resource URLs are not executable dependency edges", () => {
   const { graph, diagnostics } = buildModuleGraph(new Map([["main.js", "new URL('./missing.js', import.meta.url);"]]));
   assert.deepEqual(diagnostics, []);

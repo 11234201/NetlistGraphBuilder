@@ -65,6 +65,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
 
   const recordMatch = (match, record) => {
     candidateMatchedRecordCount += 1;
+    if (match.targetKind === "port" && record.kind === "pin") diagnostics.kindFallback(record, "port");
     if (match.targetKind && typeof record.point === "string" && record.point.includes("/")) diagnostics.otherTarget(record, match.targetKind);
     if (match?.occurrenceKey) {
       matchedOccurrenceKeys.add(match.occurrenceKey);

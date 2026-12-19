@@ -45,7 +45,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
   });
   function scopeSearchIndex(index, options) {
     const context = snapshot();
-    if (!options?.window) return readIndex(index, context);
+    if (!options?.window) return readIndex(index, context, options?.bounded === true);
     const { document, singleGraph, active, modules, version } = context;
     const { left, right } = context.graphs || {};
     return {

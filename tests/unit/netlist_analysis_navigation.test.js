@@ -110,7 +110,8 @@ test("explicit Compare search zooms its object even before the previous result p
     readAnalysisTarget: options.readAnalysisTarget,
     read: side => ({ compare: true, side, moduleName: "top", full: graph, graph, selected: "cell:u" }),
     domainWorkbench: { navigation: { read: () => null } }, renderCompletion: createRemoteRenderCompletion(),
-    actions: { focusSelectedCell: zoom.focusSelectedCell, selectCompareObject: (kind, name, _, side) => events.push([kind, name, side]) }
+    actions: { acceptsCompareSearch: hit => hit.side === "right" && hit.moduleName === "top",
+      focusSelectedCell: zoom.focusSelectedCell, selectCompareObject: (kind, name, _, side) => events.push([kind, name, side]) }
   });
   const hit = { id: "hit", moduleName: "top", target: { kind: "cell", name: "u" } };
   try { await execute({ name: "search open", args: [hit], opts: { side: "B" } }); }

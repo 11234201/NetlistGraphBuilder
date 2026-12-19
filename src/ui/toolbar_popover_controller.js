@@ -1,5 +1,5 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
-import { closeDisclosuresOutside, closeOtherDisclosures } from "./disclosure.js";
+import { closeAllDisclosures, closeDisclosuresOutside, closeOtherDisclosures } from "./disclosure.js";
 
 export function fitPopoverToViewport(anchor, size, viewport, gap = 6, margin = 8) {
   const width = Math.min(size.width, Math.max(0, viewport.width - margin * 2));
@@ -54,6 +54,7 @@ export function createToolbarPopoverController({ document, windowTarget, request
   listen(document, "scroll", () => scheduler.schedule(), true);
   return Object.freeze({
     refresh: position,
+    dismiss: () => closeAllDisclosures(menus),
     closeTop() {
       const menu = menus.findLast((entry) => entry.open);
       if (!menu) return false;

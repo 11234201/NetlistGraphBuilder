@@ -178,7 +178,10 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。Hub 保持旧布局 ID，另以驱动节点与布线组派生稳定 `ref.localId`，并继承来源 occurrence；ObjectRef 与 Compare 查询使用该身份区分同网多驱动，Single 从显示图投影选区。共享导航边界在投影消失时清除选区，避免布局 ID 被其它 hub 复用后误选。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
 - 网表 Session v2 的可选 `selectedObjectRef` 保存 Single 的逻辑选区。自动保存和离开页面共用快照入口。`session_view_restore.js` 在画布安装后校验来源指纹、文档、模块、实例路径和实际对象，再通过现有选区命令同步高亮和 Inspector。恢复沿用已有相机，不追加视图历史。失效引用记录 `session.selection-unavailable` 警告，其余内容继续恢复。
-- `src/persistence/session_storage.js` 在保存失败时尽量写入轻量标记，保留旧 v2 或 v1 快照。带标记的副本不会自动恢复，常规网表启动时由用户明确选择是否打开。后续保存成功才解除标记。若浏览器禁止写入标记，当前页会持续提示误恢复风险。
+- `src/app/session_compare_pair.js` 在普通本地 Compare 已提交时生成可选 `comparePair`（版本 1，仅来源指纹和两侧模块、根模块与规范路径）。恢复到 Single 后核对文档、指纹和两侧目标，仅向同一文档提供显式恢复入口。点击后复用 Compare 候选视图提交流程。失效配对记录 `session.compare-pair-unavailable`。Live、固定快照和已有 `comparePathView` 不走此分支。用户 Timing 报告不写入会话，内置示例使用用户报告时保存 `timingDisabled` 防止刷新后重新合成示例时序。
+- Golden 与会话共用 `src/app/archived_occurrence.js` 校验根模块和逐段规范实例路径，沿用层次解析的来源与深度规则，独立于导航树节点截断。Golden v5 显式标记 Search-first 时允许保存空几何。纯索引占位图不能单独导出 SVG。
+- 本地 Hierarchy 按不可变模块集合复用有界目录。一次构树只为每个定义解析一次子模块引用，按实例生成路径与循环标记。筛选在当前目录原位更新可见性，保留焦点和滚动位置。文档或修订更换后清除旧行。Live 目录只筛已读分支，异步结果须复核来源和请求代次。
+- `src/persistence/session_storage.js` 在保存失败时尽量写入轻量标记，保留旧 v2 或 v1 快照。带标记的副本不会自动恢复，常规网表启动时由用户明确选择是否打开。只有失败标记时提示重开原文件，记录 `session.no-saved-copy`。后续保存成功才解除标记。若浏览器禁止写入标记，当前页会持续提示误恢复风险。
 
 #### AnchorLayered 产品路径（2026-10-15）
 
@@ -294,7 +297,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作默认在状态栏提示。实时数据等待可用 `showWhenIdle` 在两条均不可见时借用前景浮条，沿用原任务身份和计时，允许指针穿透，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。
 - **候选提交** [ViewTransition](../src/application/view_transition.js) 管理待提交操作。查询预演复用会话命令，不通知会话监听器。视图切换、模块导航、历史恢复和重计算设置在候选图与展示就绪后发布。安装前复核信号、会话修订和请求身份，取消或准备失败时丢弃候选。用户可继续操作已提交画布，历史指针在恢复成功后移动。
 - **解析与计算** Netlist 和 AIG 各有独立解析 Worker，处理 Verilog、Timing、Golden 或 DOT、BLIF、Level 输入，按需构建搜索索引。[工作区运行时](../src/domains/netlist/workspace_compute_runtime.js)为 Single、Compare A/B 分开复用 Worker。各自按文档和源修订复用 IR 与有界缓存，完成图提取、投影、测量、布局、路由与 Scene 数据编译。取消在途计算或发生错误会释放对应 Worker。主线程分批保护返回的快照，恢复 Scene 接口并负责 DOM 与交互。
-- **本地 JSON 自动识别** 单文件由 Netlist 解析 Worker 读取，依据完整根对象区分 Timing 和 Golden，直接把已归一化的候选交给对应的导入控制器。Timing 数据保持只读，Golden 的位置和徽标保留可编辑性。多文件按项识别，只保留种类和文件引用，待依赖排序后逐项读入应用。取消时终止当前读取，旧请求不得提交。
+- **JSON 自动识别** 本地文件、服务器混合导入与全局粘贴共用 Netlist 解析 Worker。文件传 Blob，已解码的文本直接传字符串。依据完整根对象区分 Timing 和 Golden，单份替换复用归一化候选。Timing 数据保持只读，Golden 的位置和徽标保留可编辑性。多文件按项识别，依赖排序后逐项应用。粘贴识别有独立的取消信号，确认是附件前保留在途导入。新请求中止旧识别，过期结果不得提交。
 - **本地多文件导入** 同一批次逐份提交 Verilog。独立的[批次解析器](../src/domains/netlist/parse_runtime.js)只复用与上一请求同名、同内容、同媒体类型的连续前缀，向同一个 Worker 发送剩余来源。缓存保留原始解析结果，文件标记和重名消歧只改模块副本。每次仍为合并后的设计重新建索引。解析失败、取消或批次结束时释放缓存和 Worker。
 - **工作区结果回传** [计算 Worker](../src/domains/netlist/workspace_compute_worker.js) 根据边和导线标识符的文本量选择整包或[分批传输](../src/foundation/worker_reply_chunks.js)。小结果遇到 `DataCloneError` 时也可转为分批。每个请求独立维护对象引用和字符串表，仅转移本次 Scene 独占的空间索引缓冲区。主线程按请求 ID 和序号逐批接收，处理完一批再索取下一批。完整重组后才保护快照并恢复 Scene，取消或失败时丢弃未完成的结果。
 - **已布线图重投影** Debug Adjust 和实时 Timing 会将已布线图从主线程发往计算 Worker，沿用相同的分批编码和逐批确认。发送前捕获可变的 Timing 徽标设置，主线程保留原图和缓冲区的所有权。Worker 在收齐请求后才执行操作，失败和取消都不会安装半成品。
@@ -516,6 +519,7 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 
 ### 当前展示逻辑的结构分析
 
+- `DomainFeature.analysisActivity` 提供可选的任务标题、阶段说明与部分结果诊断摘要。Netlist 和 AIG 各自选择可记录的统计字段，复用有界的重收敛计数和原因列表。`application/workspace_analysis.js` 管理任务生命周期和日志时机，沿用 `reconvergence.run` 与 `reconvergence.detail` 操作标识。未提供贡献的领域使用通用文案。
 - 工作台同时保留对象引用和分析选区，Inspector 一次只解释一个目标。`app/netlist_structure_bridge` 按文档、会话、侧别、模块、实例路径及可见拓扑管理结果。Navigator 浏览侧和对象归属侧可不同。对象内容与结果详情使用独立挂载点，详情到达只更新并集。按边的分析 ID 计算可展示并集与见证的差集，保持原始集合、顺序及布线状态。
 - `ui/analysis_display` 共享状态文案和命令分页边界。AIG 按当前面板输入决定是否更新列表，输入法组合时仅延后 Navigator 的提交。切换结果恢复对应列表的类别和位置，滚动、筛选和展开不调度布局。只在显式查看结果时打开 Inspector 抽屉，普通对象选择和后台完成均不改变抽屉状态。
 - SVG、独立 SVG 和 Canvas 分别保留分析路径色和选区轮廓。Canvas 按可见物理段匹配叠加，沿用同一组路径与命中索引。AIG 端点文字与逻辑块标签使用同一空间索引，每个端点检查四个候选位置。没找到空位时保留角色、描边和详情，临时位置不写回几何。

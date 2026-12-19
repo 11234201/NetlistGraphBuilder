@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { createAppState } from "../../src/app/appState.js";
+import { buildCompareWorkspace } from "../../src/app/compareWorkspace.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { createInputController } from "../../src/app/input_controller.js";
 import { detectQuickInputKind } from "../../src/app/quickInput.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
@@ -916,6 +918,63 @@ endmodule`).modules;
   });
   assert.equal(outerLocalGraph.nodes.find((n) => n.kind === "output")?.timing?.slack, -0.44);
   assert.equal(outerGlobalGraph.nodes.find((n) => n.kind === "output")?.timing, undefined);
+});
+
+test("canonical colon instances take priority over legacy instance:type labels across roots and input order", () => {
+  const ordinary = "Leaf u(.a(a),.y(y));";
+  const escaped = "Leaf \\u:Leaf (.a(a),.y(z));";
+  const timing = parseTimingLog(JSON.stringify({ module: "Top", points: {
+    "u/g/Z": { slack: -1 }, "u:Leaf/g/Z": { slack: -9 }
+  } }));
+  for (const cells of [[ordinary, escaped], [escaped, ordinary], [escaped], [ordinary]]) {
+    const modules = parseVerilog("module Top(input a,output y,z); " + cells.join(" ") +
+      " endmodule module Leaf(input a, output y); BUF g(.A(a),.Z(y)); endmodule").modules;
+    const build = name => buildWorkspaceGraph(modules[1], { timing, moduleLibrary: modules,
+      occurrenceRootModuleName: "Top", occurrencePath: [name] });
+    for (const name of cells.includes(ordinary) ? ["u", "u:Leaf"] : ["u:Leaf"]) {
+      const graph = build(name);
+      const exact = name === "u:Leaf" && cells.includes(escaped);
+      const cell = graph.nodes.find(node => node.kind === "cell");
+      assert.equal(cell.timing?.pins.Z.slack, exact ? -9 : -1, cells + " " + name);
+      assert.equal(cell.timing.worstSlack, exact ? -9 : -1);
+      assert.equal(graph.timingSummary.matchedRecordCount, 1);
+      assert.equal(graph.timingSummary.diagnostics.occurrencePath, exact ? "u:Leaf" : "u");
+    }
+    assert.equal(build("u:Top").timingSummary.matchedRecordCount, 0, "a different module cannot validate a legacy label");
+  }
+});
+
+test("nested occurrence labels are checked against each child and never stripped from an explicit provider identity", () => {
+  const modules = parseVerilog("module Top(input a,output y); Mid m(.a(a),.y(y)); endmodule " +
+    "module Mid(input a,output y); Leaf \\v/x:Leaf (.a(a),.y(y)); endmodule " +
+    "module Leaf(input a,output y); BUF g(.A(a),.Z(y)); endmodule").modules;
+  const timing = parseTimingLog(JSON.stringify({ module: "Top", points: { "m/v\\/x:Leaf/g/Z": { slack: -6 } } }));
+  const build = (moduleLibrary, occurrencePath, timingAncestors) => buildWorkspaceGraph(moduleLibrary.at(-1), {
+    timing, moduleLibrary, occurrenceRootModuleName: "Top", occurrencePath, timingAncestors
+  });
+  const path = ["m", "v/x:Leaf"];
+  const provider = [{ name: "Top", cells: [] }, { ...modules[2], providerBinding: {}, providerRootModuleName: "Top", occurrencePath: path }];
+  for (const graph of [build(modules, path), build(modules, ["m:Mid", "v/x:Leaf:Leaf"]),
+    build(provider, path, ["Top", "Mid"])]) {
+    assert.equal(graph.nodes.find(node => node.kind === "cell").timing?.pins.Z.slack, -6);
+    assert.equal(graph.timingSummary.diagnostics.occurrencePath, "m/v\\/x:Leaf");
+  }
+});
+
+test("Compare scopes preserve colon occurrences in a repeated module from the selected source", async () => {
+  const text = "module Top(input a,output y,z); Leaf u(.a(a),.y(y)); Leaf \\u:Leaf (.a(a),.y(z)); endmodule " +
+    "module Leaf(input a,output y); BUF g(.A(a),.Z(y)); endmodule";
+  const modules = mergeNetlistSources([{ name: "a.v", text }, { name: "b.v", text }]).model.modules;
+  const leaf = modules.find(module => module.name === "Leaf [b.v]");
+  const timing = parseTimingLog(JSON.stringify({ module: "Top [b.v]", points: {
+    "u/g/Z": { slack: -1 }, "u:Leaf/g/Z": { slack: -9 }
+  } }));
+  const scope = name => ({ rootModuleName: "Top [b.v]", occurrencePath: [name] });
+  const workspace = await buildCompareWorkspace({ leftModule: leaf, rightModule: leaf, moduleLibrary: modules,
+    timing, layoutProvider: getLayoutProvider(), occurrenceContexts: { left: scope("u:Leaf"), right: scope("u") } });
+  for (const [side, slack] of [["left", -9], ["right", -1]]) {
+    assert.equal(workspace.graphs[side].nodes.find(n => n.kind === "cell").timing?.pins.Z.slack, slack);
+  }
 });
 
 test("escaped ':' in occurrencePath and '\\/' in cell/net/pin names resolve and count accurately", () => {

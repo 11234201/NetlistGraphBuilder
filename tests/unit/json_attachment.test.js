@@ -13,6 +13,17 @@ const timing = JSON.stringify({ metadata: "x".repeat(1024 * 1024), modules: {
   top: { points: { "u/Y": [1, 2, 1] } }
 } });
 
+test("clipboard probes ignore unrelated objects but preserve sanitized errors for broken attachments", async () => {
+  const parse = text => parseJsonAttachmentFile(file(text), { workerFactory, clipboard:true });
+  assert.equal((await parse(timing)).prepared.summary.recordCount, 1);
+  assert.equal((await parse('{"kind":"netlist-layout-golden","version":1,"moduleName":"m","nodes":[{"id":"x","x":2,"y":1}]}')).kind, "golden");
+  for (const source of ['{"unrelated":123}', '{"x":{"points":{}}}', '{"oops":', '{"kind":"netlist-cell-config"}']) {
+    assert.deepEqual(await parse(source), { kind:"unrelated" });
+  }
+  await assert.rejects(parse('{"points":\n}'), error => error.line === 2 && /json_error_location/.test(error.stack));
+  await assert.rejects(parse('{"kind":"netlist-layout-golden"}'), /Unsupported Golden/);
+});
+
 test("one automatic JSON parse passes a normalized Timing dataset to the caller", async () => {
   const phases = [];
   const result = await parseJsonAttachmentFile(file(timing), { workerFactory, onProgress: p => phases.push(p.phase) });

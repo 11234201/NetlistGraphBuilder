@@ -1,4 +1,5 @@
 import { readWorkbenchSource } from "../helpers/workbench_source.js";
+import { resolveChildOccurrence } from "../../src/app/moduleNavigation.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -308,15 +309,26 @@ test("module navigation distinguishes an explicit root occurrence from a missing
   assert.doesNotMatch(handler, /rootModuleName: options\.rootModuleName \|\| options\.occurrencePath\[0\]/);
 });
 
-test("hinst double-click carries a unique child occurrence into the selected module", async () => {
-  const source = await readWorkbenchSource();
-  const handler = source.match(/function handleCanvasDoubleClick\(event\) \{([\s\S]*?)\n  \}\n\n  function resolveChildOccurrenceNavigation/)?.[1] || "";
-  const resolver = source.match(/function resolveChildOccurrenceNavigation\(sourceModule, node, fromCompare\) \{([\s\S]*?)\n  \}/)?.[1] || "";
-
-  assert.match(handler, /resolveChildOccurrenceNavigation\(sourceModule, node, state\.compare\.active\)/);
-  assert.match(handler, /selectModule\(referencedModule\.name, \{ readyMessage, \.\.\.occurrenceNavigation \}\)/);
-  assert.match(resolver, /occurrences\.length !== 1/);
-  assert.match(resolver, /occurrencePath: \[\.\.\.occurrences\[0\]\.occurrencePath, instance\]/);
+test("hinst double-click carries a unique child occurrence and never guesses from a truncated tree", () => {
+  const parent = instance => ({ instance, type: "mid" });
+  const top = { name: "top", cells: [parent("first")] };
+  const child = { instance: "u/0", type: "leaf" };
+  const context = { moduleName: "mid", document: { model: { modules: [top, { name: "mid", cells: [child] },
+    { name: "leaf" }, { name: "filler" }] } } };
+  const node = { referencedModuleName: "leaf", ref: child };
+  assert.deepEqual(resolveChildOccurrence(context, node).occurrencePath, ["first", "u/0"]);
+  top.cells.push(parent("last"));
+  assert.equal(resolveChildOccurrence(context, node).occurrences.length, 2);
+  const extra = Array.from({ length: 2000 }, (_, i) => ({ instance: "x" + i, type: "filler" }));
+  for (const cells of [[parent("first"), ...extra, parent("last")], [parent("last"), ...extra, parent("first")], extra]) {
+    top.cells = cells;
+    const target = resolveChildOccurrence(context, node);
+    assert.equal(target.truncated, true);
+    assert.equal(target.reason, cells === extra ? "occurrence-limit" : "ambiguous-parent");
+    assert.equal(target.occurrences.length, cells === extra ? 0 : 1);
+    const known = { ...context, rootModuleName: "top", occurrencePath: ["last"] };
+    assert.deepEqual(resolveChildOccurrence(known, node).occurrencePath, ["last", "u/0"]);
+  }
 });
 
 test("viewport gesture history metadata is only written after a completed pan", async () => {

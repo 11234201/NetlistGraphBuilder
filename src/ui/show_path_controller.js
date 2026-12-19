@@ -41,9 +41,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   let dialogRevision = 0;
   const pageSize = SHOW_PATH_POLICY.pageSize;
   function context() { return read(explicitSide); }
-  function openPanel(focusSearch = false) {
+  function openPanel(focusSearch = false, opener) {
     const EventCtor = doc.defaultView?.CustomEvent || globalThis.CustomEvent;
-    if (EventCtor) doc.dispatchEvent(new EventCtor("workbench-open-path", { detail: { focusSearch } }));
+    if (EventCtor) doc.dispatchEvent(new EventCtor("workbench-open-path", { detail: { focusSearch, opener } }));
     if (panel.hidden) panel.hidden = false;
     sync(true);
     if (focusSearch) doc.defaultView?.requestAnimationFrame?.(() => search?.focus?.());
@@ -84,8 +84,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       reportDialog?.querySelector?.("[data-path-filter]")?.focus?.({ preventScroll: true });
     } catch (error) { reportFailure(error, "show-path.report-open"); }
   }
-  function openPath() {
-    openPanel(false);
+  function openPath(event) {
+    const opener = event?.isTrusted && event.detail === 0 ? event.target.closest?.("button") : undefined;
+    openPanel(false, opener);
     if (current?.path) openReport();
     else search?.focus?.();
   }
@@ -353,7 +354,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const owner = current, ownerDraft = draft, reportRevision = dialogRevision;
     if (reportActions.has(type) && !isCurrentReport(reportOwner, owner)) return;
     try {
-      if (type === "open" || type === "open-report") { openPath(); return; }
+      if (type === "open" || type === "open-report") { openPath(event); return; }
       if (type === "close-report") { closeReport(); return; }
       if (type === "edit-query") { closeReport(false); openPanel(true); return; }
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
@@ -393,11 +394,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   });
   showPathButton?.addEventListener("click", openPath);
   for (const [id, side] of [["openLeftPathForSvg", "left"], ["openRightPathForSvg", "right"]]) {
-    get(id)?.addEventListener("click", () => {
+    get(id)?.addEventListener("click", event => {
       if (read(side)?.side !== side) return;
       navigation++;
       explicitSide = side;
-      openPath();
+      openPath(event);
     });
   }
   pathToolbar?.addEventListener("click", action);

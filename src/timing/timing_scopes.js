@@ -29,23 +29,7 @@ export function createHierarchyTimingContext(graph, targetModuleName, options = 
     rawOccurrencePath.length > 0 && rawOccurrencePath.length <= MAX_PATH_SEGMENTS &&
     Array.isArray(currentMod.occurrencePath) && segmentsEqual(rawOccurrencePath, currentMod.occurrencePath) &&
     options.timingAncestors?.length === rawOccurrencePath.length && options.timingAncestors[0] === currentMod.providerRootModuleName;
-  const explicitPathSegments = rawOccurrencePath
-    .map((segment) => {
-      if (providerPath) return normalizeOccurrenceInstance(segment);
-      const text = String(segment || "").trim();
-      const colonIndex = text.lastIndexOf(":");
-      if (colonIndex > 0) {
-        const suffix = text.slice(colonIndex + 1);
-        const isModuleSuffix = knownModuleNames.size > 0
-          ? knownModuleNames.has(suffix)
-          : (!text.startsWith("\\") && /^[A-Za-z_][\w$]*(?:\s+\[[^\]]+\])?(?:\s+#\d+)?$/.test(suffix));
-        if (isModuleSuffix) {
-          return normalizeOccurrenceInstance(text.slice(0, colonIndex));
-        }
-      }
-      return normalizeOccurrenceInstance(text);
-    })
-    .filter(Boolean);
+  const explicitPathSegments = rawOccurrencePath.map(normalizeOccurrenceInstance).filter(Boolean);
 
   const selectedRoot = moduleLibrary.find((mod) => mod?.name === options.occurrenceRootModuleName);
   const explicitRootModuleName = selectedRoot?.originalName || options.occurrenceRootModuleName || null;

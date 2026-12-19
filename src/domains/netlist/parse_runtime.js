@@ -20,7 +20,7 @@ function adoptReply(request, value, options) {
     { code: "netlist.invalid-import-reply" });
   const attachment = request.kind === "attachment-json";
   const kind = attachment ? value.kind : request.kind;
-  if (attachment && request.classifyOnly) return { kind };
+  if (attachment && (request.classifyOnly || kind === "unrelated")) return { kind };
   // Golden is a private edit candidate. Its badge tables remain mutable.
   if (kind === "golden") return value;
   // Structured clone restores an ordinary prototype on scope dictionaries.
@@ -29,6 +29,7 @@ function adoptReply(request, value, options) {
 }
 
 function validReply(request, value) {
+  if (request.kind === "attachment-json" && request.clipboard && value?.kind === "unrelated") return true;
   if (request.kind === "attachment-json") return (value?.kind === "timing" || value?.kind === "golden") &&
     (request.classifyOnly || validReply({ kind: value.kind }, value.prepared));
   if (request.kind === "golden") return value?.nodePositions instanceof Map && value.nodeSizes instanceof Map && value.display;
@@ -124,5 +125,6 @@ export function parseGoldenInput(text, options = {}) {
 }
 
 export function parseJsonAttachmentFile(file, options = {}) {
-  return parse({ kind: "attachment-json", file, name: file.name, classifyOnly: options.classifyOnly }, options);
+  return parse({ kind: "attachment-json", file, name: file.name, classifyOnly: options.classifyOnly,
+    clipboard: options.clipboard }, options);
 }

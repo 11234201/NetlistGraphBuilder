@@ -13,17 +13,25 @@ export function buildModuleHierarchy(design, options = {}) {
   const modules = [...(design?.modules || [])];
   const lookup = createModuleHierarchyLookup(modules);
   const instantiated = new Set();
+  const references = new Map();
+  const maximumNodes = normalizeLimit(options.maximumNodes, DEFAULT_MODULE_HIERARCHY_LIMITS.maximumNodes);
   for (const module of modules) {
+    const children = [];
+    references.set(module, children);
     for (const cell of module.cells || []) {
       const target = lookup.child(module, cell);
-      if (target) instantiated.add(target.name);
+      if (!target) continue;
+      instantiated.add(target.name);
+      // Even the first root can display at most maximumNodes - 1 children.
+      // Keep one more to detect truncation, but still discover every root.
+      if (children.length < maximumNodes) children.push({ cell, target });
     }
   }
   const roots = modules.filter((module) => !instantiated.has(module.name));
   const rootModules = options.rootModuleName ? modules.filter(module => module.name === options.rootModuleName) :
     roots.length > 0 ? roots : modules;
   const context = {
-    maximumNodes: normalizeLimit(options.maximumNodes, DEFAULT_MODULE_HIERARCHY_LIMITS.maximumNodes),
+    maximumNodes,
     maximumDepth: normalizeLimit(options.maximumDepth, DEFAULT_MODULE_HIERARCHY_LIMITS.maximumDepth, 0),
     nodeCount: 0,
     truncated: false
@@ -34,7 +42,7 @@ export function buildModuleHierarchy(design, options = {}) {
       context.truncated = true;
       break;
     }
-    result.push(buildNode(module, null, [], [], [], module.name, lookup, context));
+    result.push(buildNode(module, null, [], [], [], module.name, references, context));
   }
   Object.defineProperty(result, "truncated", { value: context.truncated, enumerable: false });
   return Object.freeze(result);
@@ -77,16 +85,14 @@ export function findModuleOccurrences(roots, moduleName) {
   return Object.freeze(matches);
 }
 
-function buildNode(module, instance, moduleAncestry, instancePath, canonicalPath, rootModuleName, lookup, context) {
+function buildNode(module, instance, moduleAncestry, instancePath, canonicalPath, rootModuleName, references, context) {
   context.nodeCount += 1;
   const cycle = moduleAncestry.includes(module.name);
   const nextModuleAncestry = [...moduleAncestry, module.name];
   const segment = instance ? `${instance.instance}:${module.name}` : module.name;
   const nextInstancePath = [...instancePath, segment];
   const nextCanonicalPath = instance ? [...canonicalPath, instance.instance] : [...canonicalPath];
-  const childPairs = cycle ? [] : (module.cells || [])
-    .map((cell) => ({ cell, target: lookup.child(module, cell) }))
-    .filter((pair) => Boolean(pair.target));
+  const childPairs = cycle ? [] : references.get(module);
   const children = [];
   let truncated = false;
   for (const { cell, target } of childPairs) {
@@ -102,7 +108,7 @@ function buildNode(module, instance, moduleAncestry, instancePath, canonicalPath
       nextInstancePath,
       nextCanonicalPath,
       rootModuleName,
-      lookup,
+      references,
       context
     ));
   }

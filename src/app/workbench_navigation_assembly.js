@@ -64,6 +64,7 @@ export function createNavigationAssembly({ state, services, actions, getElements
     logProcess: (...args) => services.logProcess(...args)
   });
   actions.scopeSearchIndex = searchScope.scopeSearchIndex;
+  actions.acceptsCompareSearch = searchScope.accepts;
   actions.readSearchGraph = searchScope.readSearchGraph;
   const compareSearch = createCompareSearchNavigation({
     scope: searchScope, readBridge: () => services.compareViewSessions,

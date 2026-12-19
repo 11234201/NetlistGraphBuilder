@@ -11,6 +11,7 @@ import { describeAigSelection, AIG_NEIGHBOR_COLORS } from "./selection_highlight
 import { createAigStructureRuntime } from "./structure_runtime.js";
 import { createStructureQuery } from "./structure_query.js";
 import { createStructurePresentation } from "./structure_presentation.js";
+import { summarizeStructureWork } from "../../analysis/structure_diagnostics.js";
 
 const cache = new Map();
 const MAX_CACHE_ENTRIES = 4;
@@ -81,6 +82,11 @@ export const aigFeature = defineDomainFeature({
       truncated: view.truncated, hiddenEndpointCount: view.hiddenEndpointCount,
       search: (text, limit) => searchAigIndex(index, text, limit) };
   },
+  analysisActivity: Object.freeze({
+    title: "AIG structure",
+    stages: Object.freeze({ blocks: "Finding blocks", reconvergence: "Checking reconvergence" }),
+    partialSummary: result => summarizeStructureWork(result, result.reconvergence, result.blocks)
+  }),
   createAnalysisService: (document, workspace) => createAigStructureRuntime(workspace?.analysisModel || document.model.model),
   queryAnalysis: createStructureQuery,
   analysisPresentation: (workspace, view, policy) => createStructurePresentation(workspace.geometry, view, policy),

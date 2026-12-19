@@ -10,6 +10,7 @@ import {
   parseLayoutGolden
 } from "../../src/domains/netlist/layout_golden.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { DEFAULT_MODULE_HIERARCHY_LIMITS } from "../../src/domains/netlist/module_hierarchy.js";
 import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 
 test("layout Golden import restores bounded layout and display state", () => {
@@ -192,6 +193,48 @@ test("Search-first Golden display state restores without stale roots", () => {
   applyLayoutGoldenState(state, imported);
   assert.equal(state.viewMode, "search-first");
   assert.deepEqual(state.focusedRootNodeIds, []);
+});
+
+test("Golden resolves a known occurrence beyond tree coverage and checks the source, path and endpoint", () => {
+  const top = { name: "top", sourceFile: "B", cells: Array.from({ length: 2000 }, (_, i) => ({ instance: `u${i}`, type: "leaf" })) };
+  const mid = { name: "mid", sourceFile: "B", cells: [{ instance: "odd/name", type: "leaf" }] };
+  top.cells.push({ instance: "m", type: "mid" });
+  const leaf = { name: "leaf [B]", sourceFile: "B", originalName: "leaf" };
+  const design = { modules: [top, mid, leaf, { name: "leaf", sourceFile: "A" }] };
+  const read = (occurrencePath, moduleName = leaf.name, fingerprint = "same") => resolveLayoutGoldenModule(design, {
+    moduleName, identity: { sourceIdentity: { fingerprint } },
+    display: { occurrenceContext: { rootModuleName: "top", occurrencePath } }
+  }, { sourceIdentity: { fingerprint: "same" } });
+  for (const path of [["u1998"], ["u1999"], ["m", "odd/name"]]) assert.equal(read(path), leaf);
+  for (const path of [["u2000"], ["m", "odd", "name"], ["missing", "odd/name"], ["m"]]) {
+    assert.throws(() => read(path), { code: "OCCURRENCE_NOT_FOUND" });
+  }
+  assert.throws(() => read(["u1999"], "leaf"), { code: "OCCURRENCE_NOT_FOUND" });
+  assert.throws(() => read(["u1999"], leaf.name, "different"), /another source/);
+  let parent = top;
+  const path = [];
+  for (let i = 0; i <= DEFAULT_MODULE_HIERARCHY_LIMITS.maximumDepth; i++) {
+    const child = { name: "level" + i, cells: [] };
+    parent.cells.push({ instance: "next", type: child.name });
+    design.modules.push(child);
+    path.push("next");
+    parent = child;
+  }
+  assert.throws(() => read(path, parent.name), { code: "OCCURRENCE_NOT_FOUND" });
+  assert.equal(read(path.slice(1), design.modules.at(-2).name), design.modules.at(-2));
+});
+
+test("malformed v4/v5 occurrence fields cannot silently switch to a module definition", () => {
+  for (const version of [4, 5]) {
+    const load = occurrenceContext => getLayoutGoldenState({ kind: "netlist-layout-golden", version,
+      moduleName: "leaf", nodes: [{ id: "cell:g", x: 0, y: 0 }],
+      layoutOptions: { display: { occurrenceContext } } });
+    for (const context of [undefined, null]) assert.equal(load(context).display.occurrenceContext, null);
+    for (const context of [false, {}, { rootModuleName: "", occurrencePath: ["u"] },
+      { rootModuleName: "top", occurrencePath: "u" }, { rootModuleName: "top", occurrencePath: [1] }]) {
+      assert.throws(() => load(context), { code: "INVALID_GOLDEN_OCCURRENCE" });
+    }
+  }
 });
 
 test("Focused Golden without a usable root cannot retain stale focused state", () => {

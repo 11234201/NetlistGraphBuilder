@@ -42,11 +42,11 @@ export function createWorkspaceAnalysis({ activity, jobs, onChange = () => {}, l
   }
   function reportPartial(target, request, operation, result, startedAt, resultId) {
     if (result.status !== "partial") return;
-    const reasons = [...new Set([...(result.reasons || []), ...(result.reconvergence?.reasons || []), ...(result.blocks?.reasons || [])])];
+    let summary;
+    try { summary = target.feature.analysisActivity?.partialSummary?.(result); }
+    catch (error) { summary = { error, summaryUnavailable: true }; }
     report(target, request, operation, "warning", "Structure analysis returned partial results", {
-      reasons, resultId, elapsedMs: Math.round(performance.now() - startedAt),
-      work: result.reconvergence?.work ?? result.work, stemsChecked: result.reconvergence?.stemsChecked,
-      witnessItems: result.reconvergence?.witnessItems, blockWork: result.blocks?.work
+      ...summary, resultId, elapsedMs: Math.round(performance.now() - startedAt)
     });
   }
   function track(request, target, fromCommand, detail = false) {
@@ -55,7 +55,7 @@ export function createWorkspaceAnalysis({ activity, jobs, onChange = () => {}, l
     const task = activity.begin({
       channel: fromCommand ? "foreground" : "background",
       operation: detail ? "reconvergence.detail" : "reconvergence.run",
-      title: target.document.domainId === "aig" ? "AIG structure" : "Reconvergence",
+      title: target.feature.analysisActivity?.title || "Structure analysis",
       phase: detail ? "detail" : "analysis", detail: detail ? "Loading details" : "Analyzing",
       context: { documentId, documentRevision: sourceRevision, jobId, sessionId, side: target.side }, signal
     });
@@ -64,7 +64,8 @@ export function createWorkspaceAnalysis({ activity, jobs, onChange = () => {}, l
     else task.signal.addEventListener("abort", cancel, { once: true });
     return {
       progress({ stage, completed, total }) {
-        const label = stage === "blocks" ? "Finding blocks" : "Checking reconvergence";
+        const stages = target.feature.analysisActivity?.stages;
+        const label = stages && Object.hasOwn(stages, stage) ? stages[stage] : "Analyzing";
         task.update({ phase: stage || "analysis", detail: label, completed, total });
       },
       finish() {

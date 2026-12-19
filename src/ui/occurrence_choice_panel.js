@@ -15,11 +15,16 @@ export function renderOccurrenceChoices(occurrences = [], moduleName = "", { min
   return `<section class="module-occurrence-choices-panel" aria-label="${escapeAttr(title)}"><strong>${escapeHtml(title)}</strong><div class="module-occurrence-choices">${buttons}</div></section>`;
 }
 
-export function chooseOccurrence(document, occurrences, moduleName) {
+export function chooseOccurrence(document, occurrences, moduleName, truncated = false) {
   const dialog = document.createElement("dialog");
   dialog.className = "occurrence-choice-dialog";
   dialog.setAttribute("aria-label", "Choose a parent occurrence");
   dialog.innerHTML = renderOccurrenceChoices(occurrences, moduleName, { minimum: 1 });
+  if (truncated) {
+    const notice = document.createElement("p");
+    notice.textContent = "Only the listed part of the hierarchy was searched. Other parent instances may exist.";
+    dialog.prepend(notice);
+  }
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Cancel";

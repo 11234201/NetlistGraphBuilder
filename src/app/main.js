@@ -55,7 +55,7 @@ const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, 
 domainRouter.connect(domainWorkbench.routeCommand);
 const processLogController = createWorkbenchProcessLog({ activity, elements, windowTarget: window, setStatus, browserDownload });
 const remoteContext = createRemoteNetlistContext(state, viewSessions, { ...actions.providerCommands, logProcess,
-  refreshHierarchy: () => actions.renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex), query) });
+  refreshHierarchy: () => actions.renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex, { bounded: true }), query) });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
   elements, selectModule, applyCompareSelection, ...remoteContext.hierarchyControls,
   handleSingleNodeSelection: actions.handleSingleNodeSelection,

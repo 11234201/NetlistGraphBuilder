@@ -1,5 +1,6 @@
-import { detectQuickInputKind, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
+import { batchNeedsNetlist, detectQuickInputKind, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
 import { createRemoteInputSource } from "./remote_input_source.js";
+import { parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
 
 export function commandFailure(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
@@ -23,7 +24,15 @@ function errorRecord(error) {
 }
 
 export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readChunk }) {
-  return async function importFiles({ id, name, files, opts, continuation }) {
+  return async function importFiles(job) {
+    let request;
+    const ensureRequest = () => request ??= importRequests.begin({
+      operation: "import.remote", title: "Remote: Opening files", context: { requestId: job.id }
+    });
+    try { return await run(job, ensureRequest); }
+    finally { request?.finish?.(); }
+  };
+  async function run({ id, name, files, opts, continuation }, ensureRequest) {
     if (continuation && (continuation.name !== name || continuation.side !== (opts.side || "") ||
         continuation.documentVersion !== context().documentVersion)) {
       throw commandFailure("STALE_DOCUMENT", "The previous import no longer belongs to this target");
@@ -73,7 +82,20 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             entries.push({ index, file, name:file.name, kind:detectQuickInputKind("", { name:file.name }) });
           throw commandFailure(file.error.code, file.error.message);
         }
-        const kind = fixedKinds.get(name) || detectQuickInputKind(file.text, { name: file.name });
+        let kind = fixedKinds.get(name) || detectQuickInputKind(file.text, { name: file.name, deferJson: mixed });
+        let prepared;
+        if (kind === "attachment-json") {
+          const ticket = ensureRequest();
+          const input = { text: file.text, name: file.name };
+          try {
+            ({kind, prepared} = await parseJsonAttachmentFile(input, {
+              signal: ticket.signal, onProgress: ticket.update,
+              classifyOnly: files.length > 1 || !!compareSide || seen.has("timing")
+            }));
+          } finally {
+            if (ticket.signal.aborted) throw cancelled();
+          }
+        }
         if (file.source && kind !== "liberty") throw commandFailure("WRONG_INPUT_KIND", "Streamed inputs require a Liberty library");
         if (!mixed && name.startsWith("design ") && !["netlist", "aig"].includes(kind)) {
           throw commandFailure("WRONG_INPUT_KIND", "Expected a Verilog, DOT or BLIF design");
@@ -81,8 +103,11 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         if (compareSide && !["netlist", "timing"].includes(kind)) {
           throw commandFailure("INVALID_SIDE", "Compare file inputs accept netlists and timing reports");
         }
-        entries.push({ index, file, name:file.name, kind });
-      } catch (error) { failed(file, index, error); }
+        entries.push({ index, file, name:file.name, kind, prepared });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "CANCELLED") throw error;
+        failed(file, index, error);
+      }
     }
     const pureAig = entries.length > 0 && entries.every(e => e.kind === "aig");
     if (name === "design add" && pureAig) return graphs.add(files);
@@ -110,16 +135,9 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
     }
     const {levelForAig, attachedLevels} = pairs;
     sortQuickInputBatch(entries, priority);
-    const hasNetlist = entries.some(e => e.kind === "netlist");
-    const unidentifiedInput = entries.length !== files.length;
-    let designReady = adding || seen.has("netlist");
-    const request = entries.length ? importRequests.begin({ operation: "import.remote", title: "Remote: Opening files",
-      context: { requestId: id } }) : null;
-    try {
-      await applyEntries();
-    } finally {
-      request?.finish?.();
-    }
+    const needsNetlist = mixed && batchNeedsNetlist(entries, files.length);
+    const request = entries.length ? ensureRequest() : null;
+    await applyEntries();
     function cancelled() {
       return commandFailure("CANCELLED", "Import cancelled or superseded", {
         name: "AbortError", files: receipt(), ...(seen.size || continuation ? recovery() : {})
@@ -138,8 +156,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         }
         if (results[index]) continue;
         if (request.signal.aborted) throw cancelled();
-        const requiresDesign = hasNetlist || (unidentifiedInput && kind === "timing");
-        if (mixed && requiresDesign && !designReady && !["aig", "netlist", "liberty"].includes(kind)) {
+        if (needsNetlist && !seen.has("netlist") && isNetlistAttachment(kind)) {
           results[index] = { name: file.name, kind, status: "skipped", reason: "No netlist in this batch loaded successfully" };
           continue;
         }
@@ -158,6 +175,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             const append = appendable && (adding || seen.has(kind));
             const view = opts.view;
             const options = { kind, label:file.name, request, append, compareSide };
+            if (entry.prepared) options.preparedAttachment = entry.prepared;
             if (level) options.levelFile = level.file;
             if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);
             if (kind === "liberty") {
@@ -178,7 +196,6 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
           }
           if (request.signal.aborted) throw cancelled();
           seen.add(kind);
-          if (kind === "netlist") designReady = true;
           results[index] = { name:file.name, kind, status:"committed" };
           if (level) results[level.index] = {name:level.name, kind:"level", status:"committed"};
         } catch (error) {
@@ -200,5 +217,5 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
       });
     }
     return { ...context(), files:results, partial, ...(partial ? recovery() : {}) };
-  };
+  }
 }

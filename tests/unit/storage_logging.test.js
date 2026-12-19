@@ -152,9 +152,25 @@ test("unload retry clears an earlier failure and a broken snapshot blocks stale 
   assert.doesNotMatch(log.toJsonLines(), /not-for-log/);
 });
 
-test("a previous session never supplies preferences or a netlist to explicit startup, Provider or AIG", async t => {
+test("a failed first save is distinct from an empty tab, including the minimum marker", () => {
+  for (const markerBudget of [1, 100]) {
+    const tab = tabStorage();
+    tab.full = true;
+    tab.markerBudget = markerBudget;
+    assert.equal(saveSessionStateResult({ sourceLabel: "new.v" }, tab).marked, true);
+    assert.deepEqual(loadSessionStateResult(tab), {
+      ok: true, value: null, previous: null, unsavedName: markerBudget === 1 ? "" : "new.v"
+    });
+    tab.full = false;
+    assert.ok(saveSessionStateResult({ sourceLabel: "new.v" }, tab).ok);
+    assert.equal(loadSessionStateResult(tab).value.sourceLabel, "new.v");
+    assert.equal(tab.getItem(UNSAVED_SESSION_KEY), null);
+  }
+});
+
+for (const hasPrevious of [true, false]) test(`a failed save never supplies preferences or a netlist to explicit startup, Provider or AIG (previous=${hasPrevious})`, async t => {
   const tab = tabStorage();
-  saveSessionStateResult({ sourceLabel: "old.v" }, tab);
+  if (hasPrevious) saveSessionStateResult({ sourceLabel: "old.v" }, tab);
   tab.full = true;
   saveSessionStateResult({ sourceLabel: "new.v" }, tab);
   installGlobal(t, "sessionStorage", { value: tab });
@@ -170,7 +186,7 @@ test("a previous session never supplies preferences or a netlist to explicit sta
     });
     assert.deepEqual(preferences, [null]);
     assert.deepEqual(started, search ? [null] : ["aig"]);
-    assert.equal(loadSessionStateResult(tab).previous.sourceLabel, "old.v");
+    assert.equal(loadSessionStateResult(tab).previous?.sourceLabel, hasPrevious ? "old.v" : undefined);
   }
 });
 

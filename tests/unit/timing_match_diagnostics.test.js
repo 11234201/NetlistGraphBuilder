@@ -28,6 +28,53 @@ const project = (timing, module = kernel, options = {}) =>
 const table = (scope, rows, name = "run.txt") =>
   importTimingSource(`@module ${scope}\npoint at rt slack\n` + rows.map((p) => p + " 2 1 -1").join("\n"), { name }).timing;
 
+test("explicit pin and port compatibility is summarized only for resolved targets with bounded examples", () => {
+  const points = { a: { kind: "pin", slack: -1 }, "u1/Z": { kind: "port", slack: -3 },
+    "u2/A": { kind: "pin", slack: -4 }, missing: { kind: "port", slack: -5 },
+    "u2/Z": { kind: "net", slack: -20 } };
+  for (const entries of [Object.entries(points), Object.entries(points).reverse()]) {
+    const report = importTimingSource(JSON.stringify({ module: "Kernel", points: Object.fromEntries(entries) }),
+      { name: "kinds.json" }).timing;
+    const graph = project(report);
+    const details = graph.timingSummary.diagnostics.kindFallbacks;
+    assert.equal(details.pinToPort, 1);
+    assert.equal(details.portToPin, 1);
+    assert.deepEqual(details.examples.map(sample => [sample.point, sample.kind, sample.actualKind]).sort(),
+      [["a", "pin", "port"], ["u1/Z", "port", "pin"]]);
+    assert.equal(graph.timingSummary.unmatchedRecordCount, 2);
+    const log = createProcessLog(), reporter = createTimingMatchReporter();
+    for (const requestId of [2, 3]) reporter((level, phase, message, details) =>
+      log.append({ level, phase, message, details }), graph, report, {
+        requestId, side: "right", document: { documentId: "primary", sourceRevision: 1 }
+      });
+    const row = JSON.parse(log.toJsonLines());
+    assert.equal(row.details.operation, "timing.match");
+    assert.equal(row.details.side, "right");
+    assert.equal(row.details._truncated, undefined);
+    assert.deepEqual(row.details.kindFallbacks, details);
+    const records = Array(50).fill(report.records.find(record => record.point === "a"));
+    const many = project({ ...report, records, scopes: { Kernel: records } });
+    assert.equal(many.timingSummary.diagnostics.kindFallbacks.pinToPort, 50);
+    assert.equal(many.timingSummary.diagnostics.kindFallbacks.examples.length, 4);
+  }
+});
+
+test("literal slash ports retain exact identities and ambiguous instances do not count as kind fallbacks", () => {
+  const modules = parseVerilog("module Core(input a, output \\g/Z ); BUF g(.A(a), .Z(\\g/Z )); endmodule " +
+    "module Root(); Core x(); Core y(); endmodule").modules;
+  const query = (module, points, occurrencePath) => buildWorkspaceGraph(modules[0], {
+    moduleLibrary: modules, occurrenceRootModuleName: "Root", occurrencePath,
+    timing: importTimingSource(JSON.stringify({ module, points }), { name: "points.json" }).timing
+  });
+  const exact = query("Core", { "g/Z": { kind: "port", slack: -4 }, "g\\/Z": { kind: "pin", slack: -7 } });
+  assert.equal(exact.nodes.find(n => n.kind === "output").timing.slack, -7);
+  assert.equal(exact.timingSummary.diagnostics.kindFallbacks.pinToPort, 1);
+  assert.equal(exact.timingSummary.diagnostics.kindFallbacks.portToPin, 0);
+  const ambiguous = query("Root", { "x/g/A": { kind: "port", slack: -3 }, "y/a": { kind: "pin", slack: -1 } });
+  assert.equal(ambiguous.timingSummary.ambiguousOccurrenceCount, 2);
+  assert.equal(ambiguous.timingSummary.diagnostics.kindFallbacks, undefined);
+});
+
 test("one-round root identity and prefixes distinguish scoped-out records from missing entities", () => {
   const rows = ["k/u1/Z", "k/u2/Z"];
   const valid = project(table(top, rows));

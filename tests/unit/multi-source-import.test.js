@@ -375,6 +375,30 @@ test("Compare merge suppresses demonstration timing in the candidate only until 
   }
 });
 
+test("restoring a replaced sample report does not synthesize timing or serialize the user report", async () => {
+  const report = "@module compare_demo\npoint at rt slack\nu_join/ZN 1.0 0.5 -8.12";
+  for (const action of ["demo", "open", "add", "left", "right", "cleared"]) {
+    const state = createHarnessState(), { controller } = createInputHarness(state);
+    await controller.loadDesign(sampleNetlist, "built-in sample");
+    if (action === "open" || action === "add") {
+      await controller.loadTimingText(report, "built-in sample timing", { append: action === "add" });
+    } else if (action !== "demo") {
+      const side = action === "right" ? "right" : "left";
+      await controller.loadTimingText(report, "side.rpt", { compareSide: side });
+      if (action === "cleared") state.compare.sideTiming[side] = null;
+    }
+    const stored = encodeSessionSnapshot(createSessionSnapshot(state));
+    assert.doesNotMatch(stored, /-8\.12|side\.rpt/);
+    const demo = action === "demo" || action === "cleared";
+    const restored = createHarnessState(), input = createInputHarness(restored);
+    await input.controller.initializeApplication(decodeSessionSnapshot(stored));
+    if (demo) assert.equal(restored.timing.builtInSample, true);
+    else assert.equal(restored.timing, null);
+    assert.equal(Boolean(createSessionSnapshot(restored).timingDisabled), !demo);
+    assert.equal(input.events.filter(entry => entry.details?.code === "session.timing-reload-required").length, demo ? 0 : 1);
+  }
+});
+
 test("only the original sample measurements in an old session are cleared by a side import", async () => {
   const sample = createHarnessState(), { controller } = createInputHarness(sample);
   await controller.loadDesign(sampleNetlist, "built-in sample");

@@ -29,7 +29,8 @@ export function readWorkbenchViewContext(state, elements, domainWorkbench) {
         ? (state.compare.fullGraphs?.left?.nodes?.length || 0) + (state.compare.fullGraphs?.right?.nodes?.length || 0)
         : state.fullGraph?.nodes?.length ?? state.currentModule?.cells?.length ?? 0,
       moduleLabel: elements.moduleHierarchyCurrent.textContent || state.currentModule?.displayName || "Workspace",
-      sourceLabel: state.currentSourceLabel || "No design", viewMode: state.graph?.view?.mode || state.viewMode,
+      sourceLabel: (!state.compare.active && state.currentModule?.sourceFile) || state.currentSourceLabel || "No design",
+      viewMode: state.graph?.view?.mode || state.viewMode,
       leftModuleName: state.compare.leftModuleName, rightModuleName: state.compare.rightModuleName,
       pathEnabled: Boolean(state.graph?.path), leftPath: Boolean(state.compare.graphs.left?.path), rightPath: Boolean(state.compare.graphs.right?.path),
       leftMode: state.compare.graphs.left?.view?.mode, rightMode: state.compare.graphs.right?.view?.mode,

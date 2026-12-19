@@ -7,11 +7,11 @@ import { writeProcessLogSafely } from "./processLog.js";
 
 // Saving a snapshot never changes the operation timeline or command metadata.
 export function createSessionPersistenceController({ state, services, canPersist, readComparePath = () => null,
-  readSingleSelection, showSaveNotice }) {
+  readSingleSelection, readSessionHints, showSaveNotice }) {
   let marked;
   function getSessionSnapshot() {
     if (!hasLoadedDesignSource(state)) return null;
-    return createSessionSnapshot(state, readComparePath(), readSingleSelection?.());
+    return createSessionSnapshot(state, readComparePath(), readSingleSelection?.(), readSessionHints?.());
   }
   function persistSession() {
     if (hasLoadedDesignSource(state)) persistence.request();

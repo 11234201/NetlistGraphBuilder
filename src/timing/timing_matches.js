@@ -233,6 +233,10 @@ function addPinToGroup(cellPinGroups, normMatchPath, normFullPath, pinName, reco
   }
   const group = cellPinGroups.get(groupKey);
   group.recordCount++;
+  if (record.kind === "port") {
+    group.portFallback ??= { first: record, count: 0 };
+    group.portFallback.count++;
+  }
   const existing = group.pins[pinName];
   if (existing && !isPreferredTimingRecord(record, existing, group.pinPoints[pinName])) return;
   group.pinPoints[pinName] = record.point || "";
@@ -386,6 +390,9 @@ export function resolveCellTimingMatches(cellPinGroups, cellIndex, unit, stage, 
         continue;
       }
     }
+    // Record the compatibility match only once the cell is unambiguous.
+    const fallback = selectedEntry.group.portFallback;
+    if (fallback) diagnostics.kindFallback(fallback.first, "pin", fallback.count);
     matchedGroupByNodeId.set(nodeId, {
       cell: selectedEntry.cell,
       fullPath: selectedEntry.group.fullPath,

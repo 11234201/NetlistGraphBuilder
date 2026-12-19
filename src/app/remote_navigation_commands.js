@@ -10,6 +10,8 @@ import { sameOccurrence } from "./inspection_targets.js";
 import { readRemoteInspection, resolveInspectionFollow } from "./remote_netlist_inspection.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { parseFocusDepths, parseOccurrence } from "../contracts/remote_navigation.js";
+import { hasUniqueParent } from "./moduleNavigation.js";
+import { isSearchTargetInPath, isSearchTargetPositioned } from "./searchLocatePolicy.js";
 
 const scoped = new Set(["hierarchy enter","search open","selection set","selection get","selection clear","selection zoom",
   "inspect show","inspect connections","inspect follow","inspect tooltip","inspect copy","focus list","focus add","focus replace",
@@ -60,13 +62,21 @@ export function createNavigationCommands(services) {
     if (group === "adjust") (services.debugEditing || DISABLED_DEBUG_EDITING).requireEnabled();
     const activeAig = domainWorkbench.navigation.read();
     const zoomResult = !activeAig && name === "selection zoom" ? readAnalysisTarget() : null;
-    const side = ({A:"left",B:"right"})[opts.side] || zoomResult?.side;
-    const view = activeAig || read(side);
+    let side = ({A:"left",B:"right"})[opts.side] || zoomResult?.side;
+    let view = activeAig || read(side);
     if (opts.side && !view.compare) throw invalid("INVALID_SIDE","Only a Compare page accepts a side");
     if (zoomResult) {
       if (side !== zoomResult.side) throw invalid("NO_SELECTION","The current analysis result belongs to the other side");
       await run(() => zoomResult.locate());
       return {selection:null,tabs:["analysis"]};
+    }
+    const searchKey = name === "search open" ? reference(args[0]) : null;
+    if (name === "search open" && view.compare && !side && !view.selectedSide) {
+      // Search-first may not have a selectable object on either side. An ID
+      // shared by both sides still needs an explicit hit or an active side.
+      const matches = typeof searchKey === "string" ? searches.filter(item => item.id === searchKey) : [searchKey];
+      if (matches.length === 1) side = ({ A: "left", B: "right" })[matches[0]?.side];
+      if (side) view = read(side);
     }
     if (view.compare && scoped.has(name) && !side && !view.selectedSide)
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
@@ -80,19 +90,26 @@ export function createNavigationCommands(services) {
     }
     if (name === "search clear") { searches = []; services.clearSearch(); return {count:0}; }
     if (name === "search open") {
-      const key = reference(args[0]);
+      const key = searchKey;
       const selectedSide = ({left:"A",right:"B"})[view.side];
       const hit = typeof key === "string" ? searches.find(item => item.id === key && (!item.side || item.side === selectedSide)) ||
         searches.find(item => item.id === key) : key;
       if (!hit?.id) throw invalid("OBJECT_NOT_FOUND","Pass a result from search find");
       checkScope(hit,view);
-      if (hit.outsidePath) throw invalid("OUTSIDE_PATH","Search result is outside Show Path");
+      // Compare search carries the applied pair and both occurrence identities.
+      // Check them before reducing the hit to a local name or selecting a side.
+      if ((!activeAig && view.compare && !a.acceptsCompareSearch?.({ ...hit, side: view.side })) ||
+          (!view.compare && hit.searchScope !== undefined))
+        throw invalid("STALE_REFERENCE", "Search again in the applied Compare modules");
+      if (hit.outsidePath || view.compare && !isSearchTargetInPath(hit.target, view.graph))
+        throw invalid("OUTSIDE_PATH","Search result is outside Show Path");
       if (activeAig) return aigCommands({...job,args:[hit.id]},activeAig);
       if (!hit.target || !hit.moduleName) throw invalid("INVALID_ARGUMENT","Incomplete search result");
       if (view.compare && hit.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Search result belongs to another Compare module");
       if (view.compare) {
         if (hit.target.kind === "module") a.clearCompareSelection(view.side);
-        else if (hit.target.kind === "net" && isHiddenOutputRange(view.graph, hit.target.name) ||
+        else if (hit.target.kind === "port" && !isSearchTargetPositioned(hit.target, view.graph) ||
+            hit.target.kind === "net" && isHiddenOutputRange(view.graph, hit.target.name) ||
             displayedPartialPort(view.graph, hit.objectRef)) {
           await run(() => a.activateSearchResult({ ...hit, side: view.side }));
         } else {
@@ -121,10 +138,13 @@ export function createNavigationCommands(services) {
         if (!node?.referencedModuleName) throw invalid("NOT_SUBMODULE","The selected object is not a module instance");
         if (!hasHierarchyImplementation(node)) throw invalid("NOT_SUBMODULE","No implementation is available for this blackbox instance");
         const instance = getCompareNodeName(node);
+        const explicit = Boolean(view.occurrence?.occurrencePath?.length);
         const parents = rows.filter(row => row.moduleName === view.moduleName &&
-          (!view.occurrence || row.rootModuleName === view.occurrence.rootModuleName &&
+          (!explicit || row.rootModuleName === view.occurrence.rootModuleName &&
           sameOccurrencePath(row.occurrencePath, view.occurrence.occurrencePath)));
-        if (parents.length !== 1) throw invalid("OCCURRENCE_REQUIRED","Choose a parent occurrence",{candidates:parents.map(x => x.id)});
+        if (!hasUniqueParent(parents, !explicit && tree.truncated)) throw invalid("OCCURRENCE_REQUIRED",
+          tree.truncated ? "Hierarchy is incomplete. Choose a parent occurrence" : "Choose a parent occurrence",
+          { candidates: parents.map(x => x.id) });
         target = rows.find(row => row.parent === parents[0].id && row.instanceName === instance);
       } else return;
       if (!target) throw invalid("OCCURRENCE_NOT_FOUND","Hierarchy occurrence is unavailable");

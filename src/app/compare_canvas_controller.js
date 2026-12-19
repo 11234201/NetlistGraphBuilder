@@ -13,7 +13,7 @@ import { synchronizeViewportGesture } from "../foundation/viewport_gesture.js";
 import { createViewportFrame, createViewportFrameUpdate } from "../foundation/viewport_frame.js";
 import { getViewportDetailLevel } from "../foundation/viewport_detail.js";
 import { mountAdjustedView } from "./adjusted_canvas.js";
-import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
+import { hasHierarchyImplementation, hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
 import { getLayoutProvider } from "../layout/layoutProvider.js";
 import { createCompareTerminalCentering } from "./compare_terminal_centering.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
@@ -76,7 +76,7 @@ export function createCompareCanvasController({ state, elements, services, readT
         });
       }
       const kind = getCompareNodeSelectionKind(graphNode), name = getCompareNodeName(graphNode);
-      if (hit.kind === "port" || (hit.kind === "pin" && hasHierarchyPinTargets(graphNode))) {
+      if (hit.kind === "port" || hasHierarchyImplementation(graphNode) || (hit.kind === "pin" && hasHierarchyPinTargets(graphNode))) {
         terminalCentering.selectTerminal(kind, name, side, state.compare.graphs[side]?.moduleName);
       } else services.selectCompareObject(kind, name, true, side);
       return;

@@ -94,19 +94,23 @@ export function traceExplicitOccurrences(roots, context, hierarchyIndex) {
     return [{ rootMod, rootModuleName, pathSegments: segments, startByModule, providerPath: true,
       key: rootMod.name + "::" + formatOccurrencePath(segments) }];
   }
-  return roots.map((root) => {
-    const traced = traceOccurrence(root, segments, hierarchyIndex, context.currentMod);
+  const trace = allowLabels => roots.map((root) => {
+    const traced = traceOccurrence(root, segments, hierarchyIndex, context.currentMod, allowLabels);
     if (traced || context.explicitRootModuleName || segments.length < 2) return traced;
     const rootName = normalizeHierarchicalName(root.originalName || root.name);
     return matchesRootIdentifier(segments[0], rootName, context.moduleNames)
-      ? traceOccurrence(root, segments.slice(1), hierarchyIndex, context.currentMod) : null;
+      ? traceOccurrence(root, segments.slice(1), hierarchyIndex, context.currentMod, allowLabels) : null;
   }).filter(Boolean);
+  // A colon is legal in an escaped identifier. Only try old instance:type
+  // display paths if no root proves the complete identity as written.
+  const exact = trace(false);
+  return exact.length || !segments.some(segment => segment.includes(":")) ? exact : trace(true);
 }
 
 // A live path contains complete instance names. Older navigation state may
 // have split one of those names at a slash. Prefer the supplied boundaries
 // whenever they lead to the target, trying only prefixes present in the IR.
-export function resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, targetModule) {
+export function resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, targetModule, allowLabels = false) {
   const pending = [{ mod: rootMod, offset: 0 }];
   const visited = new Map();
   while (pending.length) {
@@ -125,6 +129,15 @@ export function resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, target
     for (let i = step.offset + 1; ; i++) {
       const child = children.get(instance);
       if (child) candidates.push({ mod: child, offset: i, instance, parent: step });
+      else if (allowLabels) {
+        const colon = instance.lastIndexOf(":");
+        const name = colon > 0 && instance.slice(0, colon);
+        const legacy = name && children.get(name);
+        if (legacy && [legacy.name, legacy.originalName].some(type =>
+          type && normalizeOccurrenceInstance(type) === instance.slice(colon + 1))) {
+          candidates.push({ mod: legacy, offset: i, instance: name, parent: step });
+        }
+      }
       const prefix = instance.replace(/\\+$/, "");
       if (i === segments.length || !slashPrefixes.has(prefix)) break;
       instance = prefix + "/" + segments[i];
@@ -134,8 +147,8 @@ export function resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, target
   return null;
 }
 
-function traceOccurrence(rootMod, segments, hierarchyIndex, targetModule) {
-  let step = resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, targetModule);
+function traceOccurrence(rootMod, segments, hierarchyIndex, targetModule, allowLabels) {
+  let step = resolveOccurrenceSteps(rootMod, segments, hierarchyIndex, targetModule, allowLabels);
   if (!step) return null;
   const steps = [];
   while (step.parent) {

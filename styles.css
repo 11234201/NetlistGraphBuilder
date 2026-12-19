@@ -1900,6 +1900,7 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .file-import-group .menu-heading { color: var(--text); }
 .file-companion-actions { padding-top: 4px; margin: 4px 0 0; border-top: 1px solid var(--ui-border); }
 .menu-action[aria-disabled="true"] { opacity: .48; cursor: not-allowed; }
+#resumeCompareButton { overflow-wrap: anywhere; white-space: normal; }
 .menu-note { margin: 8px 10px; color: var(--ui-muted); font-size: 11px; line-height: 1.5; }
 #compareSvgGuide:not([hidden]) {
   display: grid;
@@ -2143,7 +2144,16 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .navigation-hierarchy > summary { padding: 12px; color: var(--ui-muted); font: 11px Consolas, monospace; overflow-wrap: anywhere; cursor: pointer; }
 .hierarchy-content { padding: 0 10px 12px; display: grid; gap: 8px; }
 .module-hierarchy-body { max-height: none; overflow: visible; }
-.module-hierarchy-link { min-height: 28px; font-size: 12px; }
+.module-hierarchy-tree { --leaf-height: 28px; --leaf-gap: 3px; }
+.module-hierarchy-link { min-height: var(--leaf-height, 28px); font-size: 12px; }
+.module-hierarchy-tree .hierarchy-leaves {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: var(--leaf-gap);
+  content-visibility: auto;
+  contain-intrinsic-block-size: calc(var(--visible-leaves) * (var(--leaf-height) + var(--leaf-gap)) - var(--leaf-gap));
+}
 .navigation-panel > [data-nav-panel] > .help-text { padding: 0 12px; }
 .panel-resize-handle { width: 6px; min-height: 0; background: #e8edf1; cursor: col-resize; touch-action: none; position: relative; z-index: 3; }
 .panel-resize-handle:hover, .panel-resize-handle:focus-visible { background: #91b7bd; }
@@ -2376,6 +2386,8 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #statusBar { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-bar button { border: 0; background: transparent; color: var(--ui-muted); height: 24px; padding: 0 5px; white-space: nowrap; cursor: pointer; font-size: 11px; }
 .status-bar button[aria-expanded=true] { color: var(--ui-accent); background: var(--ui-accent-soft); }
+.status-fields { display: grid; gap: 12px; padding: 16px 16px 0; font-size: 12px; font-weight: 600; }
+.status-fields textarea { width: 100%; min-height: 0; margin: 4px 0 0; padding: 8px; font-weight: 400; overflow-wrap: anywhere; }
 .app-shell:has(:is(.live-provider-status, #sessionSaveNotice):not([hidden])) { --status-row-height: minmax(24px, auto); }
 .status-bar:has(:is(.live-provider-status, #sessionSaveNotice):not([hidden])) { flex-wrap: wrap; }
 .status-bar:has(#sessionSaveNotice:not([hidden])) { row-gap: 0; }

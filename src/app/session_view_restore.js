@@ -3,7 +3,7 @@ import { normalizeFocusedRootNodeIds } from "./focusedViewPolicy.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { findGraphNodeByName, graphTerminalPorts, queryGraphSignalEdges, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
-import { createModuleHierarchyLookup, DEFAULT_MODULE_HIERARCHY_LIMITS } from "../domains/netlist/module_hierarchy.js";
+import { matchesArchivedOccurrence } from "./archived_occurrence.js";
 
 export function restoreSessionNavigation(restore, bridge) {
   const roots = normalizeFocusedRootNodeIds(restore?.focusedRootNodeIds, restore?.coneRootNodeId);
@@ -31,16 +31,8 @@ export function restoreSessionCameraAndRouting(restore, { bridge, overrides, set
 
 function validOccurrence(document, occurrence, ref) {
   const path = occurrence?.occurrencePath || [];
-  if (!sameOccurrencePath(path, ref.occurrencePath || []) || path.length > DEFAULT_MODULE_HIERARCHY_LIMITS.maximumDepth) return false;
-  if (!path.length) return true;
-  const lookup = createModuleHierarchyLookup(document.model.modules);
-  let module = lookup.root(occurrence.rootModuleName);
-  for (const instance of path) {
-    const cell = module?.cells.find(item => item.instance === instance);
-    if (!cell) return false;
-    module = lookup.child(module, cell);
-  }
-  return module?.name === ref.unitId;
+  return sameOccurrencePath(path, ref.occurrencePath || []) &&
+    (!path.length || matchesArchivedOccurrence(document.model, occurrence, ref.unitId));
 }
 
 // Resolve against the installed display, preserving the logical bit or pin.

@@ -93,13 +93,19 @@ export function createWorkbenchShell({
       catch { /* A focus or logging failure must not undo the disclosure. */ }
     }
   }
+  function returnControl(group) {
+    const opener = group.opener;
+    if (!opener || opener.isConnected === false || opener.disabled || opener.closest?.("[inert], [hidden]") ||
+        opener.getClientRects?.().length === 0) return group.toggle;
+    return opener;
+  }
   function setPanelOpen(panel, open) {
     if (disposed || !elements[panel]) return;
     const group = elements[panel];
     if (open) group.opener = group.toggle;
     prefs[`${panel}Open`] = Boolean(open);
     if (layout[panel].mode === "drawer") drawerPanel = open ? panel : (drawerPanel === panel ? null : drawerPanel);
-    if (!open && group.panel?.contains(document.activeElement)) focusControl(panel, group.opener || group.toggle);
+    if (!open && group.panel?.contains(document.activeElement)) focusControl(panel, returnControl(group));
     render();
     save();
   }
@@ -226,7 +232,14 @@ export function createWorkbenchShell({
   });
   listen(document, "workbench-open-path", (event) => {
     if (disposed) return;
+    const opener = event.detail?.opener;
+    const menu = opener?.closest?.(".toolbar-menu");
+    const previous = drawerPanel === "navigator" && elements.navigator.opener;
+    if (menu) popovers.dismiss();
     setPanelOpen("navigator", true);
+    if (opener && !elements.navigator.panel?.contains(opener)) {
+      elements.navigator.opener = menu?.querySelector("summary") || opener;
+    } else if (previous) elements.navigator.opener = previous;
     if (!document.body?.classList?.contains?.("has-domain-workspace")) {
       selectNavigatorTab("path");
       if (event.detail?.focusSearch) document.querySelector("#pathFind")?.focus?.();
@@ -253,7 +266,7 @@ export function createWorkbenchShell({
         const closed = drawerPanel;
         drawerPanel = null;
         render();
-        focusControl(closed, elements[closed].opener || elements[closed].toggle);
+        focusControl(closed, returnControl(elements[closed]));
         event.preventDefault();
         return;
       }
@@ -269,6 +282,7 @@ export function createWorkbenchShell({
       const input = document.querySelector("#searchInput");
       if (!input || input.disabled) return;
       event.preventDefault();
+      popovers.dismiss();
       input.focus();
       input.select?.();
     }

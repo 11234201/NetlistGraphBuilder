@@ -49,6 +49,11 @@ await runBrowserTest(async ({ browser, url }) => {
           svg: document.querySelector("#schematicMount svg").outerHTML,
           domainVisible: !document.querySelector("#domainToolbar").hidden
         }));
+        // This BLIF fixture gets block labels from a separate analysis job.
+        // Let it finish on the current view while the stale manifest is still held.
+        if (domain === "aig") {
+          await page.locator("#schematicMount svg .aig-block-label").first().waitFor({ state: "attached", timeout: 10000 });
+        }
         // Settle the status-driven shell refresh before comparing the view.
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const before = await readView();

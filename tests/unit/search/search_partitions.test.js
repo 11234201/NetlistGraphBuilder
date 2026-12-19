@@ -4,6 +4,8 @@ import { createWorkbenchSearchScope } from "../../../src/app/workbench_search_sc
 import { buildDesignSearchIndex, designSearchWindow, searchDesignIndex } from "../../../src/search/designSearch.js";
 import { parseVerilog } from "../../../src/parser/verilogParser.js";
 import { createSearchControls } from "../../../src/ui/searchControls.js";
+import { createNavigationCommands } from "../../../src/app/remote_navigation_commands.js";
+import { buildSchematicGraph } from "../../../src/netlist/graph.js";
 
 function makeContext() {
   const document = { documentId: "design", sourceRevision: 1 };
@@ -17,6 +19,67 @@ const source = name => `module ${name}(input [7:0] bus, output y);
   wire n; BUF shared(.A(bus[2]),.Y(n)); BUF shared_next(.A(n),.Y(y)); endmodule`;
 const rows = Object.freeze(buildDesignSearchIndex(parseVerilog(source("alpha") + "\n" + source("beta"))));
 const all = window => Array.from({ length: window.length }, (_, i) => window.at(i));
+
+test("bounded command search defers identity to the returned hits and preserves ranking", () => {
+  const context = makeContext();
+  const scope = createWorkbenchSearchScope({ readContext: () => context });
+  const projected = new Set();
+  const index = Object.freeze(Array.from({ length: 60 }, (_, i) => ({
+    ...rows.find(row => row.kind === "instance"), moduleName: i % 2 ? "beta" : "alpha", id: String(i),
+    get objectRef() { projected.add(i); }
+  })));
+  for (const query of ["absent", "shared"]) {
+    const expected = searchDesignIndex(scope.scopeSearchIndex(index), query);
+    projected.clear();
+    const matches = searchDesignIndex(scope.scopeSearchIndex(index, { bounded: true }), query);
+    assert.deepEqual(matches, expected);
+    assert.equal(matches.length, query === "absent" ? 0 : 24);
+    assert.deepEqual([...projected], matches.map(hit => Number(hit.id)));
+  }
+});
+
+test("Compare search open validates an ID or result against its applied root, occurrence, side and pair before navigation", async () => {
+  const context = makeContext();
+  const scope = createWorkbenchSearchScope({ readContext: () => context });
+  const full = buildSchematicGraph(parseVerilog(source("alpha")).modules[0]);
+  const actions = [];
+  const execute = createNavigationCommands({
+    read: side => ({ ...context.document, compare: true, side, moduleName: context.modules[side], full, graph: full,
+      occurrence: context.occurrences[side] }),
+    domainWorkbench: { navigation: { read: () => null } },
+    search: query => searchDesignIndex(scope.scopeSearchIndex(rows, { bounded: true }), query),
+    actions: { acceptsCompareSearch: scope.accepts,
+      selectCompareObject: (kind, name, _, side) => actions.push([kind, name, side]),
+      focusSelectedCell: () => actions.push("zoom") },
+    renderCompletion: { run: fn => fn() }
+  });
+  const find = async () => (await execute({ name: "search find", args: ["shared"], opts: {} }))[0];
+  const open = (hit, side = "A") => execute({ name: "search open", args: [hit], opts: { side } });
+  const stale = hit => assert.rejects(open(hit), { code: "STALE_REFERENCE" });
+  for (const change of [
+    () => { context.occurrences.left.occurrencePath = ["u3"]; },
+    () => { context.occurrences.left.rootModuleName = "another"; },
+    () => { context.modules.right = "alpha"; },
+    () => { context.documents.right = { ...context.document }; }
+  ]) {
+    const hit = await find();
+    await assert.rejects(open(hit, "B"), { code: "STALE_REFERENCE" });
+    change();
+    await stale(hit.id);
+    await stale(hit);
+    assert.deepEqual(actions, []);
+  }
+  const fresh = await find();
+  // Both sides are now on alpha. A shared ID alone cannot choose an instance.
+  await assert.rejects(execute({ name: "search open", args: [fresh.id], opts: {} }), { code: "SIDE_REQUIRED" });
+  await stale({ ...fresh, searchScope: undefined });
+  await stale({ ...fresh, searchScope: fresh.searchScope - 1 });
+  await stale({ ...fresh, objectRef: { ...fresh.objectRef, occurrencePath: ["other"] } });
+  context.pickerDraft = { left: "beta", right: "beta" };
+  await open(fresh.id);
+  await execute({ name: "search open", args: [fresh], opts: {} });
+  assert.deepEqual(actions, [["cell", "shared", "left"], "zoom", ["cell", "shared", "left"], "zoom"]);
+});
 
 test("a lazy Compare window preserves every ranked row, side and selected signal identity", () => {
   const context = makeContext();

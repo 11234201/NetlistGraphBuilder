@@ -11,6 +11,7 @@ import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_p
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 import { normalizeViewportFrame } from "../foundation/viewport_frame.js";
 import { normalizeTimingDisplayPolicy } from "../timing/timing_badges.js";
+import { isBuiltInSample } from "./design_source_identity.js";
 
 export function getSessionTimingDisplayPolicy(session) {
   const stored = session?.timingDisplayPolicy;
@@ -49,7 +50,15 @@ export function comparePathSnapshot(state) {
   return archiveComparePathCameraFrames(createViewHistoryEntry(state, { kind: "compare" }));
 }
 
-export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(state), selectedObjectRef = null) {
+export function sessionTimingDisabled(state) {
+  // File reports stay in memory. After replacement, including a side-specific
+  // override, never repopulate the sample with synthetic measurements on reload.
+  return state.sourceFiles?.length === 1 && isBuiltInSample(state.sourceFiles[0]) &&
+    Boolean(!state.timing?.builtInSample || state.compare?.sideTiming?.left || state.compare?.sideTiming?.right);
+}
+
+export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(state), selectedObjectRef = null,
+  { timingDisabled = sessionTimingDisabled(state), comparePair } = {}) {
   const focusedRootNodeIds = normalizeFocusedRootNodeIds(
     state.focusedRootNodeIds,
     state.coneRootNodeId
@@ -69,6 +78,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     ...(selectedObjectRef && { selectedObjectRef: createObjectRef(selectedObjectRef) }),
     compareSync: normalizeCompareSyncSettings(state.compare),
     ...(compareEntry ? { comparePathView: archiveComparePathCameraFrames(compareEntry) } : {}),
+    ...(!compareEntry && comparePair && { comparePair }),
     showPath: state.showPath, occurrenceContext: state.occurrenceContext,
     viewMode: state.viewMode,
     coneRootNodeId: state.coneRootNodeId,
@@ -91,6 +101,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     presentationPolicy: { ...(state.presentationPolicy || {}) },
     comparePresentationPolicies: comparePresentationPolicies(state),
     connectionProjectionVersion: NETLIST_BUS_PROJECTION_VERSION,
+    ...(timingDisabled && { timingDisabled: true }),
     timingDisplayPolicy: {
       metrics: [...(state.timingDisplayPolicy?.metrics || ["slack"])],
       thresholdUnit: "ns",

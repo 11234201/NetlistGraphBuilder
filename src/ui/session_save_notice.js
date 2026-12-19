@@ -15,7 +15,13 @@ export function choosePreviousSession(document, unsavedName, previousName) {
   document.getElementById("sessionUnsavedName").textContent = unsavedName
     ? `This tab could not save the latest changes to ${unsavedName}.`
     : "This tab could not save the latest changes.";
-  document.getElementById("sessionPreviousName").textContent = `Last saved copy · ${previousName || "Netlist"}`;
+  const previous = document.getElementById("sessionPreviousName");
+  previous.hidden = !previousName;
+  previous.textContent = previousName ? `Last saved copy · ${previousName}` : "";
+  dialog.querySelector('[value="previous"]').hidden = !previousName;
+  document.getElementById("sessionRecoveryHint").textContent = previousName
+    ? "Restore the older copy or start with an empty workspace and open your original files."
+    : "No saved copy is available. Start with an empty workspace and reopen your original files.";
   return new Promise(resolve => {
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "previous"), { once: true });
     dialog.showModal();

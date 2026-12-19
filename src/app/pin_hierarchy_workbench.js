@@ -9,11 +9,23 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
     if (!module) throw Object.assign(new Error("Hierarchy module is no longer available"), {
       code: "hierarchy.module-unavailable"
     });
+    if (target.kind === "module" && !side) {
+      // Retain Single's saved module workspace. Its render boundary owns any
+      // failure and publishes the status only after a successful installation.
+      return actions.selectModule(module.name, { ...target, readyMessage: `Opened submodule ${module.displayName}` });
+    }
     return actions.runViewHistoryTransaction({
-      label: label || (target.instance ? "Step out to parent pin" : "Step into module pin"),
+      label: label || (target.kind === "module" ? "Open child module" : target.instance ? "Step out to parent pin" : "Step into module pin"),
       affectedSessionIds: [side ? `compare:${side}` : "single:primary"]
     }, () => new Promise((resolve, reject) => {
       const complete = graph => {
+        if (target.kind === "module") {
+          actions.setCompareTransform(side, { x: 0, y: 0, scale: 1 }, false, { fitCurrent: true });
+          actions.applyCompareTransforms();
+          actions.clearCompareSelection(side);
+          resolve(true);
+          return;
+        }
         const { node, objectRef } = selectPinHierarchyTarget(graph, target, documentId);
         if (side) {
           const kind = target.kind === "net" ? "net" : target.objectKind || (target.instance ? "cell" : "port");
@@ -56,8 +68,8 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
   }
   const navigatePin = createPinHierarchyNavigation({
     readContext, openTarget,
-    chooseOccurrence: (occurrences, moduleName) =>
-      chooseOccurrence(readDocumentElement().ownerDocument, occurrences, moduleName),
+    chooseOccurrence: (occurrences, moduleName, truncated) =>
+      chooseOccurrence(readDocumentElement().ownerDocument, occurrences, moduleName, truncated),
     setStatus: (...args) => services.setStatus(...args),
     logProcess: (...args) => services.logProcess(...args)
   });

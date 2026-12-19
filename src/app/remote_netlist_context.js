@@ -101,11 +101,16 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   }));
   function readHierarchy() {
     const current = readCompareSource(activeSide());
-    return current.pinned ? snapshotHierarchy(current.modules) : matches(source) ? source.hierarchy : state.design ? buildModuleHierarchy(state.design) : null;
+    if (current.pinned) return snapshotHierarchy(current.modules);
+    if (matches(source)) return source.hierarchy;
+    if (!state.design) return null;
+    return state.design.modules && Object.isFrozen(state.design.modules)
+      ? snapshotHierarchy(state.design.modules) : buildModuleHierarchy(state.design);
   }
   return {
     providerPort, search, readHierarchy, reportHierarchyFailure: report,
     hierarchyControls: { readHierarchy, reportHierarchyFailure: report,
+      readHierarchyRevision: () => JSON.stringify([state.document?.documentId, state.document?.sourceRevision]),
       readCurrentModule: () => state.currentModule?.name, readOccurrence: () => state.occurrenceContext },
     modules: (side = activeSide()) => { const current = readCompareSource(side);
       return current.modules.map(module => ({ id: module.name, name: module.name, active: module.name === current.scope.moduleName })); },

@@ -8,6 +8,7 @@ import { defineDomainFeature } from "../../contracts/domain_feature.js";
 import { createObjectRef } from "../../contracts/object_ref.js";
 import { createViewQuery } from "../../contracts/view_query.js";
 import { createStructureWorkerRuntime } from "../../analysis/structure_worker_runtime.js";
+import { summarizeStructureWork } from "../../analysis/structure_diagnostics.js";
 import { parseVerilog } from "../../parser/verilogParser.js";
 import { buildDesignSearchIndex, searchDesignIndex } from "../../search/designSearch.js";
 import { analyzeHierarchicalCone, buildModuleConnectivityTemplates, projectHierarchicalCone } from "./hierarchy_connectivity.js";
@@ -30,6 +31,11 @@ export function retainNetlistSearchIndex(document, index) {
 export const netlistFeature = defineDomainFeature({
   id: NETLIST_DOMAIN_ID,
   pathIndex: netlistPathIndex,
+  analysisActivity: Object.freeze({
+    title: "Reconvergence",
+    stages: Object.freeze({ reconvergence: "Checking reconvergence" }),
+    partialSummary: result => summarizeStructureWork(result, result.reconvergence)
+  }),
   createAnalysisService(_document, workspace) {
     return createStructureWorkerRuntime(workspace.analysisModel, {
       workerFactory: () => new Worker(new URL("./reconvergence_worker.js", import.meta.url), { type: "module" })

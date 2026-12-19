@@ -30,6 +30,20 @@ function importer(loadText, initialMode = "Single", importRequests = createImpor
   return {run, errors, requests};
 }
 
+test("remote automatic JSON identification passes through prepared data and respects supersession", async () => {
+  const imports = createImportRequests(), seen = [];
+  const run = createRemoteFileImport({context: () => ({mode:"Single"}), importRequests:imports,
+    priority:getQuickInputPriority, logFile:assert.fail, loadText: (_text, options) => seen.push(options) });
+  const job = {name:"files import", opts:{}, files:[{name:"unknown.txt", text:'{"points":{"g/Y":{"slack":-1}}}'}]};
+  const pending = run(job);
+  imports.begin();
+  await assert.rejects(pending, {code:"CANCELLED"});
+  assert.equal(seen.length, 0);
+  await run(job);
+  assert.equal(seen[0].preparedAttachment.summary.recordCount, 1);
+  assert.equal(seen[0].kind, "timing");
+});
+
 test("server mixed import prioritizes designs, returns every original file row and retains an error's context", async () => {
   const broken = Error("bad BLIF");
   const {run, errors, requests} = importer(text => { if (text === "broken") throw broken; }, "AIG");
@@ -62,6 +76,45 @@ test("mixed import skips attachments when every requested design failed", async 
     return true;
   });
   assert.equal(requests.length,1);
+});
+
+test("ambiguous or failed server design inputs never target the previous netlist with companions", async () => {
+  for (const main of [{name:"broken.blif", error:{code:"ENOENT",message:"gone"}},
+    {name:"broken.dot", text:"bad"}, {name:"unknown.txt", text:"unknown"}]) {
+    for (const attachment of [{name:"a.rpt", text:"timing"}, {name:"layout.json", text:'{"kind":"netlist-layout-golden"}'}]) {
+      for (const files of [[main, attachment], [attachment, main]]) {
+        const failure = Error("bad design");
+        const {run, requests, errors} = importer(text => { if (text === "bad") throw failure; });
+        await assert.rejects(run({ name:"files import", id:"pair", opts:{}, files }), error => {
+          assert.equal(error.code, "IMPORT_FAILED");
+          assert.deepEqual(error.files.map(row => row.status), files.map(file => file === main ? "failed" : "skipped"));
+          return true;
+        });
+        assert.ok(requests.every(entry => entry.name === main.name));
+        if (main.text === "bad") {
+          assert.equal(errors.length, 1);
+          assert.equal(errors[0].error, failure);
+          assert.equal(errors[0].details.documentVersion, 2);
+        }
+      }
+    }
+  }
+});
+
+test("successfully opened server netlist permits retrying attachments for the original target only", async () => {
+  let broken = true;
+  const {run, requests} = importer(text => { if (broken && text === "timing") throw Error("timing"); });
+  const timing = {name:"x.rpt", text:"timing"};
+  const job = {name:"files import", opts:{}, files:[timing]};
+  const first = await run({...job, files:[timing, {name:"main.v",text:"design"}]});
+  assert.deepEqual(first.continuation.seenKinds, ["netlist"]);
+  broken = false;
+  const retry = {...job, continuation:first.continuation};
+  await assert.rejects(run({...retry, opts:{side:"B"}}), {code:"STALE_DOCUMENT"});
+  await assert.rejects(run({...retry, name:"timing add"}), {code:"STALE_DOCUMENT"});
+  assert.equal((await run(retry)).partial, false);
+  assert.equal((await run(job)).partial, false);
+  assert.deepEqual(requests.map(row => row.kind), ["netlist", "timing", "timing", "timing"]);
 });
 
 test("unreadable Verilog inputs keep Timing off the previous document and allow independent AIGs", async () => {

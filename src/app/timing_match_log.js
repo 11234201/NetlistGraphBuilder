@@ -21,8 +21,15 @@ export function createTimingMatchReporter() {
       documentId: document?.documentId, documentRevision: document?.sourceRevision,
       moduleName: graph.moduleName, scopedRecordCount, excludedRecordCount: diagnostics.reportRecordCount - scopedRecordCount,
       matchedRecordCount, unmatchedRecordCount, candidateMatchedRecordCount: summary.candidateMatchedRecordCount,
-      ambiguousOccurrenceCount, occurrenceExamples, ...diagnostics
+      ambiguousOccurrenceCount, occurrenceExamples, kindFallbacks: diagnostics.kindFallbacks, ...diagnostics
     };
+    // Include the compatibility counts even on a fully identified document
+    // without spending the log's field budget on empty sample lists.
+    if (details.kindFallbacks) {
+      for (const key of ["unmatchedExamples", "ambiguousExamples", "excludedExamples", "cellsWithoutTiming"]) {
+        if (details[key]?.length === 0) delete details[key];
+      }
+    }
     // Artifact snapshots can be cloned on a redraw. Compare the bounded outcome
     // and the identity of the imported dataset, independent of render request ID.
     const key = JSON.stringify([workspaceArtifactReference(timing), details]);

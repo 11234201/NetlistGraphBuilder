@@ -8,6 +8,21 @@ import { filterModuleHierarchy, renderModuleHierarchyPanel } from "../../src/ui/
 const module = (name, cells = [], displayName = name) => ({ name, displayName, cells });
 const instance = (name, type) => ({ instance: name, instanceDisplayName: name, type });
 
+test("module hierarchy resolves cells once per definition, including truncated and recursive paths", () => {
+  for (const count of [1, 100, 2000]) {
+    let reads = 0;
+    const cells = Array.from({length:100}, (_, i) => ({instance:"c" + i, get type() { reads++; return "BUF"; }}));
+    const roots = buildModuleHierarchy({modules:[
+      module("top", Array.from({length:count}, (_, i) => instance("u" + i, "leaf"))),
+      module("leaf", [...cells, instance("child", "nested")]),
+      module("nested", [instance("self", "nested")])
+    ]});
+    assert.equal(reads, cells.length);
+    assert.equal(roots.truncated, count === 2000);
+    assert.equal(roots[0].children[0].children[0].children[0].cycle, true);
+  }
+});
+
 test("module hierarchy preserves repeated instances and identifies top modules", () => {
   const roots = buildModuleHierarchy({ modules: [
     module("leaf"),
@@ -74,6 +89,18 @@ test("module hierarchy bounds repeated expansion and reports truncation", () => 
   assert.equal(roots.truncated, true);
   assert.equal(roots[0].truncated, true);
   assert.match(renderModuleHierarchyPanel(roots, "top"), /More instances omitted/);
+});
+
+test("filtered hierarchy reports incomplete coverage even when no visible node matches", () => {
+  const design = {modules:[module("top",[instance("a","child"), instance("b","child")]), module("child")]};
+  for (const maximumNodes of [2, 3]) {
+    for (const query of ["missing","a"]) {
+      const filtered = filterModuleHierarchy(buildModuleHierarchy(design,{maximumNodes}), query);
+      const html = renderModuleHierarchyPanel(filtered, null, {query});
+      assert.equal(html.includes("listed instances"), maximumNodes === 2);
+      assert.equal(html.includes("data-hierarchy-search"), maximumNodes === 2);
+    }
+  }
 });
 
 test("module hierarchy filtering keeps matching occurrences and their ancestor path", () => {

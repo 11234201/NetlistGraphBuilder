@@ -20,6 +20,10 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { fitViewport } from "./view_query_candidate.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 
+function indexedOnly(graph) {
+  return graph?.view?.mode === "search-first" && !graph.path;
+}
+
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createGoldenController({ state, elements, services, activity, exportScene = (scene) => scene,
@@ -35,6 +39,12 @@ export function createGoldenController({ state, elements, services, activity, ex
     if (!graph || (side ? !state.compare.workspaceIdentity : !state.currentModule || !state.singleWorkspaceIdentity)) {
       if (capture) throw Object.assign(new Error("The requested workspace is not ready to export"),{code:"WORKSPACE_UNAVAILABLE"});
       services.setStatus("Wait for the current Single workspace before exporting SVG");
+      return;
+    }
+    if (indexedOnly(graph)) {
+      const message = "Search-first has no drawing. Open a Focused or Whole view before exporting SVG.";
+      if (capture) throw Object.assign(new Error(message), { code: "WORKSPACE_UNAVAILABLE" });
+      services.setStatus(message);
       return;
     }
     const unit = side ? graph.moduleName : state.currentModule.name;
@@ -123,9 +133,9 @@ export function createGoldenController({ state, elements, services, activity, ex
     });
     const commit = () => {
       if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
-      if (state.currentModule?.name !== module.name || imported.display.showPath || occurrence) {
-        services.selectModule(module.name, { deferRender: true, ...(imported.display.showPath || occurrence
-          ? { occurrencePath: occurrence?.occurrencePath || [], rootModuleName: occurrence?.rootModuleName } : {}) });
+      if (state.currentModule?.name !== module.name || imported.display.showPath || occurrence || state.occurrenceContext) {
+        services.selectModule(module.name, { deferRender: true,
+          occurrencePath: occurrence?.occurrencePath || [], rootModuleName: occurrence?.rootModuleName });
       }
       warnLegacyCollapse(imported.display, services.logProcess, "golden.restore");
       applyLayoutGoldenState(state, imported, (value) => services.singleViewSession.importNavigation(value));
@@ -303,7 +313,7 @@ export function createGoldenController({ state, elements, services, activity, ex
       elements.saveGoldenDiagnosticsButton.hidden = !debugEditing.enabled;
       elements.saveGoldenDiagnosticsButton.disabled = !debugEditing.enabled || elements.saveGoldenButton.disabled;
     }
-    elements.exportSvgButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;
+    elements.exportSvgButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable || indexedOnly(state.graph);
     elements.resetLayoutButton.disabled = state.compare.active
       ? !services.hasCompareLayoutOverrides()
       : state.nodePositions.size === 0 && state.nodeSizes.size === 0 && services.countGraphOverrides() === 0;

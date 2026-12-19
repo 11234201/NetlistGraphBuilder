@@ -38,6 +38,7 @@ function fixture(mode) {
 }
 
 test("the UX command has distinct, existing groups and rejects invalid selections or deadlines", async () => {
+  assert.equal(uxSuites.length, 20);
   assert.equal(new Set(uxSuites).size, uxSuites.length);
   for (const name of uxSuites) assert.ok(existsSync(new URL(`../e2e/${name}_e2e.mjs`, import.meta.url)), name);
   for (const suites of [[], ["../outside"], [uxSuites[0], uxSuites[0]]]) {

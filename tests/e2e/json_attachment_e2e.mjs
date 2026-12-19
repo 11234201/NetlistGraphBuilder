@@ -79,6 +79,47 @@ async function verify({ page, mount }) {
   assert.equal(await mount.locator('[data-node-id="cell:u_parity"]').count(), 1);
 }
 
+async function clipboard({ page, mount }) {
+  const paste = source => page.evaluate(text => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document.body.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles:true, cancelable:true}));
+  }, source);
+  const status = page.locator("#statusBar");
+  const start = counts.worker.parse;
+  await paste(timing);
+  await status.filter({hasText:"Loaded timing pasted timing"}).waitFor();
+  await paste(golden);
+  await status.filter({hasText:"Loaded Golden pasted Golden"}).waitFor();
+  assert.equal(counts.main.parse, 0);
+  assert.equal(counts.worker.parse - start, 2);
+  const previous = await mount.locator("svg").elementHandle();
+  await page.evaluate(() => {
+    window.Worker = class extends Worker {
+      postMessage(data, ...rest) {
+        if (!data.request?.clipboard) return super.postMessage(data, ...rest);
+        window.pendingPaste = this;
+      }
+      terminate() {
+        if (window.pendingPaste === this) window.pendingPaste = null;
+        super.terminate();
+      }
+    };
+  });
+  await paste(timing);
+  await page.waitForFunction(() => window.pendingPaste);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.pendingPaste === null);
+  await page.evaluate(() => { window.Worker = Object.getPrototypeOf(window.Worker); });
+  await paste('{"points":\n}');
+  const {visible:[failure], entries} = await readFailureLog(page, "error", "paste-json.failed", 1);
+  assert.equal(failure.operation, "paste-json");
+  assert.equal(failure.error.line, 2);
+  assert.match(failure.error.stack, /parse_request/);
+  assert.deepEqual(entries.filter(row => row.level === "error").map(row => row.details), [failure]);
+  assert.ok(await previous.evaluate(node => node.isConnected));
+}
+
 async function inline({ page }) {
   await page.evaluate(() => { globalThis.Worker = undefined; });
   await page.locator("#fileInput").setInputFiles(file("inline.json", '{"private":}'));
@@ -92,5 +133,5 @@ async function inline({ page }) {
   assert.deepEqual(entries.filter(row => row.level === "error").map(row => row.details), [failure]);
 }
 
-await runInspectorCases({ setup, run: verify }, { run: inline });
+await runInspectorCases({ setup, run: verify }, { setup, run: clipboard }, { run: inline });
 console.log("Late Timing and v1 Golden use one Worker read and parse each. Invalid JSON Log and JSONL retained the error location.");

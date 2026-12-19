@@ -1,4 +1,4 @@
-export function createWorkbenchContextController({ document, windowTarget, readContext, closeLog }) {
+export function createWorkbenchContextController({ document, windowTarget, readContext, closeLog, onStatusFailure }) {
   const get = (id) => document.getElementById(id);
   const removers = [];
   let frame = null;
@@ -17,7 +17,7 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     if (disposed) return;
     const context = readContext();
     const compare = context.compareActive;
-    refreshCompareExportGuide(context, get, text);
+    refreshExportGuide(context, get, text);
     const title = compare ? `${context.leftModuleName || "A"} / ${context.rightModuleName || "B"}` : context.moduleLabel;
     text("workspaceTitle", title);
     get("workspaceTitle").title = title;
@@ -42,6 +42,8 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     text("focusedRootPreview", activeRoot?.querySelector("[data-focused-root-activate]")?.textContent || activeRoot?.textContent?.replace(/×$/, "") || "Choose a cell and add a root");
     text("sourceBadge", context.sourceLabel);
     get("sourceBadge").title = context.sourceLabel;
+    const status = get("statusBar");
+    if (status.title !== status.textContent) status.title = status.textContent;
     text("providerStatus", context.providerLabel || get("layoutProviderSelect").selectedOptions[0]?.textContent || "");
     get("compareNavigationNote").hidden = !compare;
     const inspectorSide = get("selectionDetails")?.dataset?.analysisResult
@@ -69,6 +71,31 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     get("toggleDiagnosticsButton").setAttribute("aria-expanded", String(open));
     if (open) closeLog();
   }
+  listen(get("statusSourcesButton"), "click", () => {
+    const dialog = get("statusSourcesDialog");
+    if (dialog.open) return;
+    const context = readContext();
+    const compare = context.compareActive;
+    const source = side => document.querySelector(`[data-compare-side="${side}"] > header`)?.dataset?.sourceFile || context.sourceLabel;
+    try {
+      // Keep the selection stable while copying, even if another job finishes.
+      const result = get("statusResultText"), first = get("statusSourceText"), second = get("statusSourceBText");
+      result.value = get("statusBar").textContent;
+      text("statusSourceLabel", compare ? "A · Applied source" : "Source");
+      first.value = compare ? source("left") : context.sourceLabel;
+      get("statusSourceB").hidden = !compare;
+      second.value = compare ? source("right") : "";
+      dialog.showModal();
+      result.scrollTop = 0;
+      // Long paths often differ only in the filename or its numbered suffix.
+      first.scrollTop = first.scrollHeight;
+      if (compare) second.scrollTop = second.scrollHeight;
+    } catch (error) {
+      onStatusFailure?.({ error, operation: "workbench.status", code: "workbench.status-unavailable",
+        documentId: context.documentId, documentRevision: context.sourceRevision ?? context.documentRevision,
+        view: compare ? "compare" : "single", outcome: "kept-status" });
+    }
+  });
   listen(get("toggleDiagnosticsButton"), "click", () => toggleDiagnostics(get("diagnosticsDrawer").hidden));
   listen(get("closeDiagnosticsButton"), "click", () => toggleDiagnostics(false));
   listen(get("closeProcessLogButton"), "click", closeLog);
@@ -124,7 +151,8 @@ export function createWorkbenchContextController({ document, windowTarget, readC
   });
 }
 
-function refreshCompareExportGuide({ compareActive, leftPath, rightPath }, get, text) {
+function refreshExportGuide({ compareActive, leftPath, rightPath, viewMode, pathEnabled }, get, text) {
+  get("searchFirstSvgHint").hidden = compareActive || viewMode !== "search-first" || pathEnabled || !get("exportSvgButton").disabled;
   get("compareSvgGuide").hidden = !compareActive;
   text("exportSvgButton", compareActive ? "Export SVG (Single only)" : "Export SVG");
   if (!compareActive) return;

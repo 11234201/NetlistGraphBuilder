@@ -60,19 +60,29 @@ export function parseNetlistRequest(request, report, parseSource) {
   }
 }
 
-async function parseJsonAttachment({ file, name, classifyOnly }, report) {
+async function parseJsonAttachment({ file, name, classifyOnly, clipboard }, report) {
   report({ phase: "read", detail: "Reading JSON" });
-  const text = await file.text();
+  // Clipboard and remote contents are already decoded. Avoid encoding a
+  // second large UTF-8 buffer on the main thread just to build a Blob.
+  const text = typeof file.text === "string" ? file.text.replace(/^\uFEFF/, "") : await file.text();
   report({ phase: "parse", detail: "Identifying JSON" });
-  const value = parseJsonAttachmentText(text);
+  let value;
+  try { value = parseJsonAttachmentText(text); }
+  catch (error) {
+    // An arbitrary clipboard fragment is not necessarily an import attempt.
+    if (clipboard && error instanceof SyntaxError &&
+        !/"(?:points|modules|paths)"\s*:|"kind"\s*:\s*"netlist-layout-golden"/.test(text)) return { kind:"unrelated" };
+    throw error;
+  }
   const kind = jsonAttachmentKind(value);
+  if (clipboard && kind === "golden" && value?.kind !== "netlist-layout-golden") return { kind:"unrelated" };
   // A batch sorts dependencies before applying attachments and must not keep
   // every parsed document alive while it classifies the remaining files.
   if (classifyOnly) return { kind };
   report({ phase: "parse", detail: kind === "timing" ? "Parsing timing" : "Parsing Golden" });
   // parseLayoutGolden also accepts serialized text. A JSON string root must
   // not be decoded a second time as if it were another file.
-  const prepared = kind === "timing" ? importTimingJson(value, name, text.length)
+  const prepared = kind === "timing" ? importTimingJson(value, clipboard ? "pasted timing" : name, text.length)
     : getLayoutGoldenState(typeof value === "string" ? null : value);
   return { kind, prepared };
 }

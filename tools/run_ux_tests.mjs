@@ -8,7 +8,9 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 export const uxSuites = Object.freeze([
   "workbench_activity", "continuous_search", "inspector_list_failure", "fanout_hub_inspection",
   "search_net_focus", "hierarchy_endpoint_search", "session_selection", "compare_sample_import",
-  "local_import_batch", "drawer_keyboard"
+  "local_import_batch", "drawer_keyboard", "keyboard_import", "json_attachment", "timing_occurrence",
+  "compare_body_navigation", "pin_hierarchy_jump", "hierarchy_browsing", "golden_roundtrip",
+  "session_recovery", "session_compare", "status_sources"
 ]);
 
 // Normal timeouts go through runBrowserTest and await both shutdowns.

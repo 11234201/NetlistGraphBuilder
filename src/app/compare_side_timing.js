@@ -18,6 +18,9 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
     const header = elements.compareMount.querySelector(`[data-compare-side="${side}"] > header`);
     if (!header) return;
     const source = readSource(side);
+    // The header follows the applied module. The picker may hold an unapplied draft.
+    if (header.dataset) header.dataset.sourceFile = source.pinned
+      ? `${source.scope.designId} · rev ${source.scope.sourceRevision}` : module?.sourceFile || "";
     const timingLabel = source.pinned ? `rev ${source.scope.sourceRevision}${compare.sideTiming?.[side] ? " timing" : " · no timing"}` : timingForView(source, compare.sideTiming?.[side])
       ? (compare.sideTimingLabels?.[side] || "timing override")
       : null;

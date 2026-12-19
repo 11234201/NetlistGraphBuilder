@@ -13,6 +13,7 @@ function timingPointSample(record, fileName) {
 export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
   const scopeKeys = Object.keys(timing.scopes || {});
   const byCell = new Map();
+  let kindFallbacks;
   function note(nodeId, reason, sample, count = 1) {
     if (!byCell.has(nodeId)) byCell.set(nodeId, {});
     const reasons = byCell.get(nodeId);
@@ -61,6 +62,14 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
     otherTarget(record, kind) {
       notePoint(kind + "-candidate", record, {}, true);
     },
+    kindFallback(record, actualKind, count = 1) {
+      kindFallbacks ??= { pinToPort: 0, portToPin: 0, examples: [] };
+      if (actualKind === "port") kindFallbacks.pinToPort += count;
+      else kindFallbacks.portToPin += count;
+      if (kindFallbacks.examples.length < TIMING_SAMPLE_LIMIT) {
+        kindFallbacks.examples.push({ ...timingPointSample(record, timing.fileName), actualKind });
+      }
+    },
     unmatched(record, candidates) {
       const childBoundary = candidates.find((candidate) => candidate.childBoundary)?.childBoundary;
       const extra = { candidates: candidates.slice(0, TIMING_SAMPLE_LIMIT).map(({ text }) => timingNameSample(text)) };
@@ -91,6 +100,9 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
       }
     },
     summarizeCells(nodes, cellTiming) {
+      // An ambiguous occurrence discards all candidate matches, including
+      // boundary ports that were collected before the ambiguity was known.
+      if (cellTiming && kindFallbacks) details.kindFallbacks = kindFallbacks;
       for (const node of nodes) {
         if (node.kind !== "cell" || node.operatorInfo?.origin === "expression") continue;
         details.cellCount++;

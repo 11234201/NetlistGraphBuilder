@@ -66,5 +66,40 @@ async function checkFocus({ page, mount }) {
   assert.deepEqual(errors[0].details, details);
 }
 
-await runInspectorCases({ run: checkFocus, setup: injectFailure });
+async function checkPorts({ page, mount }) {
+  const padding = Array.from({ length: 510 }, (_, i) => `wire n${i}; BUF u${i}(.A(spare),.Y(n${i}));`).join("\n");
+  await importDesign(page, "ports.v", `module large(input probe_in, spare, isolated, input [3:0] bus_in,
+      output probe_out, output [3:0] bus_out);
+    BUF first(.A(probe_in),.Y(probe_out)); assign bus_out = bus_in;
+    ${padding}
+  endmodule
+  module peer(input p, output q); BUF untouched(.A(p),.Y(q)); endmodule`);
+  await page.waitForFunction(() => document.querySelector("#moduleHierarchyCurrent").textContent === "large");
+  const search = page.locator("#searchInput");
+  const locate = async (target, name, keyboard, side = "") => {
+    assert.equal(await target.locator(`[data-port-name="${name}"]`).count(), 0);
+    await search.fill(name);
+    const button = page.locator("#searchResults .search-result-main" + side).filter({ hasText: /port/i }).first();
+    await button.waitFor();
+    if (keyboard) await search.press("Enter");
+    else await button.click();
+    await target.locator(`[data-port-name="${name}"].is-selected`).waitFor();
+    assert.equal(await target.locator('[data-node-id="cell:u509"]').count(), 0);
+  };
+  await locate(mount, "probe_out", true);
+  await mount.locator('[data-node-id="cell:first"]').waitFor();
+  await locate(mount, "isolated", false);
+  await locate(mount, "bus_in", true);
+  await page.locator("#compareButton").click();
+  const left = page.locator("#leftSchematicMount");
+  const peer = page.locator('#rightSchematicMount [data-node-id="cell:untouched"]');
+  await peer.waitFor();
+  await locate(left, "probe_in", false, '[data-search-side="left"]');
+  await left.locator('[data-node-id="cell:first"]').waitFor();
+  await locate(left, "isolated", true, '[data-search-side="left"]');
+  await peer.waitFor();
+}
+
+await runInspectorCases({ run: checkFocus, setup: injectFailure }, { run: checkPorts });
 console.log("Unconnected nets preserve Single and Compare search, canvas, history and diagnostics");
+console.log("Hidden ports open as Focused roots in Single and Compare");

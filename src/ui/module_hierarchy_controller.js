@@ -1,6 +1,8 @@
 import {
   filterModuleHierarchy,
   getModuleHierarchyTarget,
+  hasUnloadedInstances,
+  mountLocalHierarchy,
   renderModuleHierarchyPanel,
   readHierarchyIdentity
 } from "./module_hierarchy_panel.js";
@@ -9,7 +11,9 @@ export function createModuleHierarchyController({
   container,
   panel = null,
   filterInput = null,
+  searchInput = null,
   getHierarchy,
+  getRevision,
   getCurrentModuleName,
   getCurrentOccurrenceContext,
   navigate,
@@ -22,6 +26,7 @@ export function createModuleHierarchyController({
   let hierarchy = null, hierarchySource = null, requests = null, generation = 0, disposed = false;
   let pair = {};
   let navigationId = 0;
+  let localTree, revision, composing = false;
   const isProvider = value => value?.kind === "provider-hierarchy";
   function cancelRequests() { generation++; requests?.abort(); requests=null; }
   function report(error, details = {}) {
@@ -30,10 +35,11 @@ export function createModuleHierarchyController({
     catch { /* Reporting cannot interrupt the existing tree or navigation. */ }
   }
   function runNavigation(run, details) {
-    const source = hierarchySource, id = ++navigationId;
+    const source = hierarchySource, owner = revision, id = ++navigationId;
     const failed = error => {
       if (disposed || id !== navigationId || source !== hierarchySource) return;
       try {
+        if (owner !== getRevision?.()) return;
         const current = getHierarchy();
         if (source ? source !== current : isProvider(current)) return;
       } catch (cause) {
@@ -51,24 +57,56 @@ export function createModuleHierarchyController({
     catch(error){report(error,{code:"provider.hierarchy-source-query-failed"});return false;}
   }
   function render() {
-    if (disposed || panel && !panel.open) return false;
+    if (disposed) return false;
+    const nextRevision = getRevision?.();
+    if (revision !== nextRevision) {
+      revision = nextRevision;
+      navigationId++;
+      cancelRequests();
+      pair = {};
+      hierarchy = hierarchySource = localTree = null;
+      container.innerHTML = "";
+      if (filterInput) filterInput.value = "";
+    }
+    if (panel && !panel.open) return false;
     const value=getHierarchy(),source=isProvider(value)?value:null;
-    if(source!==hierarchySource){cancelRequests();hierarchySource=source;pair={};navigationId++;}
-    hierarchy = source ? source.read() : value;
+    if (source !== hierarchySource) {
+      if (filterInput) filterInput.value = "";
+      cancelRequests();
+      hierarchySource = source;
+      pair = {};
+      navigationId++;
+    }
+    hierarchy = value;
     renderFilteredHierarchy();
     return true;
   }
   function renderFilteredHierarchy() {
-    if(hierarchySource)hierarchy=hierarchySource.read();
+    if (hierarchySource) hierarchy = hierarchySource.read();
     const query = filterInput?.value || "";
+    if (!hierarchySource && hierarchy?.length && container.querySelectorAll) {
+      if (localTree?.roots !== hierarchy) localTree = mountLocalHierarchy(container, hierarchy);
+      localTree.update(query, getCurrentModuleName?.(), getCurrentOccurrenceContext?.());
+      return;
+    }
+    localTree = null;
+    const active = container.ownerDocument?.activeElement;
+    const focused = active?.dataset?.moduleHierarchyPathJson && container.contains(active) ? active.dataset : null;
     const filtered = filterModuleHierarchy(hierarchy, query);
     container.innerHTML = filtered
       ? renderModuleHierarchyPanel(filtered, getCurrentModuleName?.() || null, {
+        query, unloaded: hierarchySource && hasUnloadedInstances(hierarchy),
         currentOccurrenceContext: getCurrentOccurrenceContext?.(),
         pair: hierarchySource && compareInstances ? pair : null,
         emptyMessage: query.trim() ? "No matching module or instance" : "No modules"
       })
       : "";
+    if (focused) {
+      const next = [...container.querySelectorAll("[data-module-hierarchy-name]")].find(({dataset}) =>
+        dataset.moduleHierarchyRootJson === focused.moduleHierarchyRootJson &&
+        dataset.moduleHierarchyPathJson === focused.moduleHierarchyPathJson);
+      (next || filterInput)?.focus({preventScroll:true});
+    }
   }
   function chooseInstance(button) {
     if (!hierarchySource || !compareInstances || button.disabled || button.isConnected === false) return;
@@ -119,6 +157,21 @@ export function createModuleHierarchyController({
   }
   function handleClick(event) {
     if(disposed)return false;
+    if (revision !== getRevision?.()) {
+      render();
+      return false;
+    }
+    if (event.target.closest?.("[data-hierarchy-search]")?.hasAttribute?.("data-hierarchy-search")) {
+      if (!searchInput || searchInput.disabled || !filterInput?.value.trim()) return false;
+      try {
+        searchInput.focus();
+        searchInput.value = filterInput.value;
+        searchInput.dispatchEvent(new Event("input", {bubbles:true}));
+      } catch (error) {
+        report(error, {operation:"navigation.hierarchy", code:"hierarchy.search-failed", retainedPreviousView:true});
+      }
+      return true;
+    }
     const picker = event.target.closest?.("[data-hierarchy-compare]");
     if (picker?.dataset?.hierarchyCompare) {
       try { chooseInstance(picker); }
@@ -145,9 +198,6 @@ export function createModuleHierarchyController({
         return false;
       }
     }
-    if (filterInput) filterInput.value = "";
-    if (panel) panel.open = false;
-    cancelRequests();
     const currentContext = getCurrentOccurrenceContext?.();
     if (moduleName === getCurrentModuleName?.() && (
       sameOccurrenceContext(navigation, currentContext) ||
@@ -158,18 +208,27 @@ export function createModuleHierarchyController({
     });
     return true;
   }
-  function handleFilter() {
-    if (disposed || panel && !panel.open) return false;
-    if(hierarchySource&&getHierarchy()!==hierarchySource)return render();
-    if (!hierarchy) return render();
-    renderFilteredHierarchy();
-    return true;
+  function handleFilter(event) {
+    if (disposed || panel && !panel.open || composing || event?.isComposing) return false;
+    try {
+      if (revision !== getRevision?.() || hierarchySource && getHierarchy() !== hierarchySource) return render();
+      if (!hierarchy) return render();
+      renderFilteredHierarchy();
+      return true;
+    } catch (error) {
+      report(error, {operation:"navigation.hierarchy",code:"hierarchy.filter-failed",retainedPreviousView:true});
+      return false;
+    }
   }
+  const beginComposition = () => { composing = true; };
+  const endComposition = () => { composing = false; handleFilter(); };
   container.addEventListener("click", handleClick);
   filterInput?.addEventListener("input", handleFilter);
+  filterInput?.addEventListener("compositionstart", beginComposition);
+  filterInput?.addEventListener("compositionend", endComposition);
   const handleToggle = () => {
     if (panel?.open) render();
-    else {cancelRequests();hierarchy = null;}
+    else {cancelRequests();hierarchy = null;composing=false;}
   };
   panel?.addEventListener("toggle", handleToggle);
   return Object.freeze({
@@ -177,9 +236,11 @@ export function createModuleHierarchyController({
     handleClick,
     handleFilter,
     dispose() {
-      disposed=true;cancelRequests();hierarchy=null;hierarchySource=null;pair={};
+      disposed=true;cancelRequests();hierarchy=null;hierarchySource=null;localTree=null;pair={};
       container.removeEventListener?.("click", handleClick);
       filterInput?.removeEventListener?.("input", handleFilter);
+      filterInput?.removeEventListener?.("compositionstart", beginComposition);
+      filterInput?.removeEventListener?.("compositionend", endComposition);
       panel?.removeEventListener?.("toggle", handleToggle);
     }
   });

@@ -88,7 +88,7 @@ Mapping Compare 在底部抽屉按五类变更独立筛选和连续浏览。版�
 搜索结果激活后：
 - 高亮目标对象并将其居中显示于画布视口。
 - 在 Inspector 同步展示该对象的完整属性与连接详情。
-- 已绘制对象只定位；尚未绘制的 cell/net 按既有规则追加到 Focused roots。显式 `Add to Focused` 保留已有 roots，`Replace roots` 替换全部 roots；不得混淆这三种操作。
+- 已绘制对象只定位。尚未绘制的 cell、port 和有连接的 net 按既有规则追加到 Focused roots。未连接的端口仍以端口自身为根。显式 `Add to Focused` 保留已有 roots，`Replace roots` 替换全部 roots。
 - Compare 在排序和截取结果前限定 A/B 范围，结果标明侧别、模块和对象类型；名称展示与 canonical 对象身份分开。点击或 Enter 激活命中侧，沿用 `Center match on click` 和 `Sync Focus roots`，不隐式切换对比模块或修改隐藏的 Single 工作区。
 - Compare 的异步搜索聚焦先构建候选画布，成功后提交 roots、选区、视口与一条历史记录。失败保留原画布和查询；更换配对、文档或后续导航后，过期结果不得提交。Show Path 外的命中仍通过显式添加起终点修改查询。
 
@@ -109,6 +109,7 @@ Mapping Compare 在底部抽屉按五类变更独立筛选和连续浏览。版�
 - 父层链接按当前实例的声明方向与实际接线顺序定位。位序无法证明时只显示原因。Compare 在目标侧确认父层网可见后提交，可撤销一次回到原实例，对侧保持原画布和选区。Provider 来源链接只允许跟随当前投影中可验证的对象。
 - 普通线网按端口声明或实例引脚计数。重复使用同一引脚保留各次映射，隐式占位不算真实驱动。选中合成主干时分列显示段的相邻端点和已证实的表达式来源，`Pin mapping` 可展开查看引脚细节。Split 与 FANOUT 按真实接收端区分同名 Join。
 - 双击子模块实例的引脚会打开并定位对应的子模块端口。双击主端口会返回父实例，定位相应引脚及其连线。存在多个父实例时先选择实例路径。大型目标模块以该端口或实例打开 Focused 视图。穿墙记录为一条可撤销的导航操作，Compare 只切换触发操作的一侧。
+- 双击子模块本体沿用当前实例上下文，Compare 只切换当前侧。从模块定义进入且层次树截断时，单个可见的父实例仍需用户确认。切换顶层根或规范实例路径均清除旧实例的 Show Path。
 - **快速锥体追踪**：双击输出端口或关联线网可快速查看扇入逻辑锥（Fanin cone）；双击输入端口或关联线网可快速查看扇出逻辑锥（Fanout cone）。
 
 画布高亮样式支持正交叠加：
@@ -120,6 +121,7 @@ Mapping Compare 在底部抽屉按五类变更独立筛选和连续浏览。版�
 
 ### 4. Compare 作用域
 
+- 普通本地 Compare 刷新后默认进入 Single。`File → Resume Compare` 明示已核验的 A/B 模块或实例，点击后按正常 Compare 流程提交。仅恢复生效配对，忽略未应用的选择、两侧选区、Focused 根和相机。Live、快照及已有 Show Path 恢复入口独立处理。
 - 本地设计只有一个模块时，点击 `Compare` 提示使用 `File → Add design file(s)…`。追加文件后若 B 有多个候选且无唯一推荐，交互入口先让用户选定 B。取消选择保留 Single 画布与视口。单文件内的默认配对和远程命令保持原行为。
 - 在内置示例中通过 `A files` 或 `B files` 加载或粘贴 Verilog，保留对侧示例模块并标明来源。成功合并后清除演示 Timing，保留用户加载的时序。向示例追加真实 Timing 时从用户报告开始。普通 `Open design…` 和 `Add design file(s)…` 仍替换初始示例。
 - A/B 为稳定身份，A 对应上方或左侧，B 对应下方或右侧。切换 `Split` 后两侧分别 Fit。侧标题显示实际缩放百分比。空间足够时，在另一种分屏能提高两侧中较低的 Fit 倍率时提示预计收益。仅开关面板不触发 Fit。选择模块只更新草稿，点击 `Apply` 并成功提交后才替换配对。进入、重新配对、切换输出锥及返回 Single 都先保留当前画布。需要双侧绘制时两侧一起生效。Inspector 标明实际选中对象所属侧与模块。在另一侧空白处按下指针可切换活动侧，保留原选中对象的来源。`Overview` 的范围由旁边的 A/B/Both 选择器指定。
@@ -128,6 +130,8 @@ Mapping Compare 在底部抽屉按五类变更独立筛选和连续浏览。版�
 
 ### 5. 导出与恢复
 
+- Netlist Search-first 仅有索引时，保留 Golden 存取，禁用独立 SVG 导出并提示先打开 Focused 或 Whole。加载 Golden 时区分定义和实例，逐段校验实例路径，不能以导航树显示上限判定实例不存在。
+- 用户 Timing 和 Liberty 文件刷新后需重载。覆盖内置示例的 Timing 后刷新时关掉示例时序并提示重载。会话保存失败且只有失败标记时，提示重开原文件且隐藏恢复旧副本按钮。
 - SVG、Golden 和过程日志导出使用开始时已提交的内容。后续切换模块、视图或日志过滤条件不会改变本次导出的对象。取消尚在生成的文件会停止导出，不触发下载。浏览器已经接收的下载由浏览器管理。
 - `File > Export SVG` 用于 Single。Compare 可从对应侧的 Show Path 报告导出 SVG，远程 `svg export` 须指定 `--side A` 或 `--side B`。可在活动条查看连线、节点序列化及文件准备进度。
 - `Save Golden` 用于 Netlist Single，只保存恢复所需的身份、节点几何、布局策略、覆盖与视图设置。以 `?debug=1` 打开页面后，可显式选择 `File > Save Golden diagnostics` 附加导线几何、质量比较、完整差异和 SVG 快照，无需开启 Adjust。远程 `golden save --diagnostics` 使用相同 Debug 门禁，默认拒绝并返回 `DEBUG_REQUIRED`。两种 Golden 都不保存相机，加载后 Fit。旧 v1～v5 完整存档仍可加载。成功加载 Golden 后回到对应的 Single 工作区。

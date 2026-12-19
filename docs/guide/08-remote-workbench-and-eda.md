@@ -82,6 +82,8 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 
 `--page p1` 用于指定浏览器页面。`inspect connections`、`path find`、`path report` 等查询仍可用 `--page-number` 指定结果页。`search open` 使用 `search find` 返回的结果引用。
 
+在 Compare 中，`search open` 只接受当前已应用配对和实例上下文的命中。切换实例后即使模块名不变，旧结果也可能返回 `STALE_REFERENCE`。请重新执行 `search find` 并使用最新结果。
+
 ### 选择和检查总线区间
 
 自 v1.8.0 起， `selection set`、`inspect show` 和 `inspect connections` 接受源信号的位或区间，例如 `net:a[7:4]`。下面在服务器的独立 shell 中创建小型测试网表并导入已配对的测试页 `p1`；将状态文件路径和页号换为启动输出中的实际值。若服务设置了 `--browse-root`，先进入该范围内的目录。对象名加引号，避免 shell 把方括号当作文件匹配符：

@@ -1,7 +1,5 @@
 import { toggleFocusedRootNodeId } from "./focusedSelection.js";
 import { startCanvasPan, finishCanvasPan } from "../ui/canvas_pan_controller.js";
-import { findReferencedModule } from "./moduleNavigation.js";
-import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
 import { getViewportHost } from "../ui/viewport_host.js";
 import { mountAdjustedView } from "./adjusted_canvas.js";
@@ -99,39 +97,10 @@ export function createCanvasController({ state, elements, services, navigatePin,
       event.stopPropagation();
       return navigatePin({ ...hit, side: side || hit.side });
     }
-    const sourceModule = side ? services.getCompareModule(side) : state.currentModule;
-    if (!hasHierarchyImplementation(node)) return;
-
-    const referencedModule = findReferencedModule(state.design, node);
-    if (!referencedModule) {
-      services.setStatus(`Module definition not found: ${node.referencedModuleName}`);
-      return;
-    }
-
+    if (!navigatePin || !hasHierarchyImplementation(node)) return;
     event.preventDefault();
     event.stopPropagation();
-    const occurrenceNavigation = resolveChildOccurrenceNavigation(sourceModule, node, state.compare.active);
-    if (state.compare.active) services.exitCompareView();
-    const readyMessage = `Opened submodule ${referencedModule.displayName} from ${sourceModule?.displayName || "module"}.${node.label}`;
-    services.selectModule(referencedModule.name, { readyMessage, ...occurrenceNavigation });
-    services.setStatus(readyMessage);
-  }
-
-  function resolveChildOccurrenceNavigation(sourceModule, node, fromCompare) {
-    const instance = node?.ref?.instance || node?.ref?.localId || node?.id?.replace(/^cell:/, "");
-    if (!sourceModule || !instance) return {};
-    if (!fromCompare && state.currentModule?.name === sourceModule.name && state.occurrenceContext) {
-      return {
-        rootModuleName: state.occurrenceContext.rootModuleName || sourceModule.name,
-        occurrencePath: [...(state.occurrenceContext.occurrencePath || []), instance]
-      };
-    }
-    const occurrences = findModuleOccurrences(buildModuleHierarchy(state.design), sourceModule.name);
-    if (occurrences.length !== 1) return {};
-    return {
-      rootModuleName: occurrences[0].rootModuleName,
-      occurrencePath: [...occurrences[0].occurrencePath, instance]
-    };
+    return navigatePin({ kind: "module", nodeId: hit.nodeId, side });
   }
 
   function startNodeDrag(event, nodeId) {
@@ -216,7 +185,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
     services.recordViewHistory();
   }
 
-  return Object.freeze({ handleWheel, handlePointerDown, handleCanvasDoubleClick, resolveChildOccurrenceNavigation, startNodeDrag, commitNodeDrag, fitToView });
+  return Object.freeze({ handleWheel, handlePointerDown, handleCanvasDoubleClick, startNodeDrag, commitNodeDrag, fitToView });
 }
 
 export const canvasPorts = Object.freeze({
@@ -225,18 +194,18 @@ export const canvasPorts = Object.freeze({
     "handleCanvasDoubleClick": "Open child module"
   },
   state: [
-    "autoGraph", "calibrationMode", "compare", "currentModule", "design", "focusedRootNodeIds", "graph",
-    "layoutPolicy", "nodePositions", "nodeSizes", "occurrenceContext", "presentationPolicy", "scene",
+    "autoGraph", "calibrationMode", "compare", "focusedRootNodeIds", "graph",
+    "layoutPolicy", "nodePositions", "nodeSizes", "presentationPolicy", "scene",
     "transform"
   ],
   elements: [
     "canvas", "mount"
   ],
   services: [
-    "applyCompareTransforms", "applyTransform", "exitCompareView", "getCompareModule",
+    "applyCompareTransforms", "applyTransform",
     "handleComparePointerDown", "handleCompareWheel", "commitViewHistory", "runViewHistoryTransaction", "queueWheelGesture",
     "recordViewHistory", "renderCurrentModuleGraph", "renderGraphMount", "replaceSingleFocusedRoots",
-    "selectModule", "setCompareTransform", "setSelectedNet", "setSelectedNode",
+    "setCompareTransform", "setSelectedNet", "setSelectedNode",
     "setSingleTransform", "setStatus", "updateCalibrationControls", "updateSingleOverrides", "wheelGestureController"
   ]
 });

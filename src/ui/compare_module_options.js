@@ -1,5 +1,28 @@
 import { escapeAttr, escapeHtml } from "./html.js";
 
+export function bindCompareResume(button, compare) {
+  if (!button) return;
+  const menu = button.closest("details");
+  const describe = side => side.occurrencePath.length
+    ? [side.rootModuleName, ...side.occurrencePath].map(segment => segment.includes("/") ? JSON.stringify(segment) : segment).join(" / ")
+    : side.moduleName;
+  const short = label => label.length > 48 ? label.slice(0, 22) + "…" + label.slice(-22) : label;
+  let offered;
+  menu.addEventListener("toggle", () => {
+    offered = menu.open && compare.readResume();
+    button.hidden = !offered;
+    if (!offered) return;
+    const left = describe(offered.left), right = describe(offered.right);
+    button.textContent = "Resume Compare · A " + short(left) + " · B " + short(right);
+    button.title = "Resume Compare · A " + left + " · B " + right + "\nPair only. Reload Timing and Liberty files as needed.";
+  });
+  button.addEventListener("click", () => {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+    compare.resume(offered);
+  });
+}
+
 export function compareModuleLabel(module) {
   const name = module.displayName || module.name;
   return module.sourceFile && !name.endsWith("[" + module.sourceFile + "]") ? name + " · " + module.sourceFile : name;

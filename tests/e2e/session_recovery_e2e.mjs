@@ -83,5 +83,55 @@ async function denied({ page }) {
   await node(page, "later").waitFor();
 }
 
-await runInspectorCases({ run: quota }, { run: denied });
-console.log("Quota, explicit previous-copy recovery, disabled storage, retry and JSONL passed");
+async function firstFailure({ page }) {
+  // Use an isolated tab with no prior copy. The first attempted write leaves
+  // only the small marker, including when beforeunload retries the save.
+  await page.evaluate(key => {
+    sessionStorage.removeItem(key);
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(name, value) {
+      if (this === sessionStorage && name === key) throw new DOMException("Quota reached", "QuotaExceededError");
+      return original.call(this, name, value);
+    };
+  }, savedKey);
+  await importDesign(page, "first.v", source("first"));
+  await node(page, "first").waitFor();
+  await page.locator("#sessionSaveNotice").filter({ hasText: "first.v" }).waitFor();
+  await page.reload();
+  const recovery = page.locator("#sessionRecovery");
+  await recovery.waitFor();
+  assert.match(await recovery.innerText(), /first\.v[\s\S]*original file/);
+  assert.ok(await recovery.locator('[value="previous"]').isHidden());
+  assert.equal(await page.locator("#schematicMount svg").count(), 0);
+  await recovery.getByRole("button", { name: "Start empty" }).click();
+  const { visible: [warning], entries } = await readFailureLog(page, "warning", "No saved copy", 1);
+  assert.equal(warning.code, "session.no-saved-copy");
+  assert.equal(warning.fileName, "first.v");
+  assert.deepEqual(entries.filter(row => row.details?.code === warning.code).map(row => row.details), [warning]);
+  await openSaved(page, "first");
+  await page.reload();
+  await node(page, "first").waitFor();
+  assert.ok(await recovery.isHidden());
+}
+
+async function sampleTiming({ page, mount }) {
+  await mount.locator("text").filter({ hasText: /0\.040/ }).first().waitFor();
+  const buffer = Buffer.from(JSON.stringify({ module: "compare_demo", points: { "u_join/ZN": { slack: -8.12 } } }));
+  await page.locator("#timingInput").setInputFiles({ name: "real.json", mimeType: "application/json", buffer });
+  await mount.locator("text").filter({ hasText: /8\.120/ }).first().waitFor();
+  await page.reload();
+  await mount.locator("svg").waitFor();
+  assert.doesNotMatch(await mount.textContent(), /0\.040|8\.120/);
+  assert.match(await page.locator("#statusBar").textContent(), /Reload.*Timing/);
+  const { visible: [warning], entries } = await readFailureLog(page, "warning", "Reload your Timing", 1);
+  assert.equal(warning.code, "session.timing-reload-required");
+  assert.equal(warning.operation, "session.restore");
+  assert.ok(warning.documentId && warning.documentRevision);
+  assert.deepEqual(entries.filter(row => row.details?.code === warning.code).map(row => row.details), [warning]);
+  await page.reload();
+  await mount.locator("svg").waitFor();
+  assert.doesNotMatch(await mount.textContent(), /0\.040/);
+}
+
+await runInspectorCases({ run: quota }, { run: denied }, { run: firstFailure }, { run: sampleTiming });
+console.log("Quota, first failure, previous copy, disabled storage, retry, Timing restoration and JSONL passed");

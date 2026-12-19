@@ -385,6 +385,38 @@ endmodule`));
   await page.waitForFunction(() => !document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
     !document.querySelector("#schematicMount .hierarchy-group") &&
     document.querySelector("#workspaceMode").textContent === "Hierarchy Overview");
+  await page.locator("#fileInput").setInputFiles(file("same-local-path.v", `
+    module topA(input a,output y); leaf u(.a(a),.y(y)); endmodule
+    module topB(input b,output z); leaf u(.a(b),.y(z)); endmodule
+    module leaf(input a,output y); BUF g(.A(a),.Y(y)); endmodule`));
+  await drawing.locator('[data-node-id="cell:u"]').waitFor();
+  const waitRoot = name => page.waitForFunction(rootName =>
+    document.querySelector("#moduleHierarchySummary").title.includes(rootName + " / u"), name);
+  const openLeaf = async name => {
+    if (!await page.locator("#navigatorPanel").isVisible()) await page.locator("#toggleNavigatorButton").click();
+    await page.locator('[data-nav-tab="hierarchy"]').click();
+    if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
+    await page.locator(`#moduleHierarchyTree [title="${name} / u"]`).click();
+    await waitRoot(name);
+  };
+  const display = async () => JSON.parse(await download("#saveGoldenButton")).layoutOptions.display;
+  await openLeaf("topA");
+  if (!await panel.isVisible()) await page.locator("#showPathButton").click();
+  await across.check();
+  await add("topA/a", "starts");
+  await add("topA/u/y", "ends");
+  await apply();
+  await closeReport();
+  const previousPath = (await display()).showPath;
+  assert.ok(previousPath.enabled && previousPath.acrossHierarchy);
+  await openLeaf("topB");
+  await drawing.locator('[data-node-id="cell:g"]').waitFor();
+  assert.equal(await page.locator("#pathToolbar").isVisible(), false);
+  assert.equal((await display()).showPath, null);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await waitRoot("topA");
+  await page.locator("#pathToolbar").waitFor();
+  assert.deepEqual((await display()).showPath, previousPath);
   const finalLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse);
   assert.deepEqual(finalLogs.filter(row => row.details?.operation === "viewport.resize.capture"), [],
     "retained hidden mounts must not create capture failures during Single navigation");
