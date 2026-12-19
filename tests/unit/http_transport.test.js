@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import test from "node:test";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,15 +15,18 @@ function response() {
 const request = (encoding = "gzip", method = "GET", etag) => ({method,
   headers:{"accept-encoding":encoding, ...(etag && {"if-none-match":etag})}});
 
-assert.equal(responseEncoding("gzip;q=0, *;q=1", 4096), "identity");
-assert.equal(responseEncoding("gzip; q=0.5, identity;q=1", 4096), "identity");
-assert.equal(responseEncoding("br, gzip;q=0.8, identity;q=0", 1), "gzip");
-assert.equal(responseEncoding("*;q=0", 4096), null);
-assert.equal(responseEncoding("gzip;q=invalid, identity;q=0", 4096), null);
-assert.equal(matchesEtag('"different", W/"same"', '"same"'), true);
+test("HTTP negotiation respects quality values and weak entity tags", () => {
+  assert.equal(responseEncoding("gzip;q=0, *;q=1", 4096), "identity");
+  assert.equal(responseEncoding("gzip; q=0.5, identity;q=1", 4096), "identity");
+  assert.equal(responseEncoding("br, gzip;q=0.8, identity;q=0", 1), "gzip");
+  assert.equal(responseEncoding("*;q=0", 4096), null);
+  assert.equal(responseEncoding("gzip;q=invalid, identity;q=0", 4096), null);
+  assert.equal(matchesEtag('"different", W/"same"', '"same"'), true);
+});
 
-const directory = await mkdtemp(join(tmpdir(), "ngb-http-unit-"));
-try {
+test("HTTP responses reuse validators, bound concurrent work and preserve original failures", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ngb-http-unit-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "asset.js");
   const body = Buffer.from("export const value = 'content';\n".repeat(128));
   await writeFile(path, body);
@@ -132,5 +136,4 @@ try {
     releases.forEach(done => done()); await Promise.all(slow);
   }
   assert.equal(isolated.stats().streaming.active, 0);
-} finally { await rm(directory, {recursive:true, force:true}); }
-console.log("HTTP representations: encoding, validators, concurrent reuse, bounded cache/work and original failures passed");
+});

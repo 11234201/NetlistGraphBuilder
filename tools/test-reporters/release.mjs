@@ -1,6 +1,7 @@
-import { readdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import brief from "./brief.mjs";
+import { requiredUnitTests, unitEventPath, unitFailureLine } from "../unit_test_discovery.mjs";
 
 // Keep the normal concise failure diagnostics. Use native test events for the
 // gate, so stdout from a test cannot masquerade as a successful test summary.
@@ -12,7 +13,7 @@ export default async function* release(events) {
     for await (const event of events) {
       if (event.type === "test:pass") {
         if (event.data.skip) skipped.push(event.data.name);
-        else if (event.data.file) files.add(basename(event.data.file));
+        else if (event.data.file && event.data.details?.type !== "suite") files.add(unitEventPath(event.data.file));
       }
       if (event.type === "test:summary") summary = event.data;
       yield event;
@@ -26,12 +27,19 @@ export default async function* release(events) {
   }
   const result = { passed: counts.passed, skipped };
   if (basename(process.argv[1]) === "run-unit-tests.mjs") {
-    // http_transport executes assertions at import, without registering a node:test case.
-    const expected = readdirSync(new URL("../../tests/unit/", import.meta.url), { withFileTypes: true })
-      .filter(entry => entry.isFile() && entry.name.endsWith(".test.js") && entry.name !== "http_transport.test.js");
-    const missing = expected.filter(entry => !files.has(entry.name));
-    if (missing.length) throw new Error("Missing unit test results: " + missing.map(entry => entry.name).join(", "));
-    result.testFiles = expected.length;
+    // A module can register passing tests and then fail during import. The
+    // runner already logged that error; Node's test summary cannot see it.
+    if (process.exitCode) return;
+    try {
+      const expected = requiredUnitTests();
+      const missing = expected.filter(file => !files.has(file));
+      if (missing.length) throw Object.assign(new Error("Missing unit test results: " + missing.slice(0, 10).join(", ")),
+        { code: "test.missing-results", missing });
+      result.testFiles = expected.length;
+    } catch (error) {
+      yield unitFailureLine(error, "test.release") + "\n";
+      throw error;
+    }
   }
   writeFileSync(process.env.NGB_RELEASE_COUNTS, JSON.stringify(result));
 }

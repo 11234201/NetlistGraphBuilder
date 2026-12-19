@@ -98,12 +98,9 @@ function Start-DrainedProcess([System.Diagnostics.ProcessStartInfo]$Info) {
 if (-not $SkipTests) {
   Push-Location -LiteralPath $repoRoot
   try {
-    $testFiles = Get-ChildItem (Join-Path $repoRoot "tests\unit\*.test.js")
-    foreach ($testFile in $testFiles) {
-      & node $testFile.FullName
-      if ($LASTEXITCODE -ne 0) {
-        throw "Unit test failed: $($testFile.Name)"
-      }
+    & node tools/run-unit-tests.mjs
+    if ($LASTEXITCODE -ne 0) {
+      throw "Unit tests failed with exit code $LASTEXITCODE."
     }
   } finally {
     Pop-Location
@@ -300,7 +297,9 @@ try {
 } finally {
   $sha256.Dispose()
 }
-Set-Content -LiteralPath $checksumPath -Encoding ASCII -Value "$hash  $([System.IO.Path]::GetFileName($zipPath))"
+# A CR before LF becomes part of the filename for some sha256sum readers.
+$checksumLine = "$hash  $([System.IO.Path]::GetFileName($zipPath))`n"
+[System.IO.File]::WriteAllText($checksumPath, $checksumLine, [System.Text.Encoding]::ASCII)
 
 Write-Host "Release package: $zipPath"
 Write-Host "SHA-256: $hash"

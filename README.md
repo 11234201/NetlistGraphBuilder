@@ -343,6 +343,7 @@ npm run test:mapped-cases
 ```
 
 - `npm test`：运行完整单元测试，覆盖语法解析（含注释属性）、Liberty 与无库推断、图模型提取、多文件合并、布局与正交布线、AIG 解析/Level 层级传播/分析/Graphviz 几何、时序标注与漏配诊断、远程工作台协议与命令目录、搜索、锥体分析、别名折叠、模块对比、会话持久化及 SVG 渲染。
+  - `npm test` 与 `npm run test:brief` 按仓库相对路径稳定排序，在单进程内递归导入 `tests/unit/` 下的 `*.test.js`。新增测试使用 `node:test` 注册。运行单个文件时使用 `node --test` 加完整相对路径。
 - `npm run test:aig` / `npm run test:liberty`：专项运行 AIG（DOT/BLIF 解析、Level 层级与裕量、多图集合、分析面板与 Graphviz 适配器）或 Liberty 库语义单元测试。
 - `npm run test:multibit-fixtures`：检查 10 个固定多比特样例在 `Buses` / `Bits`、AnchorLayered / ELK 下的 40 项组合；`npm run test:multibit-browser` 验证模式切换、算子、选区、Timing、Golden、SVG 与失败日志的浏览器流程。
 - `npm run test:liberty-stream-browser`：验证大库及 gzip 的真实命令行到浏览器导入、取消、旧库保护、Log/JSONL 和 Focused 自环。`npm run benchmark:liberty-stream` 测量实体大文件读取与解析；`benchmark:liberty-stream-browser` 通过 `NGB_LIBERTY_STREAM_SOURCE` 复用已有文件测完整导入，实测条件见 [大库教程](docs/guide/02-import-and-libraries.md#gb-级库的加载与耗时)。

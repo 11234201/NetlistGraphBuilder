@@ -202,14 +202,17 @@ test("context query limits scans to source, direct unit tests and the specified 
     "dist/entry.js": "not valid javascript !!!",
     "vendor/unrelated.js": "not valid javascript !!!",
     "docs/other.md": "ignored",
-    "tests/unit/nested/hidden.test.js": "not valid javascript !!!"
+    "tests/unit/nested/hidden.js": "not valid javascript !!!",
+    "tests/unit/nested/manual.test.js": "import '../../../src/app/entry.js';"
   });
   const read = [];
-  queryContext({ file: "src/app/entry.js" }, { root, readText(path, encoding) {
+  const result = queryContext({ file: "src/app/entry.js" }, { root, readText(path, encoding) {
     read.push(path);
     return readFileSync(path, encoding);
   } });
-  assert.ok(!read.some(path => /(?:dc_runs|dist|unrelated|other\.md|hidden\.test)/.test(path)));
+  assert.ok(!read.some(path => /(?:dc_runs|dist|unrelated|other\.md|hidden\.js)/.test(path)));
+  assert.ok(result.tests.items.some(item => item.file === "tests/unit/manual.test.js" && item.evidence === "manual-map"));
+  assert.ok(result.tests.items.some(item => item.file === "tests/unit/nested/manual.test.js" && item.evidence === "ast-direct-test-import"));
 });
 
 test("context query permits only the shared resolver's exact Graphviz vendor edge", t => {

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import acorn from "./vendor/acorn/acorn.cjs";
 import { buildModuleGraph, ELK_WORKER_SCRIPT, isElkWorkerScript, registerElkWorkerScript } from "./module_graph.mjs";
 import { createProcessLog, writeProcessLogSafely } from "../src/app/processLog.js";
+import { discoverUnitTests } from "./unit_test_discovery.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const diagnosticContext = new WeakMap();
@@ -255,7 +256,13 @@ export function queryContext(options, { root = repositoryRoot, readText = readFi
       { diagnostics: diagnostics.slice(0, 20), total: diagnostics.length });
   }
   const testAsts = new Map();
-  for (const file of reader.files("tests/unit", false, name => name.endsWith(".test.js"))) {
+  let unitFiles;
+  try { unitFiles = discoverUnitTests(root); }
+  catch (error) {
+    annotate(error, error.code === "test.path-escape" ? "context.path-escape" : "context.read-failed",
+      error.fileName || "tests/unit");
+  }
+  for (const file of unitFiles) {
     testAsts.set(file, parse(reader.read(file, "tests/unit"), file));
   }
   const routes = readRoutes(reader, modules, testAsts);
@@ -333,7 +340,7 @@ export function queryContext(options, { root = repositoryRoot, readText = readFi
     limitations: [
       "AST edges describe module dependencies, not a complete function call graph or impact set.",
       "Symbol lookup covers module-level named function, class and simple variable declarations.",
-      "Test candidates cover direct imports in top-level tests/unit/*.test.js and the maintained manual map; other coverage is unknown.",
+      "Test candidates cover direct imports in tests/unit/**/*.test.js and the maintained manual map; other coverage is unknown.",
       "Dynamic actions and injected callbacks remain unknown; inspect controller ports and src/app/workbench_controllers.js.",
       "Declared ports name capabilities, not verified runtime callees. Query results never replace required test gates."
     ] };

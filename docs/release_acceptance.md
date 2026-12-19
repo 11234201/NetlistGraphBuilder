@@ -9,6 +9,8 @@
 | 单独复现完整双向场景 | `npm run test:yosys-release` | 否，允许在有修改的工作区排障 |
 | 正式发布验收 | `npm run test:release` | 是，要求报告全部通过且提交和版本一致 |
 
+单测执行器与发布统计递归扫描 `tests/unit/` 的 `*.test.js`。每个文件都需要至少一个通过的 `node:test` 用例。发布统计按仓库相对路径逐项核验，同名文件在不同目录分别计数。空文件、目录链接、文件链接和缺失结果都会阻止通过。报告的 `checks.unit.testFiles` 保存核验通过的文件数。
+
 ## Linux 验收机
 
 使用 Git 检出源码，保留 `ngb` 和 `examples/yosys_adapter/start_provider_gui.sh` 的执行权限。准备 Node.js 24、npm、Python 3.10+、Tcl、CMake、支持 C++17 的编译器、gzip、带 ABC 的 Yosys、Playwright 和可启动的 Chrome 或 Chromium。确保 `python3`、`tclsh`、`cmake`、`ctest`、`gzip`、`which` 在 PATH 中。可复用机上已有的测试工具，无需给离线运行时安装依赖。

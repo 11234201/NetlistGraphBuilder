@@ -83,6 +83,13 @@ test("daily commands stay independent of the two opt-in release entry points", (
   assert.ok(!scripts.pretest && !scripts.posttest);
 });
 
+test("Windows preflight uses the snapshot's complete unit runner and propagates failures before packaging", () => {
+  const script = readFileSync(new URL("../../tools/build-windows-release.ps1", import.meta.url), "utf8");
+  const preflight = script.slice(script.indexOf("if (-not $SkipTests)"), script.indexOf("Reset-BuildPath $packageRoot"));
+  assert.match(preflight, /Push-Location -LiteralPath \$repoRoot\s+try \{\s+& node tools\/run-unit-tests\.mjs\s+if \(\$LASTEXITCODE -ne 0\) \{\s+throw /);
+  assert.doesNotMatch(preflight, /Get-ChildItem/);
+});
+
 test("online large checks require six steps, fresh owner receipts, overlapping input and consistent measurements", () => {
   const id = "yosys_qa_online_large";
   for (const mode of ["yosys", "release"]) assert.equal(requiredChecks(mode)[id], 1);
