@@ -97,6 +97,46 @@ test("idle followed by pending retries once, retires the spinner and still accep
   assert.deepEqual(h.logs, []);
 });
 
+test("a new ready event during the pending retry is consumed once by the active scope", async t => {
+  const first = deferred(), retry = deferred();
+  let requests = 0;
+  const h = harness({ session: { capabilities: backgroundCapabilities },
+    request: (method, params) => method === "events.subscribe" ? subscribed :
+      ++requests === 1 ? first.promise : requests === 2 ? retry.promise : overlay(params) });
+  t.after(() => h.session.dispose());
+  const start = h.session.start();
+  await flush();
+  h.events.onConnected();
+  first.resolve(pendingOverlay());
+  await flush();
+  assert.equal(requests, 2);
+  await h.events.onEvent(background(1));
+  await h.events.onEvent(background(2));
+  retry.resolve(pendingOverlay());
+  await start;
+  assert.equal(requests, 3);
+  assert.equal(h.applies.length, 1);
+  assert.equal(h.views[0].dataset.providerBinding.staRunId, "sta-1");
+  assert.deepEqual(h.logs, []);
+});
+
+test("reconnecting without a new state frame retires a previous stream's busy activity", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { capabilities: backgroundCapabilities, activity } });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  h.events.onConnected();
+  await h.events.onEvent(background(1, "hierarchy.index", "busy"));
+  assert.equal(activity.snapshot().background.detail, "Indexing hierarchy");
+  h.events.onConnected();
+  assert.equal(activity.snapshot().background, null);
+  h.events.onDisconnected();
+  assert.match(h.statuses.at(-1).error, /interrupted/);
+  h.events.onConnected();
+  assert.equal(h.statuses.at(-1).error, "");
+  assert.deepEqual(h.logs, []);
+});
+
 test("an early refresh and an interrupted pending request replay on connection without waiting for SSE data", async t => {
   for (const early of [true, false]) {
     let ready = false;

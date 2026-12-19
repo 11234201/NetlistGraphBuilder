@@ -218,19 +218,23 @@ export function createLiveProviderSession({ client, info, capabilities, document
       };
       if (!active()) return { status: "cancelled" };
       statusError = ""; status();
-      const generation = readyGeneration;
       const fetchOverlay = () => client.request("timing.getOverlay", { designId, revision: displayed,
         moduleName: scope.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: [...scope.occurrencePath],
         scope: scope.occurrencePath.length ? "occurrence" : "module", corner: analysis.corner, mode: analysis.mode },
       { signal: requestSignal, isCurrent: active, context: context(scope) });
-      let overlay = await fetchOverlay();
+      let generation = readyGeneration, overlay = await fetchOverlay();
       if (!active()) return { status: "cancelled" };
-      // An idle event can overtake a pending reply. Retry once for that
-      // generation, never poll or install an empty pending run as fresh STA.
+      // Coalesce all readiness signals received during each RPC. An already
+      // idle stream permits one initial retry, never polling the same generation.
       const pending = () => advertised.has("providerStateEvents") && overlay?.staRunId === "pending" &&
         overlay.records?.length === 0 && overlay.paths?.length === 0;
-      if (pending() && (readyGeneration !== generation || timingState === "idle")) overlay = await fetchOverlay();
-      if (!active()) return { status: "cancelled" };
+      let retryIdle = timingState === "idle";
+      while (pending() && (retryIdle || readyGeneration !== generation)) {
+        retryIdle = false;
+        generation = readyGeneration;
+        overlay = await fetchOverlay();
+        if (!active()) return { status: "cancelled" };
+      }
       task?.update({ phase: "timing", detail: "Preparing timing data" });
       const dataset = toTimingDataset(overlay, { current: { designId, sourceRevision: displayed },
         expected: expected(scope), rootModuleName: scope.rootModuleName });
@@ -339,14 +343,14 @@ export function createLiveProviderSession({ client, info, capabilities, document
     if (!current() || !advertised.has("providerStateEvents")) return;
     // Reconnect may resume at the last event ID with no new state frame.
     // A new stream must not retain a previous stream's busy indicator.
-    const interrupted = updatesInterrupted;
+    const refreshStatus = updatesInterrupted || timingState === "busy" || indexState === "busy" || preparation;
     connected = true;
     updatesInterrupted = false;
     if (timingState === "busy") timingState = undefined;
     if (indexState === "busy") indexState = undefined;
     try {
       replayPending();
-      if (interrupted) status();
+      if (refreshStatus) status();
     } catch (error) {
       report(error, undefined, { operation: "provider.events.connected" });
       throw error;
@@ -385,13 +389,15 @@ export function createLiveProviderSession({ client, info, capabilities, document
       report(error, undefined, { operation: "provider.revision" }); throw error;
     }
   }
+  function onDisconnected() {
+    if (!advertised.has("providerStateEvents") || updatesInterrupted || !aliveAfterFailure()) return;
+    connected = false;
+    updatesInterrupted = true;
+    try { status(); } catch (cause) { report(cause, undefined, { operation: "provider.status" }); }
+  }
   function onFailure(error, details) {
     if (!aliveAfterFailure() || cancelled(error) || reported.has(error)) return;
-    if (advertised.has("providerStateEvents")) {
-      connected = false;
-      updatesInterrupted = true;
-      try { status(); } catch (cause) { report(cause, undefined, { operation: "provider.status" }); }
-    }
+    onDisconnected();
     try { if (wasReported(error)) return; } catch { /* Keep the transport snapshot if the dedup sink fails. */ }
     // Transport owns this safe snapshot: raw parse/HTTP exceptions may contain
     // credentials or response excerpts and must never be resnapshotted here.
@@ -480,7 +486,7 @@ export function createLiveProviderSession({ client, info, capabilities, document
           if (result.designId !== designId) throw new ProviderDtoError("$.result.designId", "subscription belongs to another design");
           if (result.sourceRevision > available) await advanceRevision(result.sourceRevision);
           if (!current()) return { status: "cancelled" };
-          stream = makeEvents({ onEvent, onConnected, onFailure, isCurrent: current });
+          stream = makeEvents({ onEvent, onConnected, onDisconnected, onFailure, isCurrent: current });
           stream.start();
         }
         // Lazy startup can finish its subscription after a foreground timing

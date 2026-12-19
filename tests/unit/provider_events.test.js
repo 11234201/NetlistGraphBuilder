@@ -78,6 +78,48 @@ test("connected notification runs once per opened reader and callback failure re
   assert.equal(h.clock.timers.size, 0);
 });
 
+test("connection state follows EOF and repeated disconnects even while diagnostic messages are limited", async t => {
+  const wires = [channel(), channel(), channel(), channel()], changes = [];
+  const h = harness(wires.map(wire => wire.response), {
+    onConnected() { changes.push(true); }, onDisconnected() { changes.push(false); }
+  });
+  t.after(() => h.stream.close());
+  h.stream.start();
+  await until(() => changes.length === 1);
+  wires[0].end();
+  await until(() => h.clock.timers.size === 1);
+  assert.deepEqual(changes, [true, false]);
+  assert.deepEqual(h.failures, []);
+  for (const wire of wires.slice(1, 3)) {
+    await h.clock.tick();
+    wire.error(new Error("offline"));
+    await until(() => h.clock.timers.size === 1);
+  }
+  assert.deepEqual(changes, [true, false, true, false, true, false]);
+  assert.equal(h.failures.length, 1);
+  await h.clock.tick();
+  h.stream.close();
+  await flush();
+  assert.equal(changes.at(-1), true, "closing intentionally never schedules a reconnect");
+});
+
+test("a failing disconnect observer stops retrying and exports one sanitized callback failure", async () => {
+  const wire = channel(), error = new Error("PRIVATE_CREDENTIAL", { cause: new TypeError("private endpoint") });
+  const h = harness([wire.response], { async onDisconnected() { throw error; } });
+  h.stream.start();
+  wire.end();
+  await until(() => h.failures.length === 1);
+  assert.equal(h.clock.timers.size, 0);
+  assert.equal(h.failures[0].error, error);
+  const line = h.log.toJsonLines();
+  assert.doesNotMatch(line, /PRIVATE_CREDENTIAL|private endpoint/);
+  const { details } = JSON.parse(line);
+  assert.equal(details.operation, "provider.events");
+  assert.equal(details.code, "provider.events-callback-failed");
+  assert.equal(details.error.cause.name, "TypeError");
+  assert.ok(details.error.stack);
+});
+
 test("state events share the SSE cursor without resetting the last accepted revision", async () => {
   const wire = channel(), h = harness([wire.response]);
   const state = (eventId, state) => `id: ${eventId}\nevent: provider.state\ndata: ${JSON.stringify({

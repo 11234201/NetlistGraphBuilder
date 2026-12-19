@@ -95,7 +95,7 @@ def verify(out, env, results):
     build("plugin", CPP, PLUGIN, "RelWithDebInfo", 6, "-DNGB_BUILD_YOSYS_PLUGIN=ON",
           "-DNGB_PROVIDER_BUILD_TESTS=ON", "-DYOSYS_CONFIG=" + env["YOSYS_CONFIG"],
           "-DYOSYS_INCLUDE_DIR=" + env["YOSYS_INCLUDE_DIR"])
-    for label, count, names in (("contract", 88, CONTRACT), ("workspace", 130, WORKSPACE)):
+    for label, count, names in (("contract", 88, CONTRACT), ("workspace", 132, WORKSPACE)):
         node(label, count, *["tests/unit/" + name + ".test.js" for name in names.split()])
     node("hierarchy", 19, "tests/unit/hierarchy_provider.test.js", "tests/unit/hierarchy_timing.test.js",
          "tests/unit/hierarchy_instance_compare.test.js")
