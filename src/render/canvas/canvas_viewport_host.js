@@ -49,6 +49,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   let overlayFrame = null;
   let dragFrame = null;
   let previewTransform = "";
+  let previewSampling = "";
   let resolution = null;
   const gestures = new Set();
   const renderer = createCanvasRenderer({ scene: displayScene, painter, context: bufferContext,
@@ -101,9 +102,11 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   function resetPreview() {
     if (!previewTransform) return;
     previewTransform = "";
+    previewSampling = "";
     for (const canvas of canvases) {
       if (canvas.style.display === "none") continue;
       canvas.style.transform = "";
+      canvas.style.imageRendering = "";
       canvas.style.willChange = "";
     }
   }
@@ -112,6 +115,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     const display = visible ? "block" : "none";
     if (canvas.style.display === display) return;
     canvas.style.transform = visible ? previewTransform : "";
+    canvas.style.imageRendering = visible ? previewSampling : "";
     canvas.style.willChange = visible && previewTransform ? "transform" : "";
     canvas.style.display = display;
   }
@@ -122,11 +126,16 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     const x = projection.x - previous.x * scale;
     const y = projection.y - previous.y * scale;
     const css = `translate(${x}px, ${y}px) scale(${scale})`;
+    // Nearest-neighbour sampling is transient. Preserve normal filtering for
+    // text, pure translations and the complete bitmap after recovery.
+    const sampling = detail === "overview" && scale !== 1 ? "pixelated" : "";
     for (const canvas of canvases) {
       if (canvas.style.display === "none") continue;
       if (!previewTransform) canvas.style.willChange = "transform";
+      if (sampling !== previewSampling) canvas.style.imageRendering = sampling;
       canvas.style.transform = css;
     }
+    previewSampling = sampling;
     previewTransform = css;
   }
 

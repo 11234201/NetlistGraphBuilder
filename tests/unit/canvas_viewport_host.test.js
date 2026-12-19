@@ -302,6 +302,7 @@ test("idle Canvas layers stay hidden and join the current preview only when pain
   host.setGesturePreview("wheel", true);
   host.setTransform({ x: 10, y: 0, scale: 2 });
   assert.ok(base.style.transform);
+  assert.equal(base.style.imageRendering, "pixelated");
   for (const layer of [overlay, gesture]) {
     assert.ok(!layer.style.transform && !layer.style.willChange);
     assert.equal(layer.getContext().operations.length, 0);
@@ -315,15 +316,18 @@ test("idle Canvas layers stay hidden and join the current preview only when pain
     env.flush();
     assert.equal(overlay.style.display, "block");
     assert.equal(overlay.style.transform, base.style.transform);
+    assert.equal(overlay.style.imageRendering, "pixelated");
     assert.equal(overlay.style.willChange, "transform");
     set(null);
     env.flush();
     assert.equal(overlay.style.display, "none");
+    assert.equal(overlay.style.imageRendering, "");
     assert.equal(overlay.getContext().operations.at(-1)[0], "clearRect");
   }
   host.beginNodeDragPreview("u0", []);
   assert.equal(gesture.style.display, "block");
   assert.equal(gesture.style.transform, base.style.transform);
+  assert.equal(gesture.style.imageRendering, "pixelated");
   host.endNodeDragPreview();
   assert.equal(gesture.getContext().operations.at(-1)[0], "clearRect");
   assert.equal(gesture.style.display, "none");
@@ -334,6 +338,26 @@ test("idle Canvas layers stay hidden and join the current preview only when pain
   env.flush();
   assert.equal(overlay.style.display, "none");
   assert.deepEqual(host.getSelection().nodeIds, ["u1999"]);
+  assert.equal(base.style.imageRendering, "");
+  host.dispose();
+});
+
+test("only an overview scale preview can change bitmap sampling", () => {
+  const env = browser();
+  const scene = displayScene(2000);
+  // Overlap the nodes to keep all 2000 visible at readable magnification.
+  const dense = createDisplayScene({ bounds: { width: 640, height: 420 }, ariaLabel: "Dense",
+    nodes: scene.nodes.map(node => ({ ...node, x: 10 })), wireItems: [] });
+  const host = createCanvasViewportHost({ ...env, displayScene: dense, onError: assert.fail });
+  env.flush();
+  const [base] = env.canvases;
+  assert.equal(host.inspect().detail, "full");
+  host.setGesturePreview("wheel", true);
+  host.setTransform({ x: 0, y: 0, scale: 1.5 });
+  assert.ok(base.style.transform);
+  assert.ok(!base.style.imageRendering);
+  host.setGesturePreview("wheel", false);
+  env.flush();
   host.dispose();
 });
 
@@ -351,6 +375,7 @@ test("Canvas cancels only projection recovery and skips exact return trips", () 
   assert.equal(host.inspect().painting, false);
   assert.equal(env.flushOne(), false);
   host.setTransform({ x: 0, y: 0, scale: 1 });
+  assert.equal(env.canvases[0].style.imageRendering, "", "back at the original zoom");
   host.setGesturePreview("wheel", false);
   assert.equal(env.canvases[0].style.transform, "");
   assert.equal(env.flushOne(), false);
