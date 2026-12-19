@@ -84,11 +84,47 @@ test("Whole verifies each identity, Inspector update and Tcl callback before adm
   assert.throws(read, /Incomplete/);
 });
 
+test("Whole counts invalidated recovery tasks once, even when old callbacks run after a new request", async () => {
+  const url = new URL("../../src/render/canvas/canvas_renderer.js", import.meta.url);
+  const source = instrumentRenderer(await readFile(url, "utf8"))
+    .replace(/from "([^"]+)"/g, (_, path) => 'from "' + new URL(path, url).href + '"');
+  const { phase, report } = samples();
+  const probe = { cancelled: phase.cancelled, beginPaint() {
+    const sample = { callbacks: [] };
+    phase.paints.push(sample);
+    return sample;
+  }, commit(sample) { sample.commit = { ms: 1, stale: false }; } };
+  const module = "export const window = {};\n" + source;
+  const api = await import("data:text/javascript;base64," + Buffer.from(module).toString("base64"));
+  api.window.__wholePhase = probe;
+  const frames = [], tasks = [];
+  const renderer = api.createCanvasRenderer({
+    scene: { nodes: Array(6100).fill({}), wireItems: [], bounds: { x: 0, y: 0, width: 1, height: 1 } },
+    context: { canvas: {}, setTransform() {}, clearRect() {} }, painter: { drawNode() {} },
+    now: () => 0, onPaint() {}, onError: assert.fail,
+    requestFrame: callback => frames.push(callback), cancelFrame: () => frames.pop(),
+    postTask: async callback => { tasks.push(callback); }
+  });
+  const paint = () => renderer.paint({ projection: { x: 0, y: 0, scale: 1 }, width: 100, height: 100,
+    dpr: 1, recovery: true, isCurrent: () => true });
+  paint();
+  frames.shift()();
+  paint();
+  tasks.shift()();
+  paint();
+  frames.shift()();
+  tasks.shift()();
+  renderer.cancel();
+  assert.deepEqual(phase.paints.map(paint => paint.cancelled), ["task", "frame", undefined]);
+  const result = phaseStats("idle", phase, report);
+  assert.deepEqual([result.cancelled, result.cancelledTasks, result.commit.count], [2, 1, 1]);
+});
+
 test("Whole renderer instrumentation is guarded against ambiguous landmarks and trace arguments are stripped", async () => {
   const source = await readFile(new URL("../../src/render/canvas/canvas_renderer.js", import.meta.url), "utf8");
   const instrumented = instrumentRenderer(source);
   assert.match(instrumented, /sample\?\.callbacks\.push/);
-  assert.match(instrumented, /__wholePhase\?\.commit/);
+  assert.match(instrumented, /phase\?\.commit/);
   assert.throws(() => instrumentRenderer(""), /landmark/);
   assert.throws(() => instrumentRenderer(source + source), /landmark/);
   const input = { name: "RasterTask", cat: "cc", ph: "X", pid: 1, tid: 2, ts: 3, dur: 4 };

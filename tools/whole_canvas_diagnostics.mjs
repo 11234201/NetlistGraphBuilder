@@ -84,6 +84,7 @@ export function phaseStats(name, phase, { gestures, clicks }) {
     query: optional(paints.flatMap(paint => paint.queryMs ?? [])),
     commit: optional(commits.map(commit => commit.ms)),
     stale: commits.filter(commit => commit.stale).length, cancelled: phase.cancelled.length,
+    cancelledTasks: paints.filter(paint => paint.cancelled === "task").length,
     previewFrames: frames.filter(frame => frame.preview).length,
     recovery: optional(observer.recoveries.map(recovery => recovery.fromLastInputMs)),
     inputs: counts, pans, zooms

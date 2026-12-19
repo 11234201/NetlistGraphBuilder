@@ -13,13 +13,22 @@ export function instrumentRenderer(source) {
     assert.equal(source.split(marker).length, 2, "Expected one renderer landmark: " + marker);
     source = source.replace(marker, replacement);
   }
+  insert("let pendingFrame = null;", `let pendingFrame = null, queuedPaint;`);
   insert("const epoch = paintEpoch;", `const epoch = paintEpoch;
-    const sample = window.__wholePhase?.beginPaint();`);
-  insert("if (pendingFrame !== null) cancelFrame(pendingFrame);", `if (pendingFrame !== null) {
-      window.__wholePhase?.cancelled.push(now());
-      cancelFrame(pendingFrame);
-    }`);
-  insert("try { callback(); } catch (error) { onError(error); }", `const started = now();
+    const phase = window.__wholePhase, sample = phase?.beginPaint();`);
+  // A recovery can be queued even when no animation frame is pending.
+  // Clear ownership before executing the callback so a nested paint or a
+  // late task from an earlier epoch cannot cancel the wrong sample.
+  insert("function schedule(callback) {", `function schedule(callback) {
+      queuedPaint = sample && { phase, sample };`);
+  insert("if (pendingFrame !== null) cancelFrame(pendingFrame);", `if (queuedPaint) {
+      queuedPaint.sample.cancelled = pendingFrame === null ? "task" : "frame";
+      queuedPaint.phase.cancelled.push(now());
+      queuedPaint = null;
+    }
+    if (pendingFrame !== null) cancelFrame(pendingFrame);`);
+  insert("try { callback(); } catch (error) { onError(error); }", `queuedPaint = null;
+        const started = now();
         try { callback(); } catch (error) { onError(error); }
         finally { sample?.callbacks.push({ started, ms: now() - started }); }`);
   insert("const visible = visibleGeometry(scene, view);", `const query = now();
@@ -29,7 +38,7 @@ export function instrumentRenderer(source) {
   insert(commit, `{
         const start = now();
         ${commit}
-        window.__wholePhase?.commit(sample, start, now() - start);
+        phase?.commit(sample, start, now() - start);
       }`);
   return source;
 }
