@@ -1,6 +1,6 @@
 import { createSearchControls } from "../ui/searchControls.js";
 
-export function bindWorkbenchEvents({ elements, commands, compare, search, windowTarget }) {
+export function bindWorkbenchEvents({ elements, commands, compare, search, windowTarget, refreshViewport }) {
   const {
   navigateViewHistory, handleLayoutProviderChange, exitCompareView,
   enterCompareView, applyCompareSelection,
@@ -92,7 +92,10 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.closeCellDefinitionButton.addEventListener("click", closeCellDefinitionDialog);
   elements.cancelCellDefinitionButton.addEventListener("click", closeCellDefinitionDialog);
   elements.deleteCellDefinitionButton.addEventListener("click", deleteActiveCellDefinition);
-  elements.fitButton.addEventListener("click", fitToView);
+  elements.fitButton.addEventListener("click", () => {
+    fitToView();
+    refreshViewport();
+  });
   elements.exportSvgButton.addEventListener("click", exportCurrentSvg);
   elements.adjustLayoutButton.addEventListener("click", toggleCalibrationMode);
   elements.saveGoldenButton.addEventListener("click", () => saveLayoutGolden());

@@ -191,7 +191,8 @@ function appModuleRank(name) {
     "app/appState.js", "app/compareWorkspace.js", "app/layoutGoldenImport.js", "app/moduleWorkspace.js",
     "app/sessionState.js", "app/startupController.js", "app/viewHistory.js", "app/viewHistoryTransaction.js",
     "app/workspace_identity.js", "app/workspace_inputs.js", "app/compare_view_session_bridge.js",
-    "app/single_view_session_bridge.js"
+    "app/single_view_session_bridge.js", "app/history_restore_executor.js",
+    "app/workbench_io_assembly.js", "app/workbench_navigation_assembly.js", "app/workbench_canvas_assembly.js"
   ]).has(name)) return 1;
   return 0;
 }

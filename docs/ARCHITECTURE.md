@@ -279,6 +279,11 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 ### 8. `src/application/` 与 `src/app/`
 
+控制器的依赖由 `workbench_controllers.js` 按各自声明的端口装配。导航与分析、画布与比较、输入与远程命令分别由
+`workbench_navigation_assembly.js`、`workbench_canvas_assembly.js` 和 `workbench_io_assembly.js` 提供。
+跨控制器调用复用已包装的动作，保留领域路由和历史事务。浏览器入口只提供工作台外部依赖。
+`history_controller.js` 持有恢复代际与提交事务，`history_restore_executor.js` 通过同一组受限端口应用 Single 和 Compare 条目。
+
 - **入口与执行** `src/app/main.js` 负责浏览器依赖组装与顶层事件绑定，入口和单职责模块的行数受[架构测试](../tests/unit/architecture-boundaries.test.js)约束。`app/workspace_inputs.js` 组合会话查询与兼容投影，Single 与 Compare 通过 [WorkspaceExecution](../src/application/workspace_execution.js) 调用共享作业调度和展示回调。
 - **活动与取消** [Workbench Activity](../src/application/workbench_activity.js) 管理活动身份、进度和取消信号。前景与导出各自只保留最新操作，两者可以并行。后台分析与层级分页按作用域并行。导入、布局重试及展示可按信号复用上层活动，由创建者结束。Compare 按 A/B 聚合阶段，已结束活动忽略迟到进度。
 - **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作默认在状态栏提示。实时数据等待可用 `showWhenIdle` 在两条均不可见时借用前景浮条，沿用原任务身份和计时，允许指针穿透，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。

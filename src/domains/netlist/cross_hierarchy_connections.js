@@ -13,15 +13,15 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
   const resolveOccurrence = createHierarchyOccurrenceReader(templates, rootModuleName);
   const contexts = new Map(), states = new Map();
   function readContext(path) {
-    const key = JSON.stringify(path);
-    if (!contexts.has(key)) {
-      const occurrence = resolveOccurrence(path);
-      contexts.set(key, occurrence && {
+    const occurrence = resolveOccurrence(path);
+    if (!occurrence) return null;
+    if (!contexts.has(occurrence)) {
+      contexts.set(occurrence, {
         ...occurrence, facts: getHierarchyTemplatePathFacts(occurrence.template), cellIndexes: new Map()
       });
-      if (occurrence) budget.work.expandedOccurrences++;
+      budget.work.expandedOccurrences++;
     }
-    return contexts.get(key);
+    return contexts.get(occurrence);
   }
 
   function intern(context, kind, localId, terminal, properties) {

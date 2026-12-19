@@ -9,12 +9,12 @@ const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 test("browser entry cannot regain workspace scheduling or grow past its migration budget", () => {
   const source = readFileSync(join(projectRoot, "src/app/main.js"), "utf8");
-  assert.ok(source.split(/\r?\n/).length <= 327, "Extract a complete responsibility before adding entry code; do not raise the budget");
+  assert.ok(source.split(/\r?\n/).length <= 117, "Extract a complete responsibility before adding entry code; do not raise the budget");
   assert.doesNotMatch(source, /^(?:async )?function\s+/m, "Entry must only compose controllers and bind browser events");
   for (const file of sourceFiles(join(projectRoot, "src/app"))) {
     const responsibility = /(?:domain_workbench|(?:inspector|focused_roots|input|compare_workspace)_controller)\.js$/.test(file);
     if (!responsibility && !file.endsWith("_controller.js")) continue;
-    const budget = responsibility ? 450 : 520;
+    const budget = file.endsWith("history_controller.js") ? 320 : responsibility ? 450 : 520;
     assert.ok(readFileSync(file, "utf8").split(/\r?\n/).length <= budget, `${file} exceeds the responsibility budget`);
   }
   const timingFacade = readFileSync(join(projectRoot, "src/timing/timingAnnotation.js"), "utf8");
@@ -62,7 +62,7 @@ test("legacy controllers cannot write migrated ViewSession projections", () => {
   const migrated = "(?:focusedRootRefs|focusedRootNodeIds|activeFocusedRootNodeId|coneRootNodeId|selectedNodeId|selectedNet|selectedName|selectedKind|selectedSide|viewMode|coneDepth|faninDepth|fanoutDepth|transform|transforms|layoutPolicy|presentationPolicy|nodePositions|nodeSizes|graphOverrides)";
   const assignment = new RegExp(`state\\.(?:compare\\.)?${migrated}(?:\\[[^\\]]+\\])?\\s*=(?!=)`);
   for (const file of sourceFiles(join(projectRoot, "src/app"))) {
-    if (!file.endsWith("_controller.js")) continue;
+    if (!file.endsWith("_controller.js") && !file.endsWith("history_restore_executor.js")) continue;
     assert.doesNotMatch(readFileSync(file, "utf8"), assignment, file);
   }
 });

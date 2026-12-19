@@ -4,6 +4,7 @@ import {
   analyzeHierarchicalCone,
   analyzeHierarchicalCones,
   buildModuleConnectivityTemplates,
+  createHierarchyOccurrenceReader,
   projectHierarchicalCone,
   projectHierarchicalRenderGraph
 } from "../../src/domains/netlist/hierarchy_connectivity.js";
@@ -32,6 +33,31 @@ function createDesign() {
   ]);
   return { modules: [top, mid, leaf] };
 }
+
+test("query-local occurrence identities retain segment boundaries, misses and registry revisions", () => {
+  const design = createDesign();
+  const top = design.modules[0];
+  top.cells.push(cell("leaf", "u_left/u_leaf", []), cell("mid", "x|y:\"\\", []));
+  const templates = buildModuleConnectivityTemplates(design);
+  const read = createHierarchyOccurrenceReader(templates, "top");
+  const path = ["u_left", "u_leaf"];
+  const nested = read(path);
+  assert.equal(read([...path]), nested);
+  assert.equal(read([]).occurrenceKey, '["top"]');
+  path.splice(0, 2, "u_left/u_leaf");
+  const flat = read(path);
+  assert.notEqual(flat, nested);
+  assert.deepEqual(nested.occurrencePath, ["u_left", "u_leaf"]);
+  assert.equal(flat.occurrenceKey, '["top","u_left/u_leaf"]');
+  assert.equal(nested.occurrenceKey, '["top","u_left","u_leaf"]');
+  assert.equal(read(["x|y:\"\\"]).occurrenceKey, JSON.stringify(["top", "x|y:\"\\"]));
+  assert.equal(read(["missing"]), null);
+  top.cells = [...top.cells, cell("leaf", "missing", [])];
+  const updated = createHierarchyOccurrenceReader(templates, "top");
+  assert.equal(updated(["missing"]).moduleName, "leaf");
+  assert.equal(read(["missing"]), null);
+  assert.notEqual(updated(path), flat);
+});
 
 test("hierarchical cone crosses child ports without consuming logical depth", () => {
   const design = createDesign();

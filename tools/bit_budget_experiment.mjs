@@ -11,7 +11,7 @@ import { sanitizeLogDetails } from "../src/foundation/log_details.js";
 import { sha256 } from "./anchor_1m_limits.mjs";
 
 const resolver = new URL("../src/netlist/connection_resolver.js", import.meta.url);
-const projection = new URL("../src/domains/netlist/netlist_bus_projection.js", import.meta.url);
+const projection = new URL("../src/domains/netlist/bus_projection_policy.js", import.meta.url);
 
 function replaceOnce(source, site, replacement) {
   assert.equal(source.split(site).length, 2, "Missing or ambiguous bit experiment site");

@@ -34,6 +34,28 @@ test("legacy ports expose explicit live fields without allowing additional state
   assert.throws(() => { port.extra = 1; }, TypeError);
 });
 
+test("composed controllers validate browser ports before binding DOM and resolve routed peer actions internally", t => {
+  const tasks = [];
+  t.mock.method(globalThis, "queueMicrotask", callback => tasks.push(callback));
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  const ports = { state, getElements: () => { throw new Error("premature DOM read"); } };
+  assert.throws(() => createWorkbenchControllers({ ...ports, services: {} }), /Missing service dependency/);
+  // The failed composition must not try to bind controls later.
+  assert.equal(tasks.length, 0);
+  const external = Object.freeze(Object.fromEntries([
+    "browserDownload", "cellConfigUseCases", "compareViewSessions", "documents", "importRequests",
+    "layoutSpacingController", "moduleHierarchyController", "netlistFeature", "processLogController",
+    "renderGeneration", "schematicSelectionController", "singleViewSession", "timingDisplayController",
+    "viewSessions", "wheelGestureController", "workspaceExecution", "workspaceJobs", "SEARCH_FIRST_NODE_THRESHOLD",
+    "clearSearch", "handleSearchInput", "readCellLibrary", "refreshWorkbenchContext"
+  ].map(key => [key, null])));
+  const actions = createWorkbenchControllers({ ...ports, services: external });
+  assert.equal(Object.hasOwn(external, "setStatus"), false);
+  assert.equal(typeof actions.setStatus, "function");
+  assert.equal(typeof actions.runViewHistoryTransaction, "function");
+  assert.equal(tasks.length, 1);
+});
+
 test("dependency ports are read-only and Compare state rejects undeclared fields", () => {
   const target = { value: 1 };
   const port = createLegacyPort(() => target, ["value"]);

@@ -11,10 +11,20 @@ test("1M projection instrumentation rejects missing, ambiguous and repeated site
   const measured = instrumentProjection(file.href, source);
   assert.equal(instrumentProjection(file, source), measured);
   assert.equal(instrumentProjection(file.href, source.replaceAll("\n", "\r\n")), measured);
-  const site = "const replacements = new Map();";
   const skippedTable = source.replace("displayNodeIds: Object.fromEntries(displayNodeIds)", "displayNodeIds: {}");
-  for (const drift of [source.replace(site, ""), source + site, skippedTable, measured]) {
+  for (const drift of [skippedTable, measured]) {
     assert.throws(() => instrumentProjection(file.href, drift), { code: "ANCHOR_1M_PROJECTION_ANCHOR" });
+  }
+  for (const [name, site] of [["bus_overlap_refinement", "const replacements = new Map();"],
+    ["bus_port_bundling", "const edges = scalars;"], ["bus_projection_policy", "return widths;"],
+    ["bus_terminal_adapters", "byOutput.clear();"]]) {
+    const child = new URL(name + ".js", file);
+    const raw = readFileSync(child, "utf8");
+    const probe = instrumentProjection(child, raw);
+    assert.notEqual(probe, raw);
+    for (const drift of [raw.replace(site, ""), raw + site, probe]) {
+      assert.throws(() => instrumentProjection(child, drift), { code: "ANCHOR_1M_PROJECTION_ANCHOR" });
+    }
   }
 });
 
@@ -29,9 +39,14 @@ async function exercise() {
   const { normalizeGraphAliases } = await import("./src/analysis/aliasNormalizer.js");
   const path = "./src/domains/netlist/netlist_bus_projection.js";
   const { projectNetlistBuses: plain } = await import(path);
-  const hook = registerHooks({ load(url, context, next) {
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    const resolved = next(specifier, context);
+    if (context.parentURL?.endsWith("?probe") && /\/bus_(port_bundling|projection_policy|overlap_refinement|terminal_adapters)\.js$/.test(resolved.url))
+      return { ...resolved, url: resolved.url + "?probe" };
+    return resolved;
+  }, load(url, context, next) {
     const module = next(url, context);
-    if (!url.endsWith("/netlist_bus_projection.js?probe")) return module;
+    if (!url.endsWith("?probe")) return module;
     const text = instrumentProjection(url.split("?")[0], String(module.source));
     // Exercise every loop's prefix counter on a real, small fixture.
     return { ...module, source: text.replace(/(__\w+Next) = 65536;/g, "$1 = 4;") };
