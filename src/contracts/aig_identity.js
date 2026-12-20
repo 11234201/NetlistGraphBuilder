@@ -1,6 +1,18 @@
-// Version 1 archives remain readable; version 2 stabilizes BLIF symmetry ties.
+// BLIF v1/v2 use structural numbering. New BLIF imports use definition IDs.
 // ABC DOT retains its version 1 identity policy.
-export const AIG_NORMALIZATION_VERSION = 2;
+export const AIG_NORMALIZATION_VERSION = 3;
+
+export function isLegacyAigNormalizationVersion(version) {
+  return version === 1 || version === 2;
+}
+
+export function isAigNormalizationVersion(version) {
+  return version === AIG_NORMALIZATION_VERSION || isLegacyAigNormalizationVersion(version);
+}
+
+export function defaultAigNormalizationVersion(format) {
+  return format === "abc-dot" || format === "dot" ? 1 : AIG_NORMALIZATION_VERSION;
+}
 
 // Search and Objects can point at either a name mapping or an unmapped
 // physical source. A copy from a report or archive must still match this node.

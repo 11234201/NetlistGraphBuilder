@@ -66,7 +66,7 @@ test("ABC DOT and legacy BLIF preserve v1 symmetric IDs and original source slot
     checkSmall(original, ["p4", "p5", "p6", "p7", "p2", "p3", "p1"], false, output);
     checkSmall(reversed, ["p6", "p7", "p5", "p4", "p3", "p2", "p1"], true, output);
   }
-  const imported = importAigSource(blif(reverse));
+  const imported = importAigSource(blif(reverse), { normalizationVersion: 2 });
   const view = restoreAigView({ model: imported }, { normalizationVersion: 1, selectedId: "n8:0",
     focus: { focusedRootNodeIds: ["n3"], showPath: { enabled: true, starts: ["n3"], ends: ["po0"] } } });
   assert.equal(view.selectedId, "n7:1");
@@ -82,7 +82,7 @@ test("BLIF v2 preserves small symmetric identities when raw and JSON-escaped ord
   ]) {
     const gates = tree(4, spelling);
     for (const rows of [gates, gates.toReversed()]) {
-      const { model } = importAigSource(blif(rows));
+      const { model } = importAigSource(blif(rows), { normalizationVersion: 2 });
       assert.equal(model.normalizationVersion, 2);
       checkSmall(model, names, swapped);
     }
@@ -101,11 +101,11 @@ test("a 66-node ABC DOT tree imports repeatedly with its v1 identity policy", ()
 for (const spelling of ["quote", "escape"]) {
   test("a 66-node BLIF tree with " + spelling + " names keeps v2 source and slot identity under permutation", () => {
     const gates = tree(32, spelling);
-    const { model } = importAigSource(blif(gates));
+    const { model } = importAigSource(blif(gates), { normalizationVersion: 2 });
     assert.equal(model.normalizationVersion, 2);
     assert.equal(model.nodes.length, 66);
     assert.equal(model.edges.length, 127);
-    assert.deepEqual(identity(importAigSource(blif(gates.toReversed())).model), identity(model));
+    assert.deepEqual(identity(importAigSource(blif(gates.toReversed()), { normalizationVersion: 2 }).model), identity(model));
   });
 }
 

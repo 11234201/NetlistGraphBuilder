@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createServer } from "node:net";
 import { waitForBrowserTestServer } from "./browser_test_session.mjs";
+import { sharedConeDot, sharedConeDrawing } from "../helpers/aig_fixture_topology.js";
 
 assert.equal(process.platform, "win32", "This smoke test verifies the Windows package");
 const root = resolve(import.meta.dirname, "../..");
@@ -62,7 +63,9 @@ async function aigGeometry() {
 }
 async function aigTopology() {
   return evaluate(`({
-    nodes: [...document.querySelectorAll('#schematicMount [data-aig-node]')].map(node => ({id:node.dataset.aigNode,kind:node.dataset.aigKind})).sort((a,b)=>a.id.localeCompare(b.id)),
+    nodes: [...document.querySelectorAll('#schematicMount [data-aig-node]')].map(node => ({
+      id:node.dataset.aigNode,kind:node.dataset.aigKind,title:node.getAttribute('aria-label')
+    })).sort((a,b)=>a.id.localeCompare(b.id)),
     edges: [...document.querySelectorAll('#schematicMount [data-aig-edge]')].map(edge => ({
       id:edge.dataset.aigEdge,endpoints:edge.getAttribute('aria-label'),
       polarity:[...edge.querySelectorAll('.aig-edge-path')].map(path=>path.hasAttribute('stroke-dasharray'))
@@ -173,7 +176,8 @@ try {
     assert.deepEqual(await aigTopology(), topology);
     await evaluate('delete window.__windowsAigSmokePreviousSvg');
   }
-  assert.deepEqual(snapshots[0], snapshots[1], "BLIF and DOT retain node/edge identity, connectivity, slots and polarity");
+  assert.deepEqual(sharedConeDrawing(snapshots[0]), sharedConeDrawing(snapshots[1], sharedConeDot),
+    "BLIF and DOT preserve source connectivity, sharing, input multiplicity and polarity");
   assert.equal(await evaluate('document.querySelector("[data-domain-policy=viewStyle]").value'), "abc");
   assert.equal(await evaluate('document.querySelector("#aigConnectionHighlight").value'), "all");
   await evaluate(`document.querySelector('[data-aig-node][aria-label^="and:"]').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));

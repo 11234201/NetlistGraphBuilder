@@ -1,10 +1,11 @@
-// Source spelling is presentation data. Apply it only after canonical identities
-// and comment mappings have been established, never as a normalization key.
+import { blifNumberSuffix } from "./blif_signal_name.js";
+
+// A shortened label is for presentation only. Different definitions can
+// share this label, including definitions with different name prefixes.
 export function formatBlifSourceName(name) {
-  let start = name.length;
-  while (start > 0 && name[start - 1] >= "0" && name[start - 1] <= "9") start--;
-  if (start === name.length || (start === 1 && /^[A-Za-z]$/.test(name[0]))) return name;
-  return name.slice(start);
+  const suffix = blifNumberSuffix(name);
+  if (!suffix || (name.length === suffix.length + 1 && /^[A-Za-z]$/.test(name[0]))) return name;
+  return suffix;
 }
 
 export function applyBlifDisplayNames(model) {

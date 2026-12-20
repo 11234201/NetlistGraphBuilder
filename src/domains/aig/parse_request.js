@@ -17,7 +17,7 @@ export function parseAigRequest(request, report) {
   const document = createDocumentEnvelope({ domainId: "aig", documentId: documentId || "document:aig",
     sourceRevision: sourceRevision || 1, source: { name, kind: "text", size: request.size }, model: imported });
   const searchIndex = buildAigSearchIndex(document.model.model);
-  if (!request.legacyView) return { ...document, searchIndex };
+  if (!request.legacyView || imported.format !== "blif") return { ...document, searchIndex };
   report({ phase: "restore", detail: "Restoring AIG identities" });
   return { ...document, searchIndex, migrated: restoreAigView(document, request.legacyView) };
 }

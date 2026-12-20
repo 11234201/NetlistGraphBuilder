@@ -93,7 +93,10 @@ test("merged constants retain their constant label and every source reference", 
   assert.equal(constant.id, "n0");
   assert.equal(constant.label, "0");
   assert.deepEqual(constant.sourceRefs.map((ref) => [ref.id, ref.inverted]), [["one43", true], ["zero42", false]]);
-  assert.deepEqual(model.nodes.filter((node) => node.kind === "po").map((node) => node.label), ["43", "42"]);
+  assert.deepEqual(model.nodes.filter(node => node.kind === "po").map(node => [node.id, node.label]),
+    [["po0", "42"], ["po1", "43"]]);
+  assert.deepEqual(model.edges.map(edge => [edge.source, edge.target, edge.inverted]),
+    [["n0", "po0", false], ["n0", "po1", true]]);
   const derived = freezeAig({ nodes: [{ id: "helper", kind: "boundary", label: "In · external", sourceRefs: [] }], edges: [] });
   assert.equal(applyBlifDisplayNames(derived).nodes[0].label, "In · external");
 });

@@ -313,7 +313,9 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('[data-aig-inspector-tab="source"]').click();
     assert.match(await page.locator('[data-aig-inspector-content="source"]').textContent(), /node20/);
     const saved = await readAigArchive(page);
-    assert.equal(saved.normalizationVersion, 2);
+    assert.equal(saved.normalizationVersion, 3);
+    assert.equal(saved.selectedId, restoredIds.newId);
+    assert.equal(saved.focus.activeFocusedRootNodeId, restoredIds.newId);
     assert.deepEqual(saved.focus.focusedRootNodeIds, [restoredIds.newId]);
     assert.deepEqual(saved.focus.showPath.starts, [restoredIds.newId]);
     assert.deepEqual(errors, []);

@@ -3,13 +3,13 @@ import test from "node:test";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { sharedAigCase, sharedBlif } from "../helpers/aig_symmetry_cases.js";
 
-function checkGraph(fixture, order) {
+function checkGraph(fixture, order, normalizationVersion) {
   const text = sharedBlif(fixture, order);
-  const { model } = importAigSource(text);
+  const { model } = importAigSource(text, { normalizationVersion });
   const lines = text.split("\n");
   const gates = new Map(fixture.gates.map(gate => [gate.id, gate]));
   const sources = new Map(model.provenance.map(ref => [ref.id, ref.nodeId]));
-  assert.equal(model.normalizationVersion, 2);
+  assert.equal(model.normalizationVersion, normalizationVersion ?? 3);
   assert.equal(model.nodes.length, gates.size + 3);
   assert.equal(model.edges.length, 2 * gates.size + 1);
   assert.equal(sources.size, gates.size + 2);
@@ -43,9 +43,9 @@ function checkGraph(fixture, order) {
   return { nodes: model.nodes.map(row), edges: model.edges.map(row), provenance: model.provenance.map(identity) };
 }
 
-function permuted(fixture) {
-  const first = checkGraph(fixture, "forward");
-  for (const order of ["reverse", "shuffle"]) assert.deepEqual(checkGraph(fixture, order), first);
+function permuted(fixture, version) {
+  const first = checkGraph(fixture, "forward", version);
+  for (const order of ["reverse", "shuffle"]) assert.deepEqual(checkGraph(fixture, order, version), first);
   return first;
 }
 
@@ -54,17 +54,19 @@ for (const [kind, width, depth] of [
   ["cross", 16, 2], ["blocks", 32, 1], ["square", 16, 1], ["split", 32, 1], ["stride", 32, 3], ["mixed", 64, 1]
 ]) {
   test("shared BLIF preserves all bindings within budget for " + kind, () => {
-    permuted(sharedAigCase(kind, width, depth));
+    const fixture = sharedAigCase(kind, width, depth);
+    permuted(fixture);
+    permuted(fixture, 2);
   });
 }
 
-test("independent identical sinks retain raw order alongside shared branches", () => {
+test("independent identical sinks use numeric order in v3 and raw order in v2", () => {
   const fixture = sharedAigCase("cross", 8, 2);
   const copies = Array.from({ length: 1200 }, (_, i) => "copy" + i);
   for (const id of copies) fixture.gates.push({ id, left: "b", right: "a", phase: "10" });
-  const { nodes } = permuted(fixture);
-  const ids = nodes.map(node => node.sourceRefs[0].id).filter(id => id.startsWith("copy"));
-  assert.deepEqual(ids, copies.sort());
+  const order = version => permuted(fixture, version).nodes.map(node => node.sourceRefs[0].id).filter(id => id.startsWith("copy"));
+  assert.deepEqual(order(), copies);
+  assert.deepEqual(order(2), [...copies].sort());
 });
 
 // Exact v2 ordering on small cases before the shared-branch optimization.
@@ -83,7 +85,7 @@ for (const [kind, depth, expected] of [
       fixture.gates[8].phase = "01";
       fixture.gates[15].phase = "10";
     }
-    const { nodes } = permuted(fixture);
+    const { nodes } = permuted(fixture, 2);
     const ids = nodes.filter(n => n.kind === "and").map(n => n.sourceRefs[0].id);
     assert.deepEqual(ids, expected.split(" ").map(i => "v" + i));
   });

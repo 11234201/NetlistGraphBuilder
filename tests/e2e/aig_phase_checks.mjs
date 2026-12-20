@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readAigArchive } from "./aig_archive.mjs";
 
+// The n2 driver also owns the inverted n3 alias in the mapped example.
+export const mappedDriverId = "n3";
+
 // Both the paired page and direct UI must agree on the actual use of the
 // mapped signal. The positive and complemented drivers share one node.
 export async function assertAigPhase(page, signalId, usage) {
-  const selectedId = usage === "output" ? "po0" : "n5";
+  const selectedId = usage === "output" ? "po0" : mappedDriverId;
   const name = signalId === "n3" ? "demo/neither" : "demo/either";
   const inverted = signalId === "n2";
   const header = page.locator(`[data-aig-inspected-id="${selectedId}"]`);

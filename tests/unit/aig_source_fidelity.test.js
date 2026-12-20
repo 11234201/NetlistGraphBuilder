@@ -63,25 +63,25 @@ test("duplicate cover runs preserve each source row and the first conflicting lo
     error.code === "blif.cover-phase" && error.diagnostic.line === 150005 && error.diagnostic.column === 2);
 });
 
-function tree(size, reversed) {
+function tree(size, reversed, normalizationVersion) {
   const names = [];
   for (let i = 1; i < size * 2; i++) {
     const inputs = i < size ? "p" + (2 * i) + " p" + (2 * i + 1) : "a b";
     names.push(".names " + inputs + " p" + i + "\n11 1");
   }
   return importAigSource([".model sym", ".inputs a b", ".outputs p1",
-    ...(reversed ? names.reverse() : names), ".end"].join("\n")).model;
+    ...(reversed ? names.reverse() : names), ".end"].join("\n"), { normalizationVersion }).model;
 }
 
-test("v2 keeps all source bindings and slots of a symmetric 66-node tree within the work budget", () => {
+for (const version of [2, 3]) test("v" + version + " keeps all source bindings and slots of a symmetric 66-node tree within the work budget", () => {
   const identity = model => ({
     nodes: model.nodes.map(n => [n.id, n.sourceRefs[0].id]),
     edges: model.edges.map(e => [e.id, e.source, e.target, e.slot, e.inverted, e.sourceRefs[0].id, e.sourceRefs[0].slot])
   });
-  const model = tree(32, false);
+  const model = tree(32, false, version);
   assert.equal(model.nodes.length, 66);
   assert.equal(model.edges.length, 127);
-  assert.equal(model.normalizationVersion, 2);
+  assert.equal(model.normalizationVersion, version);
   assert.equal(new Set(model.nodes.filter(n => n.kind === "and").map(n => n.sourceRefs[0].id)).size, 63);
-  assert.deepEqual(identity(model), identity(tree(32, true)));
+  assert.deepEqual(identity(model), identity(tree(32, true, version)));
 });

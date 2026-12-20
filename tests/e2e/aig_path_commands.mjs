@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { assertAigPhase } from "./aig_phase_checks.mjs";
+import { assertAigPhase, mappedDriverId } from "./aig_phase_checks.mjs";
 
 async function assertCommandFailure(page, run, failure, scope, operation, code, message) {
   assert.equal(failure.status, "failed");
@@ -38,13 +38,13 @@ async function verifyPairedPhases({ page, project, command, run }) {
     assert.equal(hits.length, 1);
     return hits[0];
   };
-  const positive = await find("demo/neither", "n5");
+  const positive = await find("demo/neither", mappedDriverId);
   for (const [id, signal, name, inverted, usage] of [
-    ["n5", "n3", "demo/neither", false, "driver"],
-    ["n5", "n2", "demo/either", true, "driver"],
+    [mappedDriverId, "n3", "demo/neither", false, "driver"],
+    [mappedDriverId, "n2", "demo/either", true, "driver"],
     ["po0", "n3", "demo/neither", false, "output"]
   ]) {
-    const hit = id === "n5" && !inverted ? positive : await find(name, id);
+    const hit = id === mappedDriverId && !inverted ? positive : await find(name, id);
     const [binding] = hit.bindings;
     assert.deepEqual([binding.nodeId, binding.signalId, binding.name, binding.inverted, binding.usage],
       [id, signal, name, inverted, usage]);
@@ -62,7 +62,7 @@ async function verifyPairedPhases({ page, project, command, run }) {
     assert.equal(row.label, name + " / " + signal + (inverted ? " (inverted)" : ""));
     assert.ok(row.identity.endsWith(usage + " · " + (inverted ? "inverted" : "positive")));
     assert.equal((await run("path", "copy", key)).text, name);
-    // The two drivers share n5. A change of phase alone changes the selection.
+    // The two drivers share a node. A change of phase alone changes the selection.
     if (usage === "driver") {
       const other = await find(inverted ? "demo/neither" : "demo/either", id);
       await assertSelection(page, other, (await run("search", "open", id)).selection);
@@ -77,7 +77,7 @@ async function verifyPairedPhases({ page, project, command, run }) {
   // neither replace the new inverted selection nor produce duplicate failures.
   const { added } = await run("aig", "add", project + "/examples/aig_mapped_names.blif");
   await run("module", "open", added[0].id);
-  const current = await find("demo/either", "n5");
+  const current = await find("demo/either", mappedDriverId);
   assert.notEqual(current.graphId, positive.graphId);
   await assertSelection(page, current, (await run("search", "open", current.id)).selection);
   const stale = await command("search", "open", JSON.stringify(positive));
@@ -129,12 +129,12 @@ export async function verifyAigPathCommands({ page, project, command }) {
   await page.locator("#focusedRootPreview").filter({ hasText: "n1 · hidden by filter" }).waitFor();
   assert.equal((await run("focus", "list")).active, "n2");
   await run("focus", "clear");
-  const ref = (await path("find", "demo/neither")).entries.find(row => row.displayId === "n5");
+  const ref = (await path("find", "demo/neither")).entries.find(row => row.displayId === mappedDriverId);
   await path("apply", "--to", ref.key);
   await path("report", "ends");
   assert.equal((await path("copy", ref.key)).text, "demo/neither");
   await path("locate", ref.key);
-  const details = await page.locator('[data-aig-inspected-id="n5"]').innerText();
+  const details = await page.locator(`[data-aig-inspected-id="${mappedDriverId}"]`).innerText();
   assert.match(details, /demo\/neither[\s\S]*n3[\s\S]*Driver[\s\S]*Positive/);
   await path("apply", "--from", "n1", "--to", "po0");
   await close();

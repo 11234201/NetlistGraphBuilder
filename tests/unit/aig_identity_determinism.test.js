@@ -18,7 +18,7 @@ const sourceIdentity = model => ({
   edges:model.edges.map(({sourceRefs,...edge})=>edge)
 });
 
-test("equal canonical structures choose the same full-source identities after declaration and array permutations", () => {
+test("numbered definitions retain their identities after declaration and array permutations", () => {
   const text = source(tables);
   const expected = importAigSource(text,{format:"blif"}).model;
   assert.deepEqual(expected.nodes.filter(node=>node.kind==="and").map(node=>[node.id,node.label]),
@@ -38,7 +38,7 @@ test("equal canonical structures choose the same full-source identities after de
   assert.deepEqual(sourceIdentity(actual),sourceIdentity(expected));
 });
 
-test("the symmetry tie uses complete source names rather than colliding numeric display labels", () => {
+test("equal source numbers use complete source names rather than colliding numeric display labels", () => {
   const original=source(tables).replaceAll("node10","left0042").replaceAll("node20","right0042")
     .replaceAll("node30","left0043").replaceAll("node40","right0043");
   const raw=adaptAndNotBlif(parseBlifSource(original));
@@ -52,11 +52,41 @@ test("the symmetry tie uses complete source names rather than colliding numeric 
   assert.deepEqual(duplicates.map(node=>node.sourceRefs[0].id),["left0042","right0042"]);
 });
 
+test("BLIF source numbers order inputs and gates across prefixes and levels without changing evaluation order", () => {
+  const rows = [".names n123 n9 x124\n11 1", ".names x124 n9 x10\n01 1", ".names x10 n123 x2\n11 1",
+    ".names x124 alias1\n0 1", ".names x2 n200\n1 1", ".names x10 n30\n1 1"];
+  const load = (gates, inputs, outputs) => importAigSource(
+    [".model serial", ".inputs " + inputs, ".outputs " + outputs, ...gates, ".end"].join("\n")
+  ).model;
+  const model = load(rows, "n123 n9", "n200 n30");
+  assert.deepEqual(sourceIdentity(load([...rows].reverse(), "n9 n123", "n30 n200")), sourceIdentity(model));
+  const ids = Object.fromEntries(model.provenance.map(ref => [ref.id, ref.nodeId]));
+  assert.deepEqual(ids, { x2: "n1", n9: "n2", x10: "n3", n123: "n4", x124: "n5",
+    alias1: "n5", n200: "n1", n30: "n3" });
+  assert.deepEqual(model.nodes.filter(n => n.kind === "po").map(n => [n.label, n.id]), [["n30", "po0"], ["n200", "po1"]]);
+  const position = new Map(model.nodes.map((node, index) => [node.id, index]));
+  for (const edge of model.edges) assert.ok(position.get(edge.source) < position.get(edge.target));
+});
+
+test("BLIF numbers retain precision, spelling and distinct identities even for equal suffixes", () => {
+  const high = "9".repeat(350);
+  const names = ["x0", "n0012", "n12", "x012", "x12", "z9007199254740992", "a9007199254740993", "z" + high, "a1" + high];
+  const { model } = importAigSource([".model numbers", ".inputs " + [...names].reverse().join(" "),
+    ".outputs x0", ".end"].join("\n"));
+  assert.deepEqual(model.nodes.filter(node => node.kind === "pi").map(node => [node.id, node.label]),
+    names.map((name, i) => ["n" + (i + 1), name]));
+});
+
+test("an unsupported BLIF numbering version cannot silently select the old numbering", () => {
+  assert.throws(() => importAigSource(source(tables), { normalizationVersion: 99, name: "invalid.blif" }), error =>
+    error.code === "aig.identity-version" && error.diagnostic.file === "invalid.blif" && error.stack.includes("normalizeAig"));
+});
+
 test("legacy IDs remain reproducible for archive migration and nonambiguous graph identities stay unchanged", () => {
   const ambiguous=source([...tables].reverse());
   const current=importAigSource(ambiguous,{format:"blif"}).model;
   const legacy=importAigSource(ambiguous,{format:"blif",normalizationVersion:1}).model;
-  assert.equal(current.normalizationVersion,2);
+  assert.equal(current.normalizationVersion,3);
   assert.equal(legacy.normalizationVersion,1);
   const sourceId=(model,id)=>model.nodes.find(node=>node.id===id).sourceRefs[0].id;
   assert.equal(sourceId(legacy,"n3"),"node20");

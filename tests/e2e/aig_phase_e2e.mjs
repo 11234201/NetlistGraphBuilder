@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
-import { assertAigPhase } from "./aig_phase_checks.mjs";
+import { assertAigPhase, mappedDriverId } from "./aig_phase_checks.mjs";
 import { readAigArchive } from "./aig_archive.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -41,13 +41,13 @@ await runBrowserTest(async ({browser, url}) => {
     await el(".aig-object-list button").press("Enter");
     await check();
     await el('[data-aig-nav-tab="names"]').click();
-    assert.match(await el("#domainNavigator tr:has([aria-current=true])").innerText(), /n3 → n5[\s\S]*demo\/neither/);
+    assert.match(await el("#domainNavigator tr:has([aria-current=true])").innerText(), /n3 → n3[\s\S]*demo\/neither/);
     const nameRow = (id, name) => el("#domainNavigator tr").filter({ hasText:name }).locator(`[data-aig-select="${id}"]`);
-    await nameRow("n5","demo/either").click();
+    await nameRow(mappedDriverId,"demo/either").click();
     await check("n2");
     await nameRow("po0","demo/neither").click();
     await check("n3","output");
-    await nameRow("n5","demo/neither").click();
+    await nameRow(mappedDriverId,"demo/neither").click();
     await check();
     await el("#aigViewStyle").selectOption("standard");
     await idle();

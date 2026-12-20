@@ -32,6 +32,7 @@ test("object navigation validates the committed view, original scope and latest 
       positionedNodes: new Map(display.model.nodes.map(n => [n.id, n])),
       displayQuery: createAigQuery(display.model, display.analysis) };
   }
+  const driver = imported.model.provenance.find(ref => ref.id === "n2").nodeId;
   const index = workspace("deferred", { viewMode: "search-first" });
   const path = workspace("path", { showPath: { enabled: true, starts: ["n1"], ends: ["po0"] } });
   const focused = workspace("focused", { viewMode: "focused", rootNodeIds: ["po1"] });
@@ -42,9 +43,9 @@ test("object navigation validates the committed view, original scope and latest 
     activate(id) { selectedId = id; requests.push(id); },
     expand() { return expansion.promise; }
   });
-  assert.equal(navigate("n5").status, "located");
+  assert.equal(navigate(driver).status, "located");
   assert.equal(navigate("po1").code, "OUTSIDE_PATH");
-  assert.deepEqual(requests, ["n5"]);
+  assert.deepEqual(requests, [driver]);
   const edge = path.analysisModel.edges[0];
   assert.equal(navigate(edge.id).status, "located");
   const start = () => { active = index; expansion = Promise.withResolvers(); return navigate("po1"); };
@@ -55,7 +56,7 @@ test("object navigation validates the committed view, original scope and latest 
   assert.equal((await next).status, "cancelled");
   next = start(); active = { ...focused, document: { documentId: "B" } }; expansion.resolve(active);
   assert.equal((await next).status, "superseded");
-  next = start(); active = focused; selectedId = "n5"; expansion.resolve(focused);
+  next = start(); active = focused; selectedId = driver; expansion.resolve(focused);
   assert.equal((await next).status, "superseded");
   next = start(); const error = new Error("layout failure"); expansion.reject(error);
   await assert.rejects(next, value => value === error);

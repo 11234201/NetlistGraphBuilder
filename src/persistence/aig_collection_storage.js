@@ -1,6 +1,6 @@
 import { createDomainWorkspaceStorage } from "./domain_workspace_storage.js";
 import { createSourceIdentity } from "./source_identity.js";
-import { AIG_NORMALIZATION_VERSION } from "../contracts/aig_identity.js";
+import { defaultAigNormalizationVersion, isAigNormalizationVersion } from "../contracts/aig_identity.js";
 
 const manifestKey = "ngb.aig-collection.v1";
 const sourcePrefix = "ngb.aig-source.";
@@ -65,9 +65,10 @@ export function createAigCollectionStorage(readStorage) {
           storage.setItem(sourcePrefix + id, JSON.stringify(source));
           written.set(id, source);
         }
+        const { normalizationVersion = defaultAigNormalizationVersion(source.format) } = view || {};
         return { id, identity: identity || createSourceIdentity(source.name, source.text),
           levelIdentity: levelIssue ? levelIssue.expected : levelRecord(source),
-          view: { normalizationVersion: AIG_NORMALIZATION_VERSION, ...view } };
+          view: { ...view, normalizationVersion } };
       });
       stage = "manifest";
       failedRecordId = undefined;
@@ -131,8 +132,8 @@ export function createAigCollectionStorage(readStorage) {
         }
         const size = aigSourceCharacters(source);
         if (size + characters > collectionLimits.characters) throw new Error("Archived AIG sources exceed the collection limit");
-        const normalizationVersion = view?.normalizationVersion ?? 1;
-        if (![1, AIG_NORMALIZATION_VERSION].includes(normalizationVersion)) throw new Error("Unsupported AIG identity version: " + id);
+        const { normalizationVersion = 1 } = view || {};
+        if (!isAigNormalizationVersion(normalizationVersion)) throw new Error("Unsupported AIG identity version: " + id);
         entries.push({ id, source, view: { ...view, normalizationVersion }, identity, ...(levelIssue && { levelIssue }) });
         characters += size;
       } catch (error) {

@@ -25,7 +25,7 @@ const sourceOf = (model, id) => model.nodes.find(node => node.id === id)?.source
 function savedView(model) {
   const root = bySource(model, "node20"), output = bySource(model, "y", "po");
   const mapped = [...aigPathIndex(model).endpoints.values()].find(row => row.key.startsWith("[") && row.label.includes("mapped/source"));
-  return { normalizationVersion: 1, selectedId: root.id, viewport: { x: 10, y: 20, scale: 1.5 },
+  return { normalizationVersion: model.normalizationVersion, selectedId: root.id, viewport: { x: 10, y: 20, scale: 1.5 },
     focus: { focusedRootNodeIds: [root.id], activeFocusedRootNodeId: root.id, faninDepth: 1, fanoutDepth: 2,
       showPath: { enabled: true, starts: [root.id, mapped.key], ends: [output.id] } },
     panels: { inspector: { tab: "source" }, analysis: { selectedId: "stale-analysis-product" } } };
@@ -73,12 +73,53 @@ test("selected edges follow original source slots when symmetric drivers exchang
   }
 });
 
+test("v1 and v2 migrate to v3 by the original definition, phase and source slot", () => {
+  const source = "# zname mapped/driver\n# alias mapped/inverted\n.model old\n.inputs a b c\n.outputs y\n" +
+    ".names a b zname\n11 1\n.names b c aname\n11 1\n.names zname alias\n0 1\n.names zname aname y\n11 1\n.end";
+  const current = importAigSource(source, { format: "blif" });
+  const after = bySource(current.model, "zname");
+  const edge = model => model.edges.find(e => e.sourceRefs[0].id === "zname");
+  const alias = node => node.nameMappings.find(row => row.signalId === "alias");
+  const physical = node => ({ ...node.sourceRefs.find(row => row.id === "zname"), nodeId: node.id });
+  const endpoint = model => [...aigPathIndex(model).endpoints.values()].find(e => e.mappedName === "mapped/inverted").key;
+  for (const normalizationVersion of [1, 2]) {
+    const legacy = importAigSource(source, { format: "blif", normalizationVersion }).model;
+    const before = bySource(legacy, "zname");
+    assert.notEqual(before.id, after.id);
+    assert.notEqual(edge(legacy).slot, edge(current.model).slot);
+    const view = freezeAig({ normalizationVersion, selectedId: before.id, mapping: physical(before),
+      focus: { focusedRootNodeIds: [before.id], activeFocusedRootNodeId: before.id,
+        showPath: { enabled: true, starts: [endpoint(legacy)], ends: [bySource(legacy, "y", "po").id],
+          through: [before.id, endpoint(legacy)] } },
+      panels: { inspector: { mapping: alias(before) }, analysis: { selectedId: "old-result" } } });
+    const result = restoreAigView({ model: current }, view);
+    assert.equal(result.normalizationVersion, 3);
+    assert.equal(result.selectedId, after.id);
+    assert.deepEqual(result.mapping, physical(after));
+    assert.deepEqual(result.panels.inspector.mapping, alias(after));
+    assert.equal(result.panels.inspector.mapping.inverted, true);
+    assert.equal(result.panels.analysis.selectedId, null);
+    assert.deepEqual(result.focus.focusedRootNodeIds, [after.id]);
+    assert.equal(result.focus.activeFocusedRootNodeId, after.id);
+    assert.deepEqual(result.focus.showPath.starts, [endpoint(current.model)]);
+    assert.deepEqual(result.focus.showPath.through, [after.id, endpoint(current.model)]);
+    assert.ok(aigPathIndex(current.model).query(result.focus.showPath).nodeIds.has(after.id));
+    const onlyPanel = restoreAigView({ model: current }, { normalizationVersion, panels: { inspector: { mapping: physical(before) } } });
+    assert.deepEqual(onlyPanel.panels.inspector.mapping, physical(after));
+    const selected = restoreAigView({ model: current }, { normalizationVersion, selectedId: edge(legacy).id });
+    assert.equal(selected.selectedId, edge(current.model).id);
+    assert.deepEqual(edge(legacy).sourceRefs, edge(current.model).sourceRefs);
+  }
+});
+
 test("current views, empty old views and ABC DOT skip legacy normalization", () => {
-  const current = imported(2);
+  const current = imported();
   const guarded = { ...current, get source() { assert.fail("legacy source should not be read"); } };
-  const view = { normalizationVersion: 2, selectedId: bySource(current.model, "node20").id };
+  const view = { normalizationVersion: 3, selectedId: bySource(current.model, "node20").id };
   assert.strictEqual(restoreAigView({ model: guarded }, view), view);
-  assert.deepEqual(restoreAigView({ model: guarded }, { normalizationVersion: 1 }), { normalizationVersion: 2 });
+  for (const normalizationVersion of [1, 2]) {
+    assert.deepEqual(restoreAigView({ model: guarded }, { normalizationVersion }), { normalizationVersion: 3 });
+  }
   const dot = { ...current, format: "abc-dot", get source() { assert.fail("ABC DOT should not read a legacy BLIF source"); } };
   const old = { normalizationVersion: 1, selectedId: "n1" };
   assert.strictEqual(restoreAigView({ model: dot }, old), old);
@@ -107,20 +148,43 @@ test("legacy singleton archives keep version 1 until migration and save version 
   archive.save([{ ...saved.entries[0], view: restored }], "g1");
   assert.equal(archive.load().entries[0].view.normalizationVersion, 2);
   assert.equal(sourceOf(current.model, archive.load().entries[0].view.selectedId), "node20");
-  assert.equal(decodeDomainWorkspace(encodeDomainWorkspace({ domainId: "aig", source: input })).normalizationVersion, 2);
+  assert.equal(decodeDomainWorkspace(encodeDomainWorkspace({ domainId: "aig", source: input })).normalizationVersion, 3);
   assert.throws(() => decodeDomainWorkspace(JSON.stringify({ kind: "domain-workspace", version: 1, normalizationVersion: 99,
     domainId: "aig", source: input })), /Unsupported/);
 });
 
+test("singleton and collection readers accept v2 and reject unknown numbering without discarding healthy graphs", () => {
+  const storage = memory(), archive = createAigCollectionStorage(() => storage);
+  const current = imported(), legacy = savedView(imported(2).model);
+  const encoded = encodeDomainWorkspace({ ...legacy, domainId: "aig", source: input });
+  assert.equal(decodeDomainWorkspace(encoded).normalizationVersion, 2);
+  const dot = { ...input, format: "abc-dot", name: "example.dot" };
+  assert.equal(decodeDomainWorkspace(encodeDomainWorkspace({ domainId: "aig", source: dot })).normalizationVersion, 1);
+  archive.save([{ id: "g1", source: input, view: legacy }, { id: "g2", source: input }, { id: "g3", source: dot }], "g2");
+  assert.deepEqual(archive.load().entries.map(entry => entry.view.normalizationVersion), [2, 3, 1]);
+  const manifest = JSON.parse(storage["ngb.aig-collection.v1"]);
+  for (const normalizationVersion of [0, 4, "2", null]) {
+    const damaged = { ...legacy, normalizationVersion };
+    assert.throws(() => decodeDomainWorkspace(JSON.stringify({ ...JSON.parse(encoded), normalizationVersion })), /Unsupported/);
+    assert.throws(() => restoreAigView({ model: current }, damaged), { code: "aig.restore-identity" });
+    manifest.records[0].view = damaged;
+    storage["ngb.aig-collection.v1"] = JSON.stringify(manifest);
+    const recovered = archive.load();
+    assert.deepEqual(recovered.entries.map(e => e.id), ["g2", "g3"]);
+    assert.deepEqual(recovered.unavailable.map(e => e.id), ["g1"]);
+    assert.match(recovered.unavailable[0].error.message, /Unsupported AIG identity version/);
+  }
+});
+
 test("old collection views migrate independently when switched and unvisited graphs retain their old version", async () => {
-  const legacy = imported(1), current = imported(2);
+  const legacy = imported(1), current = imported();
   const storage = memory(), identity = createSourceIdentity(input.name, input.text);
   const view = savedView(legacy.model);
   delete view.normalizationVersion;
   storage.setItem("ngb.aig-source.g1", JSON.stringify(input));
   storage.setItem("ngb.aig-source.g2", JSON.stringify({ ...input, levelFile: { name: "input.level", text: "a 2" } }));
   storage.setItem("ngb.aig-collection.v1", JSON.stringify({ version: 3, activeId: "g1",
-    records: ["g1", "g2"].map(id => ({ id, identity, view })) }));
+    records: [{ id: "g1", identity, view }, { id: "g2", identity, view: savedView(imported(2).model) }] }));
   const archive = createAigCollectionStorage(() => storage);
   let restored;
   const collection = createAigCollection({ render() {},
@@ -133,10 +197,10 @@ test("old collection views migrate independently when switched and unvisited gra
   const first = collection.restore(archive.load());
   assert.equal(first.view.normalizationVersion, 1);
   collection.save(restoreAigView({ model: current }, first.view), archive);
-  assert.deepEqual(archive.load().entries.map(entry => entry.view.normalizationVersion), [2, 1]);
+  assert.deepEqual(archive.load().entries.map(entry => entry.view.normalizationVersion), [3, 2]);
   await collection.switchTo("g2", { signal: new AbortController().signal });
   assert.equal(sourceOf(current.model, restored.selectedId), "node20");
-  assert.deepEqual(archive.load().entries.map(entry => entry.view.normalizationVersion), [2, 2]);
+  assert.deepEqual(archive.load().entries.map(entry => entry.view.normalizationVersion), [3, 3]);
   await collection.switchTo("g1", { signal: new AbortController().signal });
   assert.equal(sourceOf(current.model, restored.selectedId), "node20");
 });
@@ -155,7 +219,7 @@ test("real workspace restoration migrates before Focused layout and before the c
     assert.equal(services.viewSessions.require(result.sessionId).activeFocusedRootRef.localId, selected.id);
     assert.ok(result.visibleNodeIds.has(selected.id));
     assert.ok(result.path.nodeIds.has(selected.id));
-    assert.equal(committed.normalizationVersion, 2);
+    assert.equal(committed.normalizationVersion, 3);
   } finally { useCase.leave(); }
 });
 

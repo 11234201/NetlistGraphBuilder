@@ -12,6 +12,7 @@ import { createAigScene } from "../../src/domains/aig/aig_scene.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { encodeDomainWorkspace, decodeDomainWorkspace } from "../../src/persistence/domain_workspace_storage.js";
 import { adoptWorkerSnapshot, immutableSnapshot, isImmutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
+import { fixtureTopology, sharedConeDot } from "../helpers/aig_fixture_topology.js";
 
 const fixture = (name) => readFileSync(new URL(`../fixtures/aig/${name}`, import.meta.url), "utf8");
 const viz = await instance();
@@ -47,9 +48,7 @@ test("paired real parsers, WASM, Scene and ArtifactStore preserve topology with 
   const env = setup();
   const dot = await env.useCase.open("aig", { text: fixture("shared_cone.dot"), name: "input.dot", format: "abc-dot" });
   const blif = await env.useCase.open("aig", { text: fixture("shared_cone.blif"), name: "input.blif", format: "blif" });
-  const topology = model => ({ nodes: model.nodes.map(({ id, kind, level }) => ({ id, kind, level })),
-    edges: model.edges.map(({ id, source, target, slot, inverted }) => ({ id, source, target, slot, inverted })) });
-  assert.deepEqual(topology(dot.document.model.model), topology(blif.document.model.model));
+  assert.deepEqual(fixtureTopology(dot.document.model, sharedConeDot), fixtureTopology(blif.document.model));
   const repeated = await env.useCase.open("aig", { text: fixture("shared_cone.blif"), name: "input.blif", format: "blif" });
   assert.equal(projectAigDot(blif.document.model.model), projectAigDot(repeated.document.model.model));
   assert.deepEqual(blif.geometry, repeated.geometry);

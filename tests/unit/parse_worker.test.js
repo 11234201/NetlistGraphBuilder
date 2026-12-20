@@ -7,7 +7,7 @@ import { createProcessLog } from "../../src/app/processLog.js";
 import { createDomainWorkspace } from "../../src/application/domain_workspace.js";
 import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { aigFeature } from "../../src/domains/aig/aig_feature.js";
-import { restoreAigView } from "../../src/domains/aig/aig_restore_view.js";
+import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
 import { importNetlistSources, importTimingText, indexNetlistDocument, parseGoldenInput } from "../../src/domains/netlist/parse_runtime.js";
 import { createWorkspaceComputeRuntime } from "../../src/domains/netlist/workspace_compute_runtime.js";
@@ -109,19 +109,39 @@ test("AIG Workers normalize DOT and BLIF, rebind Level files and preserve refere
   }
 });
 
-test("legacy BLIF identity migration uses the parse Worker without sending restore callbacks or source archives", async () => {
-  const file = source("shared_cone.blif");
-  const before = aigFeature.importSource(file);
-  const restore = { normalizationVersion: 1, selectedId: before.model.model.nodes[0].id,
-    source: file, onRendered() {}, panels: { analysis: { selectedId: "old" } } };
-  const messages = [], phases = [];
-  const document = await aigFeature.importSource(file, { restore, workerFactory: () => createModuleWorker(aig, messages),
-    onProgress: step => phases.push(step.phase) });
-  assert.ok(phases.includes("restore"));
-  assert.equal(messages[0].legacyView.source, undefined);
-  const migrated = aigFeature.restoreView(document, restore);
-  assert.deepEqual(migrated, restoreAigView(before, restore));
-  assert.equal(migrated.onRendered, restore.onRendered);
+test("v1 and v2 BLIF migrations match inline restoration without sending callbacks or source archives", async () => {
+  const file = { name: "alias.blif", text: "# alias mapped/inverted\n.model old\n.inputs a b c\n.outputs y\n" +
+    ".names a b zname\n11 1\n.names b c aname\n11 1\n.names zname alias\n0 1\n.names zname aname y\n11 1\n.end" };
+  for (const normalizationVersion of [1, 2]) {
+    const mapping = importAigSource(file.text, { name: file.name, normalizationVersion }).model.nameMappings[0];
+    const restore = { normalizationVersion, selectedId: mapping.nodeId, mapping, focus: { focusedRootNodeIds: [mapping.nodeId] },
+      source: file, onRendered() {}, panels: { inspector: { mapping }, analysis: { selectedId: "old" } } };
+    const inline = aigFeature.importSource(file, { workerFactory: null, restore });
+    const messages = [], phases = [];
+    const document = await aigFeature.importSource(file, { restore, workerFactory: () => createModuleWorker(aig, messages),
+      onProgress: step => phases.push(step.phase) });
+    assert.deepEqual(phases, ["parse", "normalize", "index", "restore"]);
+    assert.equal(messages[0].legacyView.normalizationVersion, normalizationVersion);
+    assert.equal(messages[0].legacyView.source, undefined);
+    assert.equal(messages[0].legacyView.onRendered, undefined);
+    const migrated = aigFeature.restoreView(document, restore);
+    assert.deepEqual(migrated, aigFeature.restoreView(inline, restore));
+    assert.equal(migrated.normalizationVersion, 3);
+    assert.notEqual(migrated.selectedId, mapping.nodeId);
+    assert.deepEqual(migrated.mapping, document.model.model.nameMappings[0]);
+    assert.deepEqual(migrated.panels.inspector.mapping, migrated.mapping);
+    assert.equal(migrated.onRendered, restore.onRendered);
+  }
+});
+
+test("current BLIF and ABC DOT Workers skip structural renumbering during restoration", async () => {
+  for (const [file, normalizationVersion] of [[source("shared_cone.blif"), 3], [source("shared_cone.dot"), 1]]) {
+    const restore = { normalizationVersion, selectedId: "n1" };
+    const phases = [];
+    const document = await aigFeature.importSource(file, { restore, workerFactory: worker(aig), onProgress: step => phases.push(step.phase) });
+    assert.deepEqual(phases, ["parse", "normalize", "index"]);
+    assert.strictEqual(aigFeature.restoreView(document, restore), restore);
+  }
 });
 
 test("invalid sources retain bounded Worker diagnostics through Process Log JSONL", async () => {

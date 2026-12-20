@@ -1,5 +1,6 @@
 import { runWorkerTask } from "../../foundation/worker_task.js";
 import { adoptWorkerSnapshot } from "../../foundation/immutable_snapshot.js";
+import { isLegacyAigNormalizationVersion } from "../../contracts/aig_identity.js";
 import { buildAigSearchIndex } from "./aig_query.js";
 import { parseAigRequest } from "./parse_request.js";
 import { restoreAigView } from "./aig_restore_view.js";
@@ -42,8 +43,8 @@ function parse(input, context, validateOnly) {
   const previous = levelFile && context.previousDocument?.model;
   // Only legacy BLIF views need the second normalization. Do not copy saved
   // source text or UI callbacks into the Worker alongside the input graph.
-  const legacyView = workerFactory && context.restore?.normalizationVersion === 1
-    ? Object.fromEntries(["normalizationVersion", "selectedId", "focus", "panels"]
+  const legacyView = workerFactory && !validateOnly && isLegacyAigNormalizationVersion(context.restore?.normalizationVersion)
+    ? Object.fromEntries(["normalizationVersion", "selectedId", "focus", "panels", "mapping"]
       .filter(field => Object.hasOwn(context.restore, field)).map(field => [field, context.restore[field]]))
     : null;
   return runWorkerTask({ name, format, levelFile, size: text?.length, text: previous ? undefined : text,

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { runBrowserTest } from "./browser_test_session.mjs";
 import { readAigArchive as storage } from "./aig_archive.mjs";
+import { sharedConeDot, sharedConeDrawing } from "../helpers/aig_fixture_topology.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -62,7 +63,7 @@ async function geometry(page) {
 async function topology(page) {
   return page.locator("#schematicMount").evaluate((mount) => ({
     nodes: [...mount.querySelectorAll("[data-aig-node]")].map((node) => ({
-      id: node.dataset.aigNode, kind: node.dataset.aigKind
+      id: node.dataset.aigNode, kind: node.dataset.aigKind, title: node.getAttribute("aria-label")
     })).sort((a, b) => a.id.localeCompare(b.id)),
     edges: [...mount.querySelectorAll("[data-aig-edge]")].map((edge) => ({
       id: edge.dataset.aigEdge, endpoints: edge.getAttribute("aria-label"),
@@ -208,7 +209,8 @@ try {
         assert.deepEqual(await geometry(page), blifGeometry, "reimporting the same BLIF preserves measured geometry and labels");
         assert.deepEqual(await topology(page), blifTopology);
         const warmImportMs = await loadAig(page, "named.dot", dot);
-        assert.deepEqual(await topology(page), blifTopology, "both formats retain node/edge identity, connectivity, slots and polarity");
+        assert.deepEqual(sharedConeDrawing(await topology(page), sharedConeDot), sharedConeDrawing(blifTopology),
+          "both formats preserve source connectivity, sharing, input multiplicity and polarity");
         const dotLabels = await page.locator('#schematicMount [data-aig-kind="and"]').evaluateAll((nodes) =>
           nodes.map((node) => ({ id: node.dataset.aigNode, label: node.querySelector(".aig-node-label").textContent })));
         assert.ok(dotLabels.every(({id,label}) => label === id.slice(1)), "ABC DOT keeps canonical numeric gate labels");

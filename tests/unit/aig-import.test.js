@@ -7,20 +7,25 @@ import { parseDotSource } from "../../src/domains/aig/dot_parser.js";
 import { adaptAndNotBlif } from "../../src/domains/aig/aig_semantics.js";
 import { normalizeAig } from "../../src/domains/aig/aig_normalize.js";
 import { createAigQuery, buildAigSearchIndex, searchAigIndex } from "../../src/domains/aig/aig_query.js";
+import { fixtureTopology, sharedConeDot } from "../helpers/aig_fixture_topology.js";
 
 const fixture = (name) => readFileSync(new URL(`../fixtures/aig/${name}`, import.meta.url), "utf8");
 const blif = (body, inputs = "a b", outputs = "y") => `.model sample\n.inputs ${inputs}\n.outputs ${outputs}\n${body}\n.end\n`;
 const importBlif = (text) => importAigSource(text, { format: "blif", name: "sample.blif" });
+const importBlifV2 = text => importAigSource(text, { format: "blif", normalizationVersion: 2 });
 const geometryModel = (model) => ({ nodes: model.nodes.map(({ sourceRefs, ...node }) => node), edges: model.edges.map(({ sourceRefs, ...edge }) => edge) });
 const identityModel = (model) => ({ nodes: model.nodes.map(({ sourceRefs, label, ...node }) => node), edges: model.edges.map(({ sourceRefs, ...edge }) => edge) });
 
-test("real ABC DOT and BLIF preserve canonical identity and exact analysis with their own display labels", () => {
+test("real ABC DOT and BLIF preserve topology and analysis across numbering schemes", () => {
   const dot = importAigSource(fixture("shared_cone.dot"), { format: "abc-dot" });
   const binary = importBlif(fixture("shared_cone.blif"));
-  assert.deepEqual(identityModel(dot.model), identityModel(binary.model));
+  const legacy = importBlifV2(fixture("shared_cone.blif"));
+  assert.deepEqual([dot.model.normalizationVersion, legacy.model.normalizationVersion, binary.model.normalizationVersion], [1, 2, 3]);
+  assert.deepEqual(identityModel(dot.model), identityModel(legacy.model));
+  assert.deepEqual(fixtureTopology(dot, sharedConeDot), fixtureTopology(binary));
   assert.ok(dot.model.nodes.filter((node) => node.kind === "and").every((node) => node.label === node.id.slice(1)));
   assert.equal(binary.model.nodes.find((node) => node.sourceRefs.some((ref) => ref.id === "new_n8")).label, "8");
-  assert.deepEqual(dot.analysis, binary.analysis);
+  assert.deepEqual(dot.analysis, legacy.analysis);
   assert.deepEqual(dot.analysis.counts, { pi: 4, and: 8, po: 3, constant: 0, edges: 19, invertedEdges: 10 });
   assert.equal(dot.analysis.depth, 4);
   assert.equal(dot.analysis.criticalEdges.length, 9);
@@ -51,10 +56,11 @@ test("both production imports match all 16 original AIGER truth assignments", ()
   }
 });
 
-test("twelve source renamings and permutations per format preserve canonical identity and analysis", () => {
+test("twelve source renamings and permutations preserve legacy IDs and current topology, slots and analysis", () => {
   const sourceDot = parseDotSource(fixture("shared_cone.dot"));
   const sourceBlif = parseBlifSource(fixture("shared_cone.blif"));
   const expected = importAigSource(fixture("shared_cone.dot"));
+  const reference = fixtureTopology(expected, sharedConeDot);
   const publicNames = new Set(sourceBlif.declarations.filter((record) => [".inputs", ".outputs"].includes(record.directive)).flatMap((record) => record.arguments));
   for (let seed = 1; seed <= 12; seed++) {
     const renamed = new Map(sourceDot.nodes.map((node, index) => [node.id, `id_${seed}_${(index * 13 + seed * 7) % 991}`]));
@@ -70,21 +76,29 @@ test("twelve source renamings and permutations per format preserve canonical ide
     });
     const blifText = `.model permuted\n.inputs ${shuffled(["a", "b", "c", "d"], seed).join(" ")}\n.outputs ${shuffled(["y", "shared", "masked"], seed).join(" ")}\n${tables.join("\n")}\n.end`;
     for (const [text, format] of [[dot, "abc-dot"], [blifText, "blif"]]) {
-      const data = importAigSource(text, { format });
+      const data = format === "blif" ? importBlifV2(text) : importAigSource(text, { format });
       assert.deepEqual(identityModel(data.model), identityModel(expected.model), `${format} seed ${seed}`);
       if (format === "abc-dot") assert.deepEqual(geometryModel(data.model), geometryModel(expected.model), `DOT labels seed ${seed}`);
       assert.deepEqual(data.analysis, expected.analysis, `${format} seed ${seed}`);
     }
+    const names = Object.fromEntries(Object.values(sharedConeDot).map(name => [rename(name), name]));
+    const dotNames = Object.fromEntries(Object.entries(sharedConeDot).map(([id, name]) => [renamed.get(id), name]));
+    assert.deepEqual(fixtureTopology(importBlif(blifText), names), reference, "BLIF seed " + seed);
+    assert.deepEqual(fixtureTopology(importAigSource(dot), dotNames), reference, "DOT seed " + seed);
   }
 });
 
 test("AND duplicates preserve independent objects, context, multiplicity and paired-format identity", () => {
   const first = importBlif(fixture("duplicate_and.blif"));
   const second = importAigSource(fixture("duplicate_and.dot"), { format: "abc-dot" });
-  assert.deepEqual(identityModel(first.model), identityModel(second.model));
+  const legacy = importBlifV2(fixture("duplicate_and.blif"));
+  assert.deepEqual(identityModel(legacy.model), identityModel(second.model));
+  const reference = fixtureTopology(second, { x: "first", w: "second", k: "y", out_y: "y", out_z: "z" });
+  assert.deepEqual(fixtureTopology(first), reference);
   assert.equal(first.analysis.counts.and, 3);
   const renamed = fixture("duplicate_and.blif").replaceAll("first", "zzz").replaceAll("second", "aaa");
-  assert.deepEqual(identityModel(first.model), identityModel(importBlif(renamed).model));
+  assert.deepEqual(identityModel(legacy.model), identityModel(importBlifV2(renamed).model));
+  assert.deepEqual(fixtureTopology(importBlif(renamed), { zzz: "first", aaa: "second" }), reference);
 });
 
 test("symmetric duplicate AND identities and permuted statements normalize without merging", () => {
@@ -97,11 +111,29 @@ test("symmetric duplicate AND identities and permuted statements normalize witho
   assert.equal(new Set(first.model.nodes.filter((node) => node.kind === "and").map((node) => node.id)).size, 3);
 });
 
-test("non-twin symmetric branches use canonical identities independent of source names", () => {
+test("parallel fanins preserve physical source slots across ABC DOT and numbered BLIF definitions", () => {
+  for (const mixed of [false, true]) {
+    const text = blif(".names a99 a99 y2\n" + (mixed ? "01" : "11") + " 1", "a99", "y2");
+    const dot = importAigSource(`digraph { edge[dir=back]; p[shape=triangle,label="a99"];
+      g[shape=ellipse]; o[shape=invtriangle,label="y2"]; o->g; g->p; g->p[style=${mixed ? "dotted" : "solid"}]; }`);
+    const current = importBlif(text);
+    assert.deepEqual(identityModel(dot.model), identityModel(importBlifV2(text).model));
+    assert.deepEqual(fixtureTopology(dot, { p: "a99", g: "y2", o: "y2" }), fixtureTopology(current));
+    const slots = data => data.model.edges.filter(edge => edge.target.startsWith("n"))
+      .map(edge => [edge.slot, edge.sourceRefs[0].slot, edge.inverted]);
+    assert.deepEqual(slots(dot), [[0, 0, false], [1, 1, mixed]]);
+    assert.deepEqual(slots(current), mixed ? [[0, 1, false], [1, 0, true]] : slots(dot));
+  }
+});
+
+test("non-twin symmetric branches keep v2 identities and preserve v3 sharing after renaming", () => {
   const body = ".names a b g1\n11 1\n.names a b g2\n11 1\n.names a b g3\n11 1\n.names g1 g2 p\n11 1\n.names g2 g3 q\n11 1\n.names g3 g1 r\n11 1\n.names p q s\n11 1\n.names r s y\n11 1";
-  const renamed = body.replace(/\b(g1|g2|g3|p|q|r|s)\b/g, (value) => ({ g1: "zz", g2: "aa", g3: "mm", p: "kk", q: "hh", r: "ee", s: "tt" })[value]);
+  const replacements = { g1: "zz", g2: "aa", g3: "mm", p: "kk", q: "hh", r: "ee", s: "tt" };
+  const renamed = body.replace(/\b(g1|g2|g3|p|q|r|s)\b/g, value => replacements[value]);
   const blocks = renamed.split(/(?=\.names)/).filter(Boolean).reverse().map((block) => block.trim()).join("\n");
-  assert.deepEqual(identityModel(importBlif(blif(body)).model), identityModel(importBlif(blif(blocks)).model));
+  assert.deepEqual(identityModel(importBlifV2(blif(body)).model), identityModel(importBlifV2(blif(blocks)).model));
+  const names = Object.fromEntries(Object.entries(replacements).map(([from, to]) => [to, from]));
+  assert.deepEqual(fixtureTopology(importBlif(blif(body))), fixtureTopology(importBlif(blif(blocks)), names));
 });
 
 test("BUF/NOT chains, output inversion and OFF covers preserve truth table and source aliases", () => {

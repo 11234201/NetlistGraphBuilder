@@ -56,6 +56,7 @@ test("geometry is private to a graph and reused across reactivation and metadata
     useCase.open("aig", { ...source, levelFile }, { geometryIdentity, presentationPolicy: { viewStyle } }, null, previous);
   const first = await open(a);
   const second = await open(b);
+  const input = first.document.model.model.provenance.find(ref => ref.id === "node_30").nodeId;
   assert.equal(renders, 2, "same-name source in another graph has a separate namespace");
   assert.deepEqual((await open(a)).geometry, first.geometry);
   assert.deepEqual((await open(b)).geometry, second.geometry);
@@ -67,11 +68,11 @@ test("geometry is private to a graph and reused across reactivation and metadata
     const after = await open(b, style, csv("two"), before.document);
     assert.deepEqual(after.geometry, before.geometry);
     assert.equal(after.document.sourceRevision, 2);
-    assert.match(JSON.stringify(after.query.nodeById.get("n7").ciInputData), /two/);
+    assert.match(JSON.stringify(after.query.nodeById.get(input).ciInputData), /two/);
     assert.equal(renders, count);
     const changed = await open(b, style, csv("three", 7), after.document);
     assert.equal(renders, count + 1);
-    assert.equal(changed.query.nodeById.get("n7").level, 7);
+    assert.equal(changed.query.nodeById.get(input).level, 7);
   }
   const usage = aigFeature.resourceUsage();
   assert.ok(usage.cacheEntries <= usage.maxEntries && usage.cacheNodes <= usage.maxNodes);

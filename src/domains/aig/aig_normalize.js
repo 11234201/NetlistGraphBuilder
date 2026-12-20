@@ -1,19 +1,19 @@
 import { AIG_IMPORT_LIMITS, requireAig } from "./aig_diagnostics.js";
-import { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
+import { AIG_NORMALIZATION_VERSION, isAigNormalizationVersion } from "../../contracts/aig_identity.js";
+import { blifNumberSuffix } from "./blif_signal_name.js";
 import { createAigTreeSymmetry } from "./aig_symmetry.js";
 import { createAigRefinement } from "./aig_refinement.js";
 import { createSharedSymmetry } from "./aig_shared_symmetry.js";
 export { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
 
-// Forward structure, output-use context and bounded partition refinement label
-// the graph. Independent AND objects are never structurally merged. Equivalent
-// structural representatives are ordered by complete source identity only after
-// the canonical graph code ties, preserving deterministic per-source provenance.
+// BLIF definitions have unique IDs, including the synthetic XOR terms.
+// Capture the defining ID before folding aliases or deriving display labels.
+// This keeps all independent ANDs and needs no search over permutations.
 export function normalizeAig(raw, options = {}) {
   const context = { format: raw.format, name: options.name };
-  // Version 1 is retained only to resolve IDs saved before deterministic BLIF
-  // symmetry selection. ABC DOT keeps its original identity policy.
-  const normalizationVersion = raw.format === "blif" && options.normalizationVersion !== 1 ? AIG_NORMALIZATION_VERSION : 1;
+  const normalizationVersion = raw.format === "blif" ? options.normalizationVersion ?? AIG_NORMALIZATION_VERSION : 1;
+  requireAig(isAigNormalizationVersion(normalizationVersion), "Unsupported AIG identity version", context, {}, "aig.identity-version");
+  const byName = normalizationVersion === AIG_NORMALIZATION_VERSION;
   requireAig(raw.nodes.length + raw.outputs.length <= AIG_IMPORT_LIMITS.objects, "AIG object count exceeds the 100000-object import limit", context);
   const bySource = new Map(raw.nodes.map((node) => [node.id, node]));
   requireAig(bySource.size === raw.nodes.length, "Duplicate source object identity", context);
@@ -37,14 +37,21 @@ export function normalizeAig(raw, options = {}) {
   const signals = new Map();
   const vertices = [];
   let constant = null;
-  const vertex = (value) => {
-    const result = { index: vertices.length, incoming: [], outgoing: [], sourceRefs: [], ...value };
+  const vertex = (sourceId, value) => {
+    const result = { index: vertices.length, sourceId, incoming: [], sourceRefs: [], ...value };
+    if (byName) {
+      result.serial = blifNumberSuffix(sourceId).replace(/^0+(?=\d)/, "");
+      // Plain inputs precede the numbered signals, plain gates follow.
+      result.nameGroup = result.serial ? 1 : value.kind === "pi" ? 0 : 2;
+    }
+    if (!byName || value.kind === "constant") result.outgoing = [];
     vertices.push(result);
     return result;
   };
   const connect = (driver, target, inverted, sourceRef) => {
     const edge = { source: driver.index, target: target.index, inverted, sourceRef };
-    target.incoming.push(edge); driver.outgoing.push(edge);
+    target.incoming.push(edge);
+    driver.outgoing?.push(edge);
   };
   for (let offset = 0; offset < queue.length; offset++) {
     const node = bySource.get(queue[offset]);
@@ -56,17 +63,17 @@ export function normalizeAig(raw, options = {}) {
           ...(generatedFor ? { generatedFor } : {}) } };
     });
     let signal;
-    if (node.kind === "pi") signal = { vertex: vertex({ kind: "pi", label: node.label, level: 0 }), inverted: false };
+    if (node.kind === "pi") signal = { vertex: vertex(node.id, { kind: "pi", label: node.label, level: 0 }), inverted: false };
     else if (node.kind === "constant") {
       requireAig(literals.length === 0, "Constant cannot have literal fanins: " + node.id, context, node);
-      constant ||= vertex({ kind: "constant", label: "0", level: 0 });
+      constant ||= vertex("", { kind: "constant", label: "0", level: 0 });
       signal = { vertex: constant, inverted: Boolean(node.value) };
     } else if (node.kind === "alias") {
       requireAig(literals.length === 1, "Alias requires exactly one literal: " + node.id, context, node);
       signal = { vertex: literals[0].vertex, inverted: literals[0].inverted };
     } else {
       requireAig(node.kind === "and" && literals.length === 2, `Invalid AND object '${node.id}'`, context, node);
-      const result = vertex({ kind: "and", level: 1 + Math.max(...literals.map((literal) => literal.vertex.level)) });
+      const result = vertex(node.id, { kind: "and", level: 1 + Math.max(...literals.map((literal) => literal.vertex.level)) });
       for (const literal of literals) connect(literal.vertex, result, literal.inverted, literal.sourceRef);
       signal = { vertex: result, inverted: Boolean(node.outputInverted) };
     }
@@ -87,7 +94,7 @@ export function normalizeAig(raw, options = {}) {
   for (const output of raw.outputs) {
     const signal = signals.get(output.source);
     requireAig(signal, `Undefined output signal '${output.source}'`, context, output);
-    const result = vertex({ kind: "po", label: output.label, level: signal.vertex.level });
+    const result = vertex(output.id, { kind: "po", label: output.label, level: signal.vertex.level });
     result.sourceRefs.push({ id: output.id, label: output.label, line: output.line, column: output.column, inverted: false });
     const { line, column } = output.inputPosition || output;
     connect(signal.vertex, result, Boolean(signal.inverted !== output.inverted), { id: output.source, targetId: output.id,
@@ -95,11 +102,14 @@ export function normalizeAig(raw, options = {}) {
   }
   const active = vertices.filter((node) => node !== constant || node.outgoing.length > 0);
   for (const node of active) node.sourceRefs = sortRefs(node.sourceRefs);
-  const order = canonicalOrder(active, context, normalizationVersion >= 2);
+  const order = byName ? active.sort(compareByName) : canonicalOrder(active, context, normalizationVersion === 2);
   const identities = new Map();
   let nodeNumber = 1;
   let outputNumber = 0;
   for (const node of order) identities.set(node.index, node.kind === "constant" ? "n0" : node.kind === "po" ? `po${outputNumber++}` : `n${nodeNumber++}`);
+  // Serial numbers need not follow dependencies. Keep the public node list
+  // topological even when a gate's source number precedes one of its inputs.
+  if (byName) order.sort((a, b) => kindOrder(a) - kindOrder(b) || a.level - b.level);
   const nodes = [];
   const edges = [];
   for (const node of order) {
@@ -112,6 +122,16 @@ export function normalizeAig(raw, options = {}) {
   return { normalizationVersion, nodes, edges, provenance };
 }
 
+function compareByName(first, second) {
+  // Numbered inputs and gates share a sequence regardless of prefix.
+  // Compare decimal strings exactly, including numbers beyond safe integers.
+  return first.nameGroup - second.nameGroup ||
+    first.serial.length - second.serial.length || compare(first.serial, second.serial) ||
+    (!first.serial && first.level - second.level) || compare(first.sourceId, second.sourceId);
+}
+
+// ABC DOT v1 and saved BLIF v1/v2 references need the original structural
+// order. New BLIF inputs never enter the symmetry search or its work budget.
 function canonicalOrder(active, context, stableSourceTies) {
   const topological = [...active].sort((first, second) => first.level - second.level || kindOrder(first) - kindOrder(second));
   const forward = new Map();

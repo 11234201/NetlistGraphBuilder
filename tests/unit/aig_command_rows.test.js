@@ -48,8 +48,9 @@ test("virtual Objects and compact and full commands keep the exact selected driv
       assert.equal(w.scope.mapping, null);
     }
   }
+  const driver = w.document.model.provenance.find(ref => ref.id === "n2").nodeId;
   w.scope.graphId = "g2";
-  await assert.rejects(w.run("search open","n5"), { code:"STALE_REFERENCE" });
+  await assert.rejects(w.run("search open", driver), { code:"STALE_REFERENCE" });
 });
 
 test("a physical source without a mapping remains selectable before an inverted alias", async () => {

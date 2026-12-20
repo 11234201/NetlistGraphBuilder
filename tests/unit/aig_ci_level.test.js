@@ -51,7 +51,8 @@ test("CI identity ignores displayed suffixes, normalized IDs, mapped names and f
   assert.equal(node(result, "n42").level, 4);
   assert.notEqual(node(result, "n1").id, "n1");
   assert.equal(node(result, "n1").level, 7);
-  assert.equal(result.model.nodes.find(item => item.id === "n1").level, 2);
+  assert.equal(node(result, "clk").id, "n1");
+  assert.equal(node(result, "clk").level, 0);
   for (const name of ["mapped_ci", "alias30", "output50", "gate40", "NODE_30", "n3"]) {
     assert.throws(() => apply(base, `ci,newCiLv\n${name},2`), error => {
       assert.equal(error.code, "aig.level-unknown-point", name);
