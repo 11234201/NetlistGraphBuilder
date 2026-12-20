@@ -1,6 +1,6 @@
 # 工作台第三轮检视与可执行清单（55–90）
 
-基线为 `ffe015e6`，2026-12-20。共 **36 项**，其中 P1 有 18 项、P2 有 15 项、P3 有 3 项。55–89 有可复查的观测，90 是结构调整建议。已对照[第一轮 01–26](workbench_usability_review_2026_12_19.md)、[第二轮 27–54](workbench_usability_followup_2026_12_19.md)和[第二轮验收](workbench_followup_execution_2026_12_19.md)。这里记录还可以触发的场景和后续建议。[万节点 Whole 交互](../plans/whole_canvas_10k_interaction_2026_12.md)和[百万门 Shell](../plans/large_scale_shell_collaboration_and_1m_benchmark_plan_2026_12.md)保持独立。
+基线为 `ffe015e6`，2026-12-20。共 **36 项**，其中 P1 有 18 项、P2 有 15 项、P3 有 3 项。55–89 有可复查的观测，90 是结构调整建议。已对照[第一轮 01–26](workbench_usability_review_2026_12_19.md)、[第二轮 27–54](workbench_usability_followup_2026_12_19.md)和[第二轮验收](workbench_followup_execution_2026_12_19.md)。这里记录还可以触发的场景和后续建议。万节点 Whole 交互和[百万门 Shell](../plans/large_scale_shell_collaboration_and_1m_benchmark_plan_2026_12.md)保持独立。
 
 **先做 65、66、68、74、75、76。** 这批处理配置丢失、导出误读、键盘遮挡和日志误导。可并行做 55、56、59、60，保证工程师看到正确的连接、读数和目标。想先解决卡顿就从 83、84、85 开始，三项都有可直接比较的工作量计数。
 
