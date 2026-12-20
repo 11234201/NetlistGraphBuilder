@@ -34,7 +34,7 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
     fileName: timingNameSample(timing.fileName) || null,
     reportRecordCount: timing.records?.length || 0,
     reportScopeCount: scopeKeys.length,
-    reportScopes: scopeKeys.slice(0, TIMING_SAMPLE_LIMIT).map(timingNameSample),
+    reportScopes: scopeKeys.slice(0, TIMING_SAMPLE_LIMIT).map(key => key ? timingNameSample(key) : null),
     targetModule: timingNameSample(context.normModule),
     occurrenceRoot: timingNameSample(context.explicitRootModuleName) || null,
     occurrencePath: timingNameSample(context.explicitPathSegments.join("/")) || null,
@@ -79,7 +79,12 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
         details.nameCandidateIssues[nameIssue] = (details.nameCandidateIssues[nameIssue] || 0) + 1;
         extra.reason = nameIssue;
       }
-      notePoint(nameIssue || (childBoundary ? "child-instance-boundary" : "no-matching-object"), record, extra);
+      if (candidates.undeclaredPin) {
+        extra.reason = "undeclared-module-pin";
+        extra.moduleName = timingNameSample(candidates.undeclaredPin.moduleName);
+        details.undeclaredModulePinCount = (details.undeclaredModulePinCount || 0) + 1;
+        note(candidates.undeclaredPin.nodeId, extra.reason, () => ({ ...timingPointSample(record, timing.fileName), ...extra }));
+      } else notePoint(nameIssue || (childBoundary ? "child-instance-boundary" : "no-matching-object"), record, extra);
       if (details.unmatchedExamples.length < TIMING_SAMPLE_LIMIT) {
         details.unmatchedExamples.push({ ...timingPointSample(record, timing.fileName), ...extra });
       }

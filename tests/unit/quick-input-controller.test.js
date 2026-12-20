@@ -92,6 +92,47 @@ test("JSON paste reuses a prepared attachment, ignores unrelated text and cannot
   assert.equal(activity.snapshot().foreground, null);
 });
 
+test("a clipboard probe takes the idle foreground and rejects cancelled or retargeted results", async () => {
+  for (const action of ["finish", "cancel", "retarget", "reject"]) {
+    const windowTarget = eventTarget(), activity = createWorkbenchActivity({ delayMs: 0 });
+    const importRequests = createImportRequests(activity), prior = importRequests.begin({ operation: "before" });
+    const result = {};
+    result.promise = new Promise((resolve, reject) => Object.assign(result, { resolve, reject }));
+    let documentRevision = 1;
+    const unexpected = [];
+    createQuickInputController({ elements: inputElements(), windowTarget, importRequests,
+      readClipboardTarget: () => ({ documentRevision }), parseJsonAttachmentFile: () => result.promise,
+      loadText: () => unexpected.push("load"), setStatus: () => unexpected.push("status"),
+      logProcess: () => unexpected.push("log") });
+    const pending = windowTarget.listeners.paste({ clipboardData:{getData:() => '{"points":{}}'}, preventDefault() {} });
+    assert.equal(activity.snapshot().foreground.operation, "before");
+    if (action === "cancel") assert.equal(activity.cancelChannel(), true);
+    else prior.finish();
+    assert.equal(activity.snapshot().foreground?.operation, "import.clipboard");
+    if (action === "retarget" || action === "reject") documentRevision++;
+    else assert.equal(activity.cancelChannel(), true);
+    if (action === "reject") result.reject(Error("late"));
+    else result.resolve({ kind:"timing", prepared:{} });
+    await pending;
+    assert.deepEqual(unexpected, []);
+    assert.equal(activity.snapshot().foreground, null);
+  }
+});
+
+test("a broken target reader releases clipboard work and keeps the original scope failure", async () => {
+  const windowTarget = eventTarget(), activity = createWorkbenchActivity(), errors = [];
+  const error = new Error("invalid snapshot", {cause:new Error("bad occurrence")});
+  createQuickInputController({ elements: inputElements(), windowTarget, importRequests:createImportRequests(activity),
+    readClipboardTarget() { throw error; }, parseJsonAttachmentFile:assert.fail, setStatus() {},
+    logProcess(_level, _phase, _message, details) { errors.push(details); throw Error("broken log"); } });
+  await windowTarget.listeners.paste({clipboardData:{getData:() => "{}"}, preventDefault() {}});
+  assert.equal(activity.snapshot().foreground, null);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].operation, "paste-json");
+  assert.equal(errors[0].phase, "target");
+  assert.equal(errors[0].error, error);
+});
+
 test("modal dialogs isolate clipboard and drops without interrupting the prior import", async () => {
   const elements = inputElements(), windowTarget = eventTarget(), importRequests = createImportRequests();
   const prior = importRequests.begin(), loaded = [];

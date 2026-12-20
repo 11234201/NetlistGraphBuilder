@@ -1,7 +1,27 @@
 import { OPERATOR_PROFILE_LIMITS } from "../infer/operator_profiles.js";
-import { resolveCellSemantics } from "../infer/cell_semantics.js";
+import { resolveCellPinFormalWidth, resolveCellSemantics } from "../infer/cell_semantics.js";
 import { cellDependencyModel } from "../infer/cell_dependency_model.js";
 import { expressionCellSemantics } from "./expression_graph.js";
+
+// lowerGraphExpressions visits a cell's input expressions consecutively.
+// Keep evidence for just that cell during this resolver's lowering pass.
+export function createExpressionInputResolver(readSemantics, bindFormals) {
+  let current, semantics, formals, derived;
+  return (cell, pin) => {
+    if (current !== cell) {
+      semantics = readSemantics(cell, true);
+      formals = bindFormals(cell);
+      derived = cell.expressionOperator && new Map(cell.expressionOperator.ports.map(port => [port.name, port]));
+      current = cell;
+    }
+    const rule = semantics.pinDirections[pin.pinDisplayName || pin.pin];
+    const formal = formals?.ports.get(pin.pin);
+    const port = derived?.get(pin.pin);
+    return { direction: evidencedDirection(rule, semantics.kind, pin.pin),
+      connectionWidth: formal ? formals.width(formal)
+        : port?.formalWidth ?? port?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin) };
+  };
+}
 
 // Expression lowering only needs directions. Resolve actual widths and
 // parameter values after lowering, with the current occurrence's resolver.

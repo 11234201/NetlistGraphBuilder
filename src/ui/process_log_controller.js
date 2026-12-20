@@ -23,13 +23,41 @@ export function createProcessLogController({ elements, setStatus, copyText, down
   }
   let reportedErrors = new WeakMap();
   const filters = () => ({ level: elements.levelFilter.value, phase: elements.phaseFilter.value });
-  const matchingCount = () => log.entries(filters()).length;
+  let hiddenError, savedFilters, designSequence;
+
+  function designWarnings({ sequence, warningCount }) {
+    if (!elements.designWarnings) return;
+    designSequence = warningCount && log.hasEntry(sequence) ? sequence : undefined;
+    elements.designWarnings.hidden = !designSequence;
+    elements.designWarnings.textContent = designSequence ? `Parse warnings (${warningCount})` : "";
+  }
+
+  function revealWithReturn(sequence) {
+    if (!log.hasEntry(sequence)) return;
+    savedFilters ??= filters();
+    revealFailures([sequence]);
+  }
+  elements.hiddenError?.addEventListener("click", () => revealWithReturn(hiddenError));
+  elements.designWarnings?.addEventListener("click", () => revealWithReturn(designSequence));
+  elements.restoreFilters?.addEventListener("click", () => {
+    if (!savedFilters) return;
+    elements.levelFilter.value = savedFilters.level;
+    elements.phaseFilter.value = savedFilters.phase;
+    savedFilters = null;
+    render();
+    elements.levelFilter.focus?.();
+  });
 
   function render(changedSequence) {
     elements.count.textContent = String(log.size);
+    if (designSequence && !log.hasEntry(designSequence)) designWarnings({});
+    if (hiddenError && !log.hasEntry(hiddenError)) hiddenError = null;
     const list = elements.list;
     if (list.hidden) return;
     const entries = log.entries(filters());
+    if (hiddenError && entries.some(entry => entry.sequence === hiddenError)) hiddenError = null;
+    if (elements.hiddenError) elements.hiddenError.hidden = !hiddenError;
+    if (elements.restoreFilters) elements.restoreFilters.hidden = !savedFilters;
     if (!entries.length || !list.firstElementChild?.hasAttribute("data-log-sequence")) {
       list.innerHTML = renderProcessLogEntries(entries);
     } else {
@@ -88,8 +116,10 @@ export function createProcessLogController({ elements, setStatus, copyText, down
 
   async function copy() {
     try {
-      await copyText(log.toJsonLines(filters()));
-      setStatus(`Copied ${matchingCount()} log entry(s)`);
+      const snapshot = log.jsonLineReader(filters());
+      const text = Array.from({ length: snapshot.total }, (_, i) => snapshot.read(i)).join("\n");
+      await copyText(text);
+      setStatus(`Copied ${snapshot.total} log entry(s)`);
     } catch (error) {
       const message = `Copy log failed: ${errorMessage(error)}`;
       append("error", "export", message, { error, operation: "copy-log", code: "export.copy-log-failed", recovery: "retained-log" });
@@ -119,14 +149,17 @@ export function createProcessLogController({ elements, setStatus, copyText, down
 
   function clear() {
     log.clear();
+    savedFilters = null;
+    hiddenError = null;
     reportedErrors = new WeakMap();
     render();
     setStatus("Process Log cleared");
   }
 
   elements.toggleButton.addEventListener("click", () => toggle());
-  elements.levelFilter.addEventListener("change", render);
-  elements.phaseFilter.addEventListener("change", render);
+  const filterChanged = () => { savedFilters = null; render(); };
+  elements.levelFilter.addEventListener("change", filterChanged);
+  elements.phaseFilter.addEventListener("change", filterChanged);
   elements.copyButton.addEventListener("click", copy);
   elements.exportButton.addEventListener("click", () => exportEntries());
   elements.clearButton.addEventListener("click", clear);
@@ -143,6 +176,11 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     if (level === "warning" || level === "error") notify(entry.level, entry.details?.code);
     if (["warning", "error"].includes(level) && details?.error &&
         (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
+    if (level === "error") {
+      const selected = filters();
+      if ((selected.level && selected.level !== level) || (selected.phase && selected.phase !== entry.phase))
+        hiddenError = entry.sequence;
+    }
     if (level === "error" && elements.list.hidden) toggle(true);
     else render(entry.sequence);
     return entry.sequence;
@@ -177,6 +215,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
   notify("info", "log.ready");
   return Object.freeze({
     append,
+    designWarnings,
     revealFailures,
     dispose,
     render,

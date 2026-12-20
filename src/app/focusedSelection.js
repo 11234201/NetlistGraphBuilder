@@ -42,6 +42,13 @@ export function resolveFocusedRootAction(current, action, policy = undefined) {
   };
 }
 
+// Both ViewSession commands and Inspector previews report capacity before
+// publishing either side. Keep the refusing side when forwarding that result.
+export function compareRootResult(side, result) {
+  return result.rejected ? { ...result, rejectedSide: side,
+    message: `Focused root limit reached on Compare ${side === "left" ? "A" : "B"}. Remove a root and try again.` } : result;
+}
+
 export function resolveFocusedRootTarget(fullGraph, selectedNodeId, currentRootNodeId, viewMode) {
   const selected = fullGraph?.nodes?.find(
     (node) => node.id === selectedNodeId && node.kind === "cell"

@@ -41,6 +41,15 @@ test("Verilog import Worker builds one reusable document index, preserving singl
   }
 });
 
+test("Timing Worker distinguishes unscoped records from the __default__ module after merging", async () => {
+  const first = await importTimingText("other/b/Z 3 1 -2", { name: "base.txt", workerFactory: worker(netlist) });
+  const result = await importTimingText("@module __default__\nb/A 2 1 -1", {
+    name: "named.txt", existingTiming: first.timing, workerFactory: worker(netlist) });
+  assert.equal(result.timing.scopeCount, 2);
+  assert.equal(result.timing.scopes[""][0], result.timing.records[0]);
+  assert.equal(result.timing.scopes.__default__[0], result.timing.records[1]);
+});
+
 test("Timing Worker preserves scope dictionaries, aliases and units through merging and workspace matching", async t => {
   const first = await importTimingText("@module top\npoint at rt slack\nu/Y 1 0 -1", {
     name: "base.txt", workerFactory: worker(netlist) });

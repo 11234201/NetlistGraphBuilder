@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderOccurrenceChoices } from "../../src/ui/occurrence_choice_panel.js";
+import { filterOccurrenceChoices, renderOccurrenceChoices } from "../../src/ui/occurrence_choice_panel.js";
+
+test("inline filters mirror exact listed paths and dialog filters preserve original candidate identity", () => {
+  const rows = ["one", "two"].flatMap(rootModuleName => [["a", "b"], ["a/b"]].map(occurrencePath =>
+    ({ moduleName: "mid", rootModuleName, occurrencePath })));
+  const visible = new Set([JSON.stringify(["two", ["a/b"]])]);
+  assert.deepEqual(filterOccurrenceChoices(rows, "a/b", visible), [rows[3]]);
+  assert.deepEqual(filterOccurrenceChoices(rows, "  A/b "), [rows[1], rows[3]]);
+  assert.deepEqual(filterOccurrenceChoices(rows, "none"), []);
+  assert.equal(filterOccurrenceChoices(rows, ""), rows);
+  assert.equal(rows.length, 4);
+});
 
 test("occurrence chooser renders every canonical path and escapes labels", () => {
   const html = renderOccurrenceChoices([

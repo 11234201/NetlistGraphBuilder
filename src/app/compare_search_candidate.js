@@ -3,6 +3,7 @@ import { createViewCommandHandlers } from "../application/view_commands.js";
 import { mergeViewEffects } from "../application/view_effects.js";
 import { objectRefToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
+import { compareRootResult } from "./focusedSelection.js";
 
 // Run the same Focused command against temporary sessions. Live roots and
 // history change only after the candidate workspace has rendered successfully.
@@ -16,7 +17,7 @@ export function createCompareSearchCandidate({ context, bridge, side, target }) 
     const node = findSearchTargetNode(target, context.fullGraphs[value]);
     const objectRef = bridge.objectRef(value, target.kind === "expression" ? "expression" : node?.kind || target.kind, target.name);
     const command = { type: "focus.add", objectRef, sessionId: `compare:${value}` };
-    const result = handlers[command.type](command);
+    const result = compareRootResult(value, handlers[command.type](command));
     commands.push({ side: value, command }); results.push(result);
     return result;
   };

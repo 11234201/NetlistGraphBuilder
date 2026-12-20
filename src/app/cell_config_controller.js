@@ -5,10 +5,15 @@ import {
 import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../domains/netlist/cell_definition_query.js";
 import { findCompareNode, getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { isExpressionNode } from "../domains/netlist/expression_objects.js";
-import { canonicalCellType, serializeCellConfig } from "../infer/cellConfig.js";
+import { canonicalCellType, serializeCellConfig, summarizeCellConfig } from "../infer/cellConfig.js";
 import { resolveCellConfigRefreshView } from "./graphWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
+
+function describeConfig(config) {
+  const { cells, operators, settings } = summarizeCellConfig(config);
+  return `${cells} cell(s), ${operators} operator(s), ${settings} setting(s)`;
+}
 
 function editablePrimitive(node) {
   return node?.kind === "cell" && Boolean(node.ref?.type) && !node.referencedModuleName && !isExpressionNode(node) &&
@@ -135,7 +140,7 @@ export function createCellConfigController({ state, elements, services, readAnal
         if (!confirmed) return;
       }
       commitConfigChange("import-cell-config", () => services.cellConfigUseCases.commitImport(prepared),
-        `Imported Cell Config ${file.name}: ${Object.keys(prepared.incoming.cells).length} definition(s)`, { fileName: file.name });
+        `Imported Cell Config ${file.name}: ${describeConfig(prepared.incoming)}`, { fileName: file.name });
     } catch (error) {
       reportFailure(error, "import", `Cell Config import failed ${file.name}`, { operation: "prepare-cell-config-import", fileName: file.name });
     } finally {
@@ -147,7 +152,7 @@ export function createCellConfigController({ state, elements, services, readAnal
     const fileName = "netlist-cell-config.json";
     try {
       services.browserDownload.text(`${serializeCellConfig(state.cellConfig)}\n`, fileName, "application/json");
-      const message = `Exported ${Object.keys(state.cellConfig.cells).length} Cell Config definition(s)`;
+      const message = `Exported Cell Config: ${describeConfig(state.cellConfig)}`;
       services.logProcess("info", "export", message, { operation: "export-cell-config", fileName });
       services.setStatus(message);
     } catch (error) {
@@ -156,11 +161,11 @@ export function createCellConfigController({ state, elements, services, readAnal
   }
 
   function resetAllCellConfig() {
-    const count = Object.keys(state.cellConfig.cells).length;
-    if (count === 0) return;
-    if (!window.confirm(`Remove all ${count} saved Cell Config definition(s)?`)) return;
+    const summary = summarizeCellConfig(state.cellConfig);
+    if (!summary.hasData) return;
+    if (!window.confirm(`Remove all saved Cell Config entries (${describeConfig(state.cellConfig)})?`)) return;
     commitConfigChange("reset-cell-config", () => services.cellConfigUseCases.reset(),
-      "All saved Cell Config definitions reset", { definitionCount: count });
+      "All saved Cell Config definitions reset", { definitionCount: summary.cells, operators: summary.operators, settings: summary.settings });
   }
 
   function reportFailure(error, phase, label, details) {
@@ -226,8 +231,9 @@ export function createCellConfigController({ state, elements, services, readAnal
   function updateCellDefinitionControls(node) {
     inspectedCell = readEditTarget(node);
     elements.editCellDefinitionButton.disabled = !inspectedCell;
-    elements.exportCellConfigButton.disabled = Object.keys(state.cellConfig.cells).length === 0;
-    elements.resetCellConfigButton.disabled = Object.keys(state.cellConfig.cells).length === 0;
+    const { hasData } = summarizeCellConfig(state.cellConfig);
+    elements.exportCellConfigButton.disabled = !hasData;
+    elements.resetCellConfigButton.disabled = !hasData;
   }
 
   function runCellConfigCommand({name, args, opts}) {

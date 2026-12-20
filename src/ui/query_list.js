@@ -35,6 +35,10 @@ export function createQueryList({ host, label, estimate, renderRow, onFailure, o
     const retry = sequence.retryable;
     const manual = sequence.more && scrollRoot.scrollHeight - scrollRoot.scrollTop <= scrollRoot.clientHeight + 1;
     progress.hidden = !message;
+    if (sequence.restartable) {
+      progress.innerHTML = escapeHtml(message) + '<button class="mini-button" type="button" data-query-restart>Retry</button>';
+      return;
+    }
     progress.innerHTML = escapeHtml(message || "") + (!retry && !manual ? "" :
       '<button class="mini-button" type="button" data-query-resume>' + (retry ? "Retry" : "Load more") + "</button>");
   }

@@ -50,6 +50,12 @@ export function createToolbarPopoverController({ document, windowTarget, request
     position();
   });
   listen(document, "pointerdown", (event) => closeDisclosuresOutside(menus, event.target));
+  listen(document, "focusin", (event) => closeDisclosuresOutside(menus, event.target));
+  // Shift+Tab on the first summary can leave the page without a focusin.
+  listen(document, "keydown", event => {
+    if (event.key !== "Tab" || !event.shiftKey || event.defaultPrevented) return;
+    for (const menu of menus) if (menu.open && menu.querySelector("summary") === event.target) menu.open = false;
+  });
   listen(windowTarget, "resize", () => scheduler.schedule());
   listen(document, "scroll", () => scheduler.schedule(), true);
   return Object.freeze({

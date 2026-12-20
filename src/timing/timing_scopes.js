@@ -6,7 +6,7 @@ import {
 } from "./timing_module_matcher.js";
 import {
   normalizeOccurrenceInstance, formatOccurrencePath, segmentsEqual, indexModuleHierarchy, identifySharedOccurrence,
-  traceExplicitOccurrences, resolveOccurrenceSteps, findOccurrencePathsToModule
+  traceExplicitOccurrences, resolveOccurrenceSteps, findOccurrencePathsToModule, timingOccurrenceKey
 } from "./timing_occurrence_index.js";
 
 export { createModulePointMatcher };
@@ -51,6 +51,17 @@ export function createHierarchyTimingContext(graph, targetModuleName, options = 
   };
 }
 
+// Older archives combined two different scopes. Match and report from
+// the same read-only view, leaving the stored records and counts intact.
+export function separateLegacyScopes(timing) {
+  const records = timing.scopes?.__default__;
+  if (!Array.isArray(records) || !records.some(record => !record.module)) return timing;
+  const scopes = { ...timing.scopes, "": [...(timing.scopes[""] || []), ...records.filter(record => !record.module)] };
+  scopes.__default__ = records.filter(record => record.module);
+  if (!scopes.__default__.length) delete scopes.__default__;
+  return { ...timing, scopes };
+}
+
 export function selectModuleRecords(timing, context, diagnostics) {
   const allRecords = Array.isArray(timing.records) ? timing.records : [];
   if (allRecords.length === 0) return [];
@@ -83,7 +94,7 @@ export function selectModuleRecords(timing, context, diagnostics) {
   }
 
   if (scopes) {
-    const namedScopeKeys = Object.keys(scopes).filter((key) => key !== "__default__");
+    const namedScopeKeys = Object.keys(scopes).filter(Boolean);
     const exactScopeKeys = namedScopeKeys.filter((key) => {
       const resolved = resolveScopeName(normalizeHierarchicalName(key), context.moduleNames);
       return resolved.exact && resolved.names.length === 1 && resolved.names[0] === context.moduleNames.targetName;
@@ -94,8 +105,8 @@ export function selectModuleRecords(timing, context, diagnostics) {
 
     if (matchedScopeKeys.length > 0) {
       const selected = [];
-      if (Array.isArray(scopes.__default__)) {
-        for (const item of filterRecordsForScope(scopes.__default__, "__default__", context, hierarchyIndex, diagnostics)) selected.push(item);
+      if (Array.isArray(scopes[""])) {
+        for (const item of filterRecordsForScope(scopes[""], "", context, hierarchyIndex, diagnostics)) selected.push(item);
       }
       const chosen = new Set(matchedScopeKeys);
       for (const key of namedScopeKeys) {
@@ -128,12 +139,12 @@ export function selectModuleRecords(timing, context, diagnostics) {
     return selected;
   }
 
-  return filterRecordsForScope(allRecords, "__default__", context, hierarchyIndex, diagnostics);
+  return filterRecordsForScope(allRecords, "", context, hierarchyIndex, diagnostics);
 }
 
 function filterRecordsForScope(records, scopeKey, context, hierarchyIndex, diagnostics, occurrence) {
   const { normModule } = context;
-  const isDefaultScope = scopeKey === "__default__";
+  const isDefaultScope = scopeKey === "";
   const normScopeKey = isDefaultScope ? "" : normalizeHierarchicalName(scopeKey);
   const resolution = !isDefaultScope && resolveScopeName(normScopeKey, context.moduleNames);
   if (resolution && (resolution.limited || resolution.names.length > 1)) {
@@ -260,7 +271,7 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
   return {
     fullPath,
     firstPart: entry.pathSegments[0]?.split("/")[0] || "",
-    occurrenceKey: entry.key || [entry.rootMod?.name || rootName || "", fullPath].join("::"),
+    occurrenceKey: entry.key || timingOccurrenceKey(entry.rootMod?.name || rootName || "", entry.pathSegments),
     match(point, segmentStarts) {
       const bare = allowBare && path.exec(point);
       if (bare) return bare[1];
@@ -282,7 +293,7 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
 
 function filterRecordsByKnownRootPaths(records, scopeKey, normScopeKey, paths, hierarchyIndex, diagnostics, context) {
   context.rootNames ??= [...new Set(paths.map((path) => path.rootModuleName))];
-  const allowAll = scopeKey === "__default__";
+  const allowAll = scopeKey === "";
   const bareRoots = new Set(allowAll ? context.rootNames :
     context.rootNames.filter((name) => matchesRootIdentifier(normScopeKey, name, context.moduleNames)));
   const key = JSON.stringify([...bareRoots]);

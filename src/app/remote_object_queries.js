@@ -37,20 +37,24 @@ export function resolveNetlistObject(view, value, { inspectPorts = false, select
   const graph = view.full;
   if (typeof key !== "string" || !key || !graph) throw invalid("OBJECT_NOT_FOUND", "Select an object in the current design");
   const kind = object?.kind;
+  // localId and name identify the user object, even if the literal name
+  // looks like a graph ID. Only an ID (or a legacy string) has a prefix.
+  const named = Boolean(object?.localId || !object?.id && object?.name);
   if (kind === "expression") {
     const direct = graph.nodes.find(node => node.id === key && isExpressionNode(node));
     const node = direct || findExpressionNode(graph, { kind, localId: key, occurrencePath: object.occurrencePath });
     if (node) return { kind: "node", id: node.id, node };
     throw invalid("OBJECT_NOT_FOUND", "Expression is unavailable in this module");
   }
-  const targetNet = kind === "net" || key.startsWith("net:");
-  const net = targetNet && key.startsWith("net:") ? key.slice(4) : key;
+  const prefixedNet = !named && key.startsWith("net:");
+  const targetNet = kind === "net" || prefixedNet;
+  const net = prefixedNet ? key.slice(4) : key;
   if (!targetNet) {
-    const exact = graph.nodes.find(node => node.id === key);
+    const exact = !named && graph.nodes.find(node => node.id === key);
     if (exact && (!kind || kind === "node" || kind === exact.kind || kind === "port" && ["input","output"].includes(exact.kind)))
       return {kind:"node", id:exact.id, node:exact};
     const nodes = graph.nodes.filter(node => (!kind || kind === "node" || kind === node.kind || kind === "port" && ["input","output"].includes(node.kind))
-      && (getCompareNodeName(node) === key || node.label === key));
+      && (getCompareNodeName(node) === key || !named && node.label === key));
     if (nodes.length === 1) return {kind:"node", id:nodes[0].id, node:nodes[0]};
     if (nodes.length > 1) throw invalid("AMBIGUOUS_OBJECT", "Use a canonical object ID", {candidates:nodes.map(node => node.id)});
     // A selected bus has a display id but no equivalent node in the full

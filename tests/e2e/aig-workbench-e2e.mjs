@@ -286,7 +286,11 @@ try {
         assert.equal(await page.locator('#schematicMount .aig-edge-path[stroke="#dc2626"]').count(), 0);
         await page.locator('[data-domain-policy="fanoutThreshold"]').fill("3");
         await page.locator('[data-domain-policy="fanoutThreshold"]').press("Tab");
+        assert.equal(await page.locator("#settingsMenu").evaluate(menu => menu.open), false,
+          "Tab out of the final AIG setting closes the menu without trapping focus");
         assert.deepEqual(await geometry(page), initialGeometry, "highlight and selection preserve geometry");
+        await page.locator("#settingsMenu > summary").click();
+        assert.equal(await page.locator('[data-domain-policy="fanoutThreshold"]').inputValue(), "3");
         await page.locator('[data-domain-policy="critical"]').check();
         await page.locator('[data-domain-policy="fanout"]').check();
         assert.equal(await page.locator('#schematicMount .aig-edge-path[stroke="#dc2626"]').count(), 9);

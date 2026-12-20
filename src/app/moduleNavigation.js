@@ -12,7 +12,15 @@ export function hasUniqueParent(occurrences, truncated) {
   return occurrences.length === 1 && (!truncated || !occurrences[0].occurrencePath.length);
 }
 
-export function resolveChildOccurrence(context, node) {
+export function resolveParentOccurrence(context) {
+  if (context.occurrencePath?.length) return { ok: true, parent: context };
+  const roots = buildModuleHierarchy(context.document.model);
+  const occurrences = findModuleOccurrences(roots, context.moduleName);
+  if (hasUniqueParent(occurrences, roots.truncated)) return { ok: true, parent: occurrences[0] };
+  return { ok: false, reason: occurrences.length ? "ambiguous-parent" : "occurrence-limit", occurrences, truncated: roots.truncated };
+}
+
+export function resolveChildOccurrence(context, node, resolution = resolveParentOccurrence(context)) {
   const module = findReferencedModule(context.document.model, node);
   const instance = node.ref?.instance || node.ref?.localId || node.id?.replace(/^cell:/, "");
   if (!module || !instance) throw Object.assign(new Error("Submodule definition is unavailable"), {
@@ -22,9 +30,5 @@ export function resolveChildOccurrence(context, node) {
     return { ok: true, kind: "module", moduleName: module.name, rootModuleName: parent.rootModuleName || context.moduleName,
       occurrencePath: [...parent.occurrencePath, instance] };
   }
-  if (context.occurrencePath?.length) return child(context);
-  const roots = buildModuleHierarchy(context.document.model);
-  const occurrences = findModuleOccurrences(roots, context.moduleName);
-  if (hasUniqueParent(occurrences, roots.truncated)) return child(occurrences[0]);
-  return { ok: false, reason: occurrences.length ? "ambiguous-parent" : "occurrence-limit", occurrences, truncated: roots.truncated };
+  return resolution.ok ? child(resolution.parent) : resolution;
 }

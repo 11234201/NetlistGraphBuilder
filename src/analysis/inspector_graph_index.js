@@ -1,6 +1,7 @@
 // Query-local maps never become part of a graph or a Worker payload. Full
 // and projected graphs often share names but own different endpoints.
 const cached = new WeakMap();
+const nodeIndexes = new WeakMap();
 const empty = Object.freeze([]);
 
 function indexes(graph) {
@@ -27,13 +28,15 @@ function members(groups, key) {
 }
 
 export function graphNodeIndex(graph) {
-  const state = indexes(graph);
-  if (!state.byId) {
-    const byId = new Map();
-    for (const node of state.nodes || empty) byId.set(node.id, node);
-    state.byId = byId;
-  }
-  return state.byId;
+  // Resolving the selected node must still work when a projection's
+  // edges are unavailable and the Inspector falls back to logical nets.
+  const nodes = graph?.nodes || empty;
+  const prior = nodeIndexes.get(graph);
+  if (prior?.nodes === nodes && prior.count === nodes.length) return prior.byId;
+  const byId = new Map();
+  for (const node of nodes) byId.set(node.id, node);
+  if (graph) nodeIndexes.set(graph, { nodes, count: nodes.length, byId });
+  return byId;
 }
 
 export function graphHasExpressions(graph) {
@@ -92,15 +95,50 @@ export function hasDriverConflict(graph, netName) {
 
 // Build adjacency only when a node, adapter or visible assign needs it.
 // Retain the graph order, including parallel edges and each self-loop once.
+// Most leaf endpoints own a single edge. Keep the reference inline until
+// a second edge arrives or the caller requests a frozen bucket.
+function addIncident(groups, id, edge) {
+  const current = groups.get(id);
+  if (current === undefined) groups.set(id, edge);
+  else if (Array.isArray(current)) current.push(edge);
+  else groups.set(id, [current, edge]);
+}
+
 export function incidentEdges(graph, nodeId) {
   const state = indexes(graph);
   if (!state.incident) {
     const incident = new Map();
     for (const edge of state.edges || empty) {
-      append(incident, edge.source, edge);
-      if (edge.target !== edge.source) append(incident, edge.target, edge);
+      const { source, target } = edge;
+      addIncident(incident, source, edge);
+      if (target !== source) addIncident(incident, target, edge);
     }
     state.incident = incident;
   }
-  return members(state.incident, nodeId);
+  const bucket = state.incident.get(nodeId);
+  if (!bucket) return empty;
+  if (Array.isArray(bucket)) return Object.freeze(bucket);
+  const single = Object.freeze([bucket]);
+  state.incident.set(nodeId, single);
+  return single;
+}
+
+// Only a selected bus trunk needs all edges carrying its adapter identity.
+// Preserve graph order across different adapters on the same logical pin.
+export function selectedAdapterEdges(graph, adapterIds) {
+  const state = indexes(graph);
+  if (!state.adapters) {
+    const adapters = new Map();
+    let order = 0;
+    for (const edge of state.edges || empty) {
+      if (edge.busAdapterNodeId) append(adapters, edge.busAdapterNodeId, { order: order++, edge });
+    }
+    state.adapters = adapters;
+  }
+  const result = [];
+  for (const id of adapterIds) {
+    for (const entry of state.adapters.get(id) || empty) result.push(entry);
+  }
+  if (adapterIds.size > 1) result.sort((a, b) => a.order - b.order);
+  return result.map(entry => entry.edge);
 }

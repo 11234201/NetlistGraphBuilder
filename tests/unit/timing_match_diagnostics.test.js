@@ -166,7 +166,7 @@ test("merged reports retain unscoped points, source of warnings and legacy datas
     { name: "mixed.txt" }).timing;
   const legacy = { module: "constructor", records: [{ point: "port", at: 2 }] };
   const merged = mergeTimingDatasets([mixed, legacy]);
-  assert.equal(merged.scopes.__default__[0].point, "k/u1/Z");
+  assert.equal(merged.scopes[""][0].point, "k/u1/Z");
   assert.equal(merged.scopes.constructor[0].module, "constructor");
   assert.equal(merged.diagnostics[0].point, "u1/A");
   assert.equal(merged.diagnostics[0].module, null);

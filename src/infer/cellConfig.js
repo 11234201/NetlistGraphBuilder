@@ -80,11 +80,51 @@ export function mergeCellConfigs(current, incoming) {
   const left = parseCellConfig(current);
   const right = parseCellConfig(incoming);
   const conflicts = Object.keys(right.cells).filter((type) => Object.hasOwn(left.cells, type)).sort();
+  const profiles = right.operatorProfiles && mergeProfiles(left.operatorProfiles, right.operatorProfiles, conflicts);
   return {
     bundle: parseCellConfig({ ...left, cells: { ...left.cells, ...right.cells },
-      ...(right.operatorProfiles ? { operatorProfiles: { ...left.operatorProfiles, ...right.operatorProfiles } } : {}) }),
+      ...(profiles && { operatorProfiles: profiles }) }),
     conflicts
   };
+}
+
+const profileSettings = ["logicalConstants", "namespaces"];
+
+function profileTypes(profiles) {
+  return new Set([...Object.keys(profiles.definitions || {}), ...Object.keys(profiles.properties || {}),
+    ...(profiles.aliases || []).map(alias => alias.type)]);
+}
+
+export function summarizeCellConfig({ cells, operatorProfiles = {} }) {
+  const count = Object.keys(cells).length;
+  const operators = profileTypes(operatorProfiles).size;
+  const settings = profileSettings.filter(name => Object.hasOwn(operatorProfiles, name)).length;
+  return { cells: count, operators, settings, hasData: count + operators + settings > 0 };
+}
+
+// Each exact operator type owns its interface, alias and property evidence.
+// Replace them together after confirmation to avoid mixing different families.
+// A namespace list (including []) sets scope, so it is replaced as a unit.
+function mergeProfiles(left = {}, right, conflicts) {
+  const incoming = profileTypes(right);
+  for (const type of [...profileTypes(left)].sort()) {
+    if (incoming.has(type)) conflicts.push("operator " + type);
+  }
+  const merged = { ...left, ...right };
+  for (const field of ["definitions", "properties"]) {
+    if (!merged[field]) continue;
+    const retained = Object.entries(left[field] || {}).filter(([type]) => !incoming.has(type));
+    merged[field] = { ...Object.fromEntries(retained), ...right[field] };
+  }
+  if (merged.aliases) {
+    merged.aliases = [...(left.aliases || []).filter(alias => !incoming.has(alias.type)), ...(right.aliases || [])]
+      .sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1 : 0);
+  }
+  for (const name of profileSettings) {
+    if (Object.hasOwn(left, name) && Object.hasOwn(right, name) &&
+        JSON.stringify(left[name]) !== JSON.stringify(right[name])) conflicts.push("operatorProfiles." + name);
+  }
+  return merged;
 }
 
 export function toInternalGateKind(gateKind) {

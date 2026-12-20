@@ -4,6 +4,7 @@ import { createAnalysisCommands } from "../../src/app/remote_analysis_commands.j
 import { createAigInspectionCommands } from "../../src/app/aig_inspection_commands.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
+import { createPathDraftSession } from "../../src/application/path_draft_session.js";
 
 test("invalid structure detail sections leave the selected result, page and visible tab intact", async () => {
   const item = {id:"block:1", category:"block", pins:{}};
@@ -53,7 +54,7 @@ test("a Compare cancellation leaves a pending path apply and its panel on the ot
   const read = (side = "left") => ({side, scope:"view:" + side,query:null,graph:null,
     index:() => ({endpoints:new Map([["start",{key:"start"}]])}),
     apply(_query,pendingSignal) { signal = pendingSignal; return new Promise(resolve => {release = resolve;}); }});
-  const command = bindShowPath(panel,{read,subscribe(){},log:(...args) => logs.push(args)});
+  const command = bindShowPath(panel, { createPathDraftSession, read,subscribe(){},log:(...args) => logs.push(args)});
   const run = (name,args = [],opts = {}) => command({name,args,opts});
   await run("path add",["start","start"],{side:"B"});
   const work = run("path apply");

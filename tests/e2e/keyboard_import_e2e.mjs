@@ -45,6 +45,24 @@ async function modal({ page, mount }) {
 }
 
 async function menuSearch({ page, mount }) {
+  await page.setViewportSize({width:800, height:600});
+  await page.locator("#fileMenu > summary").press("Enter");
+  for (let i = 0; i < 60 && !(await page.locator("#searchInput:focus").count()); i++) {
+    await page.keyboard.press("Tab");
+  }
+  await page.locator("#searchInput:focus").fill("u_j");
+  assert.equal(await page.locator(".toolbar-menu[open]").count(), 0);
+  const first = page.locator('#searchResults [data-search-index="0"]');
+  await first.waitFor();
+  assert.deepEqual(await first.evaluate(button => {
+    const {left, top, width, height} = button.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].map(f => button.contains(document.elementFromPoint(left + f * width, top + height / 2)));
+  }), [true,true,true]);
+  await page.keyboard.press("Escape");
+  await page.locator("#fileMenu > summary").press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await page.locator("#fileMenu[open]").count(), 0);
+  await page.setViewportSize(viewport);
   for (const id of ["fileMenu", "settingsMenu"]) {
     const summary = page.locator("#" + id + " > summary");
     await summary.press("Enter");

@@ -13,7 +13,20 @@ import { isPreferredTimingRecord } from "./timing_records.js";
 export { getPointCandidates } from "./timing_module_matcher.js";
 export { buildNetSourceIndex, resolveSignalTimingDrivers, tryAnnotateNet } from "./timing_net_matches.js";
 
-export function buildCellIndex(nodes) {
+export function buildCellIndex(nodes, moduleLibrary = []) {
+  const modules = new Map(moduleLibrary.map(mod => [mod?.name, mod]));
+  const interfaces = new Map();
+  function declaredPins(node) {
+    if (!node.referencedModuleName || node.ref?.blackbox || node.providerObjectRef || node.ref?.providerObjectRef) return null;
+    const mod = modules.get(node.referencedModuleName);
+    if (!mod || mod.providerBinding || !mod.ports?.length || mod.diagnostics?.length) return null;
+    if (!interfaces.has(mod)) {
+      const complete = mod.ports.every(port => port.name && ["input", "output", "inout"].includes(port.direction));
+      const pins = complete && new Map(mod.ports.map(port => [normalizePinName(port.name), port.range]));
+      interfaces.set(mod, pins && pins.size === mod.ports.length ? pins : null);
+    }
+    return interfaces.get(mod);
+  }
   const items = [];
   const byInstance = new Map();
   const byNodeId = new Map();
@@ -41,7 +54,7 @@ export function buildCellIndex(nodes) {
       pinSet.add(normalizePinName(key));
     }
 
-    const item = { node, instance, pinSet };
+    const item = { node, instance, pinSet, declared: declaredPins(node) };
     items.push(item);
     byNodeId.set(node.id, item);
     instanceSet.add(instance);
@@ -128,6 +141,21 @@ export function cellsNamedInPoint(point, cellIndex, prepared = prepareTimingPoin
   return [];
 }
 
+function acceptsDeclaredPin(declared, pinName) {
+  if (declared.has(pinName)) return true;
+  const lane = /\[(-?\d+)(?::(-?\d+))?\]$/.exec(pinName);
+  if (!lane) return false;
+  const base = pinName.slice(0, lane.index);
+  if (!declared.has(base)) return false;
+  // Only reject proven range conflicts. Parameter-dependent declarations
+  // may have different bounds in each instance.
+  const range = declared.get(base);
+  if (!Number.isSafeInteger(range?.msb) || !Number.isSafeInteger(range?.lsb)) return true;
+  const lo = Math.min(range.msb, range.lsb), hi = Math.max(range.msb, range.lsb);
+  const contains = bit => lo <= bit && bit <= hi;
+  return contains(Number(lane[1])) && (!lane[2] || contains(Number(lane[2])));
+}
+
 export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex = null,
   point = prepareTimingPoint(record.point)) {
   for (const attempt of candidates) {
@@ -145,6 +173,12 @@ export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, 
     const unescaped = unescapeSlashes(normalized);
     const matchedCells = findLongestSuffixCells(normalized, unescaped, cellIndex, attempt);
     if (matchedCells.length === 0) continue;
+    const owner = matchedCells.length === 1 && matchedCells[0];
+    // Include declared but disconnected ports in the interface.
+    if (owner?.declared && !acceptsDeclaredPin(owner.declared, pinName)) {
+      candidates.undeclaredPin ??= { nodeId: owner.node.id, moduleName: owner.node.referencedModuleName };
+      continue;
+    }
     if (attempt.exactOnly && (matchedCells.length !== 1 || !matchedCells[0].pinSet.has(pinName))) continue;
 
     // If the unsplit candidate is an exact port name in the module, and the matched cell

@@ -1,5 +1,5 @@
 import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery, lostProjectedSelection } from "./view_navigation_import.js";
-import { graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNodeByName, graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createCommandBus } from "../application/command_bus.js";
 import { importViewState, initialViewState, compareSideViewState, projectCompareViewState, normalizeNetlistLayoutCommand, importArchivedViewport } from "./view_state_import.js";
@@ -306,9 +306,11 @@ function objectRefForSelection(graph, session, kind, localId) {
 
 function findGraphNode(graph, kind, localId) {
   if (kind === "expression") return findExpressionNode(graph, localId);
+  // Selection dispatch carries a canonical name, even if it looks like a
+  // different node's ID. Keep declaration-wide "port" references intact.
+  if (["cell", "input", "output"].includes(kind)) return findGraphNodeByName(graph, kind, localId);
   return graph?.nodes?.find((node) => {
-    if (kind === "net") return false;
-    if (node.kind !== kind && !(kind === "cell" && node.kind === "cell")) return false;
+    if (kind === "net" || node.kind !== kind) return false;
     return node.id === localId ||
       node.ref?.instance === localId ||
       node.ref?.name === localId ||

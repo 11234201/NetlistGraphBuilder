@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { importDesign, readFailureLog, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 const savedKey = "netlistGraphBuilder.session.v2";
+const viewKey = "netlistGraphBuilder.session.view.v2";
 const source = name => `module ${name}(input a, output y); BUF u_${name}(.A(a), .Y(y)); endmodule`;
 const node = (page, name) => page.locator(`#schematicMount [data-node-id="cell:u_${name}"]`);
 async function openSaved(page, name) {
@@ -11,16 +12,137 @@ async function openSaved(page, name) {
     { key: savedKey, moduleName: name });
 }
 
+async function damageOnNextReload(page, changes) {
+  await page.addInitScript(({ key, changes }) => {
+    if (sessionStorage.damagedOnce) return;
+    const snapshot = JSON.parse(sessionStorage.getItem(key));
+    sessionStorage.setItem(key, JSON.stringify({ ...snapshot, ...changes }));
+    sessionStorage.damagedOnce = "yes";
+  }, { key: savedKey, changes });
+  await page.reload();
+}
+
+async function recoverPasted({ page, mount }) {
+  const text = source("alpha") + "\n" + source("beta");
+  await page.locator("#fileMenu > summary").click();
+  await page.locator("#pasteNetlistButton").click();
+  await page.locator("#netlistTextInput").fill(text);
+  await page.locator("[data-text-submit]").click();
+  await node(page, "alpha").locator(".node-shape").click();
+  await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key))?.selectedObjectRef?.localId === "u_alpha", savedKey);
+  await damageOnNextReload(page, { moduleName: "gone" });
+  const chooser = page.getByRole("dialog", { name: "Open a module from the saved source" });
+  await chooser.waitFor();
+  await page.keyboard.press("Escape");
+  await chooser.waitFor({ state: "hidden" });
+  const retained = await page.evaluate(key => sessionStorage.getItem(key), savedKey);
+  assert.equal(JSON.parse(retained).source, text);
+  assert.equal(await mount.locator("svg").count(), 0);
+  await page.reload();
+  await chooser.waitFor();
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), savedKey), retained);
+  await chooser.getByRole("combobox").selectOption("beta");
+  await chooser.getByRole("button", { name: "Open module" }).click();
+  await node(page, "beta").waitFor();
+  assert.equal(await mount.locator(".is-selected").count(), 0);
+  const { visible: [failure], entries } = await readFailureLog(page, "error", "Stored design could not be restored", 1);
+  assert.equal(failure.operation, "session.restore");
+  assert.equal(failure.error.code, "session.module-unavailable");
+  assert.equal(failure.recovery, "retained-saved-session");
+  assert.equal(failure.moduleName, "gone");
+  assert.ok(failure.error.stack);
+  assert.deepEqual(entries.filter(row => row.details?.code === failure.code).map(row => row.details), [failure]);
+  await page.reload();
+  await node(page, "beta").waitFor();
+  assert.equal(await mount.locator(".is-selected").count(), 0);
+  assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).source, savedKey), text);
+}
+
+async function damagedSource({ page, mount }) {
+  await openSaved(page, "old");
+  await damageOnNextReload(page, { source: "invalid" });
+  for (let i = 0; i < 2; ++i) {
+    await page.locator("#statusBar").filter({ hasText: /Saved source retained/ }).waitFor();
+    assert.equal(await mount.locator("svg").count(), 0);
+    assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).source, savedKey), "invalid");
+    if (!i) await page.reload();
+  }
+  await openSaved(page, "replacement");
+  await page.reload();
+  await node(page, "replacement").waitFor();
+}
+
+async function unreadable({ page, mount }) {
+  await openSaved(page, "older");
+  await damageOnNextReload(page, { version: 99 });
+  const warning = page.getByRole("dialog", { name: "The saved session could not be read" });
+  await warning.getByRole("button", { name: "Start empty" }).click();
+  await page.reload();
+  await warning.waitFor();
+  assert.equal(await mount.locator("svg").count(), 0);
+  assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).version, savedKey), 99);
+}
+
+async function sharedSource({ page, mount }) {
+  const text = "/*" + "x".repeat(1024 * 1024) + "*/\n" + source("cached");
+  await importDesign(page, "cached.v", text);
+  await page.waitForFunction(key => !!JSON.parse(sessionStorage.getItem(key))?.sessionBaseId, savedKey);
+  const cell = node(page, "cached").locator(".node-shape");
+  const port = mount.locator('[data-node-id="input:a"] .node-shape');
+  await page.evaluate(({ savedKey, viewKey }) => {
+    const original = Storage.prototype.setItem;
+    window.saves = [];
+    Storage.prototype.setItem = function(key, value) {
+      if (this === sessionStorage && (key === savedKey || key === viewKey)) window.saves.push([key, value.length]);
+      return original.call(this, key, value);
+    };
+  }, { savedKey, viewKey });
+  for (const [target, id] of [[cell, "u_cached"], [port, "a"], [cell, "u_cached"]]) {
+    await target.click();
+    await page.waitForFunction(({ viewKey, id }) => JSON.parse(sessionStorage.getItem(viewKey))?.selectedObjectRef?.localId === id,
+      { viewKey, id });
+  }
+  const saves = await page.evaluate(() => window.saves);
+  assert.ok(saves.length >= 3 && saves.every(([key, bytes]) => key === viewKey && bytes < 4096));
+  // The last gesture may still be waiting for the debounce at beforeunload.
+  await port.click();
+  await page.reload();
+  await mount.locator('[data-node-id="input:a"].is-selected').waitFor();
+  assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).source, savedKey), text);
+  await page.addInitScript(key => sessionStorage.setItem(key, "{"), viewKey);
+  await page.reload();
+  await cell.waitFor();
+  const { visible: [warning], entries } = await readFailureLog(page, "warning", "Saved view was damaged", 1);
+  assert.equal(warning.operation, "load-session");
+  assert.equal(warning.code, "session.view-invalid");
+  assert.equal(warning.moduleName, "cached");
+  assert.equal(warning.error.name, "SyntaxError");
+  assert.ok(warning.error.stack);
+  assert.deepEqual(entries.filter(row => row.details?.code === warning.code).map(row => row.details), [warning]);
+}
+
 async function quota({ page }) {
   await openSaved(page, "small");
   const before = await page.evaluate(key => sessionStorage.getItem(key), savedKey);
+  await page.evaluate(savedKey => {
+    const original = Storage.prototype.setItem;
+    window.largeWrites = 0;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === sessionStorage && key === savedKey && value.length > 5000000) window.largeWrites++;
+      return original.call(this, key, value);
+    };
+  }, savedKey);
   await importDesign(page, "large.v", "/*" + "x".repeat(6 * 1024 * 1024) + "*/\n" + source("large"));
   await node(page, "large").waitFor();
   const notice = page.locator("#sessionSaveNotice");
   await notice.waitFor();
   assert.match(await notice.innerText(), /large\.v.*lose the latest changes/);
   assert.equal(await page.evaluate(key => sessionStorage.getItem(key), savedKey), before);
+  await node(page, "large").locator(".node-shape").click();
+  await page.waitForTimeout(300); // beyond the autosave debounce
+  assert.equal(await page.evaluate(() => window.largeWrites), 1);
   await notice.getByRole("button").click();
+  await page.waitForFunction(() => window.largeWrites === 2);
   const { visible: [details], entries } = await readFailureLog(page, "error", "Session could not be saved", 1);
   assert.equal(details.operation, "save-session");
   assert.equal(details.code, "session.save-failed");
@@ -133,5 +255,6 @@ async function sampleTiming({ page, mount }) {
   assert.doesNotMatch(await mount.textContent(), /0\.040/);
 }
 
-await runInspectorCases({ run: quota }, { run: denied }, { run: firstFailure }, { run: sampleTiming });
-console.log("Quota, first failure, previous copy, disabled storage, retry, Timing restoration and JSONL passed");
+await runInspectorCases({ run: sharedSource }, { run: recoverPasted }, { run: damagedSource }, { run: unreadable },
+  { run: quota }, { run: denied }, { run: firstFailure }, { run: sampleTiming });
+console.log("Verified large view saves, source recovery, quota, previous copy, disabled storage, retry, Timing and JSONL");

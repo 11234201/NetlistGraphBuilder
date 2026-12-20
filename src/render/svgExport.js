@@ -6,6 +6,7 @@ const EXPORT_CSS = `
 :root { --wire: #64748b; --selected: #7c3aed; }
 .schematic-svg { background: #f4f6f8; font-family: "Segoe UI", Arial, sans-serif; }
 .wire, .wire-bridge { fill: none; stroke: var(--wire); stroke-width: var(--wire-width, 1.6px); }
+.edge.overview-glue .wire { stroke-dasharray: 6 4; }
 .wire-hit-area { fill: none; stroke: transparent; stroke-width: 14; }
 .wire-bridge-cutout { fill: none; stroke: #f4f6f8; stroke-width: max(5px, calc(var(--wire-width, 1.6px) + 3px)); stroke-linecap: round; }
 .wire-label { font-size: 11px; fill: #475569; paint-order: stroke; stroke: #f8fafc; stroke-width: 4px; stroke-linejoin: round; }

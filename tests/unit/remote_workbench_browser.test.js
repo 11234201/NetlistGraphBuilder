@@ -30,6 +30,30 @@ function importer(loadText, initialMode = "Single", importRequests = createImpor
   return {run, errors, requests};
 }
 
+test("remote imports release the per-job Verilog parser on completion, cancellation and failure", async () => {
+  const batches = new Set();
+  for (const mode of ["success", "cancel", "failure"]) {
+    const uses = [];
+    const {run} = importer(async (text, {netlistBatch, request, compareSide}) => {
+      uses.push(netlistBatch);
+      assert.equal(compareSide, "right");
+      if (uses.length === 2 && mode === "cancel") request.cancel();
+      if (uses.length === 2 && mode === "failure") throw new Error("bad module");
+    }, "Compare");
+    const files = ["one","two"].map(text => ({name:"same.v", text}));
+    const pending = run({ name:"design add", files, opts:{side:"B"} });
+    if (mode === "success") await pending;
+    else await assert.rejects(pending, e => e.files[0].status === "committed" &&
+      (mode === "cancel" ? e.code === "CANCELLED" : e.message === "bad module"));
+    const [parser, second] = uses;
+    assert.ok(parser);
+    assert.equal(parser, second);
+    batches.add(parser);
+    await assert.rejects(parser.importSources([]), /not available/);
+  }
+  assert.equal(batches.size, 3);
+});
+
 test("remote automatic JSON identification passes through prepared data and respects supersession", async () => {
   const imports = createImportRequests(), seen = [];
   const run = createRemoteFileImport({context: () => ({mode:"Single"}), importRequests:imports,

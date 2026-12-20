@@ -63,6 +63,8 @@ test("module hierarchy marks only the matching occurrence as current", () => {
     module("leaf"),
     module("top", [instance("u0", "leaf"), instance("u1", "leaf")])
   ] });
+  assert.doesNotMatch(renderModuleHierarchyPanel(roots, "leaf"), /aria-current/);
+  assert.equal((renderModuleHierarchyPanel(roots, "top").match(/aria-current/g) || []).length, 1);
   const html = renderModuleHierarchyPanel(roots, "leaf", {
     currentOccurrenceContext: { rootModuleName: "top", occurrencePath: ["u1"] }
   });

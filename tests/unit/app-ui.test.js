@@ -356,7 +356,9 @@ test("ambiguous module occurrences expose an explicit chooser wired to selectMod
   const source = await readWorkbenchSource();
   const handler = source.match(/function handleOccurrenceChoiceClick\(event\) \{([\s\S]*?)\n\}/)?.[1] || "";
   assert.match(source, /moduleOccurrenceChoices/);
-  assert.match(source, /renderOccurrenceChoices\(occurrences, moduleName\)/);
+  const controls = await readFile(new URL("../../src/app/workbench_canvas_controls.js", import.meta.url), "utf8");
+  assert.match(controls, /choiceHost: elements\.moduleOccurrenceChoices/);
+  assert.match(controls, /getOccurrences: findModuleOccurrences/);
   assert.match(handler, /selectModule\(button\.dataset\.occurrenceModule/);
   assert.match(handler, /occurrencePath/);
 });

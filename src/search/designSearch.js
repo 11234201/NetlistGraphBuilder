@@ -2,6 +2,15 @@ import { readSignalSelection, selectedSignalName } from "./signal_reference.js";
 
 export const SEARCH_RESULT_LIMIT = 24;
 
+// Preserve ordinary IDs. A colon in either component makes the old
+// spelling ambiguous, so keep it only as a lookup alias for earlier clients.
+function scopedEntry(kind, moduleName, name) {
+  const legacyId = `${kind}:${moduleName}:${name}`;
+  return moduleName.includes(":") || name.includes(":")
+    ? { id: "search:" + JSON.stringify([kind, moduleName, name]), legacyId }
+    : { id: legacyId };
+}
+
 export function buildDesignSearchIndex(design) {
   const entries = [];
   for (const module of design?.modules || []) {
@@ -18,7 +27,7 @@ export function buildDesignSearchIndex(design) {
 
     for (const port of module.ports) {
       entries.push(createEntry({
-        id: `port:${moduleName}:${port.name}`,
+        ...scopedEntry("port", moduleName, port.name),
         kind: "port",
         moduleName,
         label: port.displayName || port.name,
@@ -29,7 +38,7 @@ export function buildDesignSearchIndex(design) {
 
     for (const net of module.nets) {
       entries.push(createEntry({
-        id: `net:${moduleName}:${net.name}`,
+        ...scopedEntry("net", moduleName, net.name),
         kind: "net",
         moduleName,
         label: net.displayName || net.name,
@@ -41,7 +50,7 @@ export function buildDesignSearchIndex(design) {
 
     for (const cell of module.cells) {
       entries.push(createEntry({
-        id: `cell:${moduleName}:${cell.instance}`,
+        ...scopedEntry("cell", moduleName, cell.instance),
         kind: "instance",
         moduleName,
         label: cell.instanceDisplayName || cell.instance,
@@ -68,7 +77,9 @@ function resolveHit(hit) {
 // must not repeat ranking, signal selection or Compare scope filtering.
 export function designSearchWindow(index, query, readGraph) {
   const rows = rankedMatches(index, query, readGraph);
-  return { length: rows.length, at: i => resolveHit(rows[i]) };
+  return { length: rows.length, at: i => resolveHit(rows[i]),
+    ...(index?.incomplete?.length && { partial: true, restartable: true,
+      status: "Partial search · " + index.incomplete.join(" · ") }) };
 }
 
 function rankedMatches(index, query, readGraph) {
@@ -116,6 +127,7 @@ function selectedSignal(entry, { root, left, right, escaped }, query, readGraph,
   const signalRange = { signalId, left, right };
   const displayRoot = entry.label.startsWith("\\") ? entry.label + " " : entry.label;
   return withName(selectedSignalName(signalRange), { id: "slice:" + JSON.stringify([entry.id, signalId, left, right]),
+    ...(entry.legacyId && { legacyId: "slice:" + JSON.stringify([entry.legacyId, signalId, left, right]) }),
     label: selectedSignalName({ ...signalRange, signalId: displayRoot }), normalizedLabel: query,
     target: { signalRange, ...(entry.label.startsWith("\\") && { declaredName: key }) } });
 }

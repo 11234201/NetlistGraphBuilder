@@ -33,7 +33,7 @@ function createHarnessState() {
   return createAppState(DEFAULT_LAYOUT_POLICY);
 }
 
-function createInputHarness(state) {
+function createInputHarness(state, extra = {}) {
   const events = [];
   const log = createProcessLog();
   const elements = {
@@ -72,9 +72,49 @@ function createInputHarness(state) {
     events,
     elements,
     services,
-    controller: createInputController({ state, elements, services })
+    controller: createInputController({ state, elements, services, ...extra })
   };
 }
+
+test("a missing saved module cannot load the sample or replay stale view state after source recovery", async () => {
+  const source = "module first(); endmodule module other(input a,output y); BUF u_private(.A(a),.Y(y)); endmodule";
+  const saved = { sourceLabel: "paste.v", source, moduleName: "gone", comparePair: {},
+    viewMode: "focused", focusedRootNodeIds: ["cell:u_private"], searchQuery: "u_private", selectedObjectRef: {} };
+  for (const choice of [null, "other"]) {
+    const state = createHarnessState();
+    const { controller, events } = createInputHarness(state, {
+      chooseSessionModule: async ({ names }) => {
+        assert.deepEqual(names, ["first", "other"]);
+        return choice;
+      },
+      restoreSelection: () => assert.fail("stale selection"),
+      restoreComparePair: () => assert.fail("stale comparison")
+    });
+    await controller.initializeApplication(saved);
+    assert.equal(state.currentModule?.name ?? null, choice);
+    if (choice) {
+      assert.equal(state.currentSource, source);
+      assert.deepEqual(state.focusedRootNodeIds, []);
+      assert.equal(state.searchQuery, "");
+    } else assert.ok(!state.currentSource && !state.sourceFiles?.length);
+    const failures = events.filter(entry => entry.level === "error");
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].details.operation, "session.restore");
+    assert.equal(failures[0].details.error.code, "session.module-unavailable");
+    assert.doesNotMatch(JSON.stringify(events), /u_private/);
+  }
+});
+
+test("unparseable saved netlists leave an empty workspace and report the original restore failure once", async () => {
+  const state = createHarnessState();
+  const { controller, events } = createInputHarness(state);
+  await controller.initializeApplication({ moduleName: "gone", source: "not a design" });
+  assert.ok(!state.currentSource && !state.currentModule);
+  const failures = events.filter(entry => entry.level === "error");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].details.code, "session.restore-failed");
+  assert.ok(failures[0].details.error.stack);
+});
 
 function makeQuickElements() {
   const eventTarget = () => {

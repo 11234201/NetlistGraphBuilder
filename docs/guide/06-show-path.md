@@ -35,7 +35,9 @@
 
 如果 `top/u1/a` 同时指父层实例引脚（pin）、子模块端口（port）和线网（net），请根据候选的种类、方向及所属层次选择。草稿保留各项身份。端点列表显示 **Partial results** 时，可输入从根模块开始的完整路径，或切到更小的模块再查。完整路径可以定位层次树尚未列出的实例。
 
-时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
+时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。同名时可按 ID、根、目标端点和来源区分。Slack 使用当前报告的单位。编辑起点或终点时，展开的列表保留在原处。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
+
+远程复用路径时，先用 `path draft` 核对根和有序的 `through`，再直接执行 `path apply`。只指定 `--cross-hierarchy` 会使用当前工作区的根并移除草稿的途经点，回执的 `discardedConstraints` 列出移除的条件。
 
 **Starts** 和 **Ends** 分别标出符合全部途经点约束的连接。显式选择的引脚和位范围保留在端点名称中，可在详情、复制列表和导出图中区分同一实例的不同引脚。已证实的端点为 **reachable**，完整搜索排除连接后为 **unreachable**，搜索受限且无法判断时为 **unknown connection**。绘图数量受限时，已证实的连接仍可显示为 **reachable · not drawn**。跨层追踪不计算级数，报告、复制列表和导出图中的 **—** 表示无级数数据。可按名称排序，无法使用 **From this start** 或 **Object levels**。远程报告返回 `distancesAvailable: false`，级数请求返回 `DISTANCES_UNAVAILABLE`。
 

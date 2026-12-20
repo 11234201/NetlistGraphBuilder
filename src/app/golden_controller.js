@@ -19,10 +19,7 @@ import { findCompareNode } from "./compareWorkspace.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { fitViewport } from "./view_query_candidate.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
-
-function indexedOnly(graph) {
-  return graph?.view?.mode === "search-first" && !graph.path;
-}
+import { netlistExportHint } from "./netlist_export_policy.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -41,12 +38,6 @@ export function createGoldenController({ state, elements, services, activity, ex
       services.setStatus("Wait for the current Single workspace before exporting SVG");
       return;
     }
-    if (indexedOnly(graph)) {
-      const message = "Search-first has no drawing. Open a Focused or Whole view before exporting SVG.";
-      if (capture) throw Object.assign(new Error(message), { code: "WORKSPACE_UNAVAILABLE" });
-      services.setStatus(message);
-      return;
-    }
     const unit = side ? graph.moduleName : state.currentModule.name;
     const mode = side ? graph.view?.mode || "whole" : state.viewMode;
     const viewSuffix = side ? side + "-" + mode : mode === "whole" ? "whole" : mode + "-depth-" + state.coneDepth;
@@ -54,6 +45,7 @@ export function createGoldenController({ state, elements, services, activity, ex
     const context = exportContext(graph, unit, mode, side);
     const current = () => isNetlistActive() && (side ? state.compare.active && graph === state.compare.graphs[side]
       : !state.compare.active && graph === state.graph);
+    if (!canExport(graph, "svg", capture, fileName, context, current)) return;
     return exportSvg({ activity, capture, signal, context,
       prepare() {
         const scene = exportScene(side ? state.compare.scenes[side] : state.scene, side);
@@ -224,6 +216,7 @@ export function createGoldenController({ state, elements, services, activity, ex
     const { graph, currentModule } = state;
     const current = () => isNetlistActive() && !state.compare.active && graph === state.graph;
     const context = { ...exportContext(graph, currentModule.name, state.viewMode), diagnostics: diagnostics === true };
+    if (!canExport(graph, "golden", capture === true, fileName, context, current)) return;
     return runExportTask({ activity, signal, context, capture: capture === true, operation: "export.golden",
       title: diagnostics ? "Saving Golden diagnostics" : "Saving Golden",
       targetId: diagnostics ? "saveGoldenDiagnosticsButton" : "saveGoldenButton",
@@ -278,6 +271,20 @@ export function createGoldenController({ state, elements, services, activity, ex
       sessionId: side ? "compare:" + side : "single:primary", moduleName, view, side, provider: graph.layoutProvider };
   }
 
+  function canExport(graph, format, capture, fileName, context, current) {
+    let hint;
+    try { hint = netlistExportHint(graph, format); }
+    catch (error) {
+      if (capture) throw error;
+      reportExportFailure(error, "export-" + format, fileName, context, current());
+      return false;
+    }
+    if (!hint) return true;
+    if (capture) throw Object.assign(new Error(hint), { code: "WORKSPACE_UNAVAILABLE" });
+    services.setStatus(hint);
+    return false;
+  }
+
   function reportExportFailure(error, operation, fileName, scope, current) {
     const message = `${operation === "export-svg" ? "SVG" : "Layout Golden"} export failed: ${errorMessage(error)}`;
     writeProcessLogSafely(services.logProcess, "error", "export", message, {
@@ -308,12 +315,13 @@ export function createGoldenController({ state, elements, services, activity, ex
     elements.adjustLayoutButton.classList.toggle("is-active", active);
     elements.adjustLayoutButton.setAttribute("aria-pressed", String(active));
     const singleWorkspaceUnavailable = state.compare.singleWorkspaceInvalidated || !state.singleWorkspaceIdentity;
-    elements.saveGoldenButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;
+    const unavailable = state.compare.active || !state.graph || singleWorkspaceUnavailable;
+    elements.saveGoldenButton.disabled = unavailable || !!netlistExportHint(state.graph, "golden");
     if (elements.saveGoldenDiagnosticsButton) {
       elements.saveGoldenDiagnosticsButton.hidden = !debugEditing.enabled;
       elements.saveGoldenDiagnosticsButton.disabled = !debugEditing.enabled || elements.saveGoldenButton.disabled;
     }
-    elements.exportSvgButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable || indexedOnly(state.graph);
+    elements.exportSvgButton.disabled = unavailable || !!netlistExportHint(state.graph, "svg");
     elements.resetLayoutButton.disabled = state.compare.active
       ? !services.hasCompareLayoutOverrides()
       : state.nodePositions.size === 0 && state.nodeSizes.size === 0 && services.countGraphOverrides() === 0;

@@ -237,5 +237,47 @@ async function aig({ page }) {
   assert.match(await page.locator("#domainInspector").innerText(), /probe_100/);
 }
 
-await runInspectorCases({ run: netlist, setup: delayAndFail, viewport }, { run: aig, viewport });
+async function failSide(page) {
+  await page.route("**/src/app/workbench_search_scope.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("const entries = (readSideIndex ?",
+      'if (side === "right" && globalThis.failRightIndex) throw new Error("Injected index failure", ' +
+      '{ cause: new Error("Test index offline") }); $&');
+    await route.fulfill({ response, body });
+  });
+}
+
+async function partial({ page }) {
+  const sample = side => `module ${side}(input a, output y); BUF u_${side}(.A(a),.Y(y)); endmodule`;
+  await importDesign(page, "search.v", sample("left") + "\n" + sample("right"));
+  await page.locator('#schematicMount [data-node-id="cell:u_left"]').waitFor();
+  await page.locator("#compareButton").click();
+  await page.locator('#rightSchematicMount [data-node-id="cell:u_right"]').waitFor();
+  const input = page.locator("#searchInput"), results = page.locator("#searchResults");
+  const retry = results.getByRole("button", { name: "Retry" });
+  await input.fill("nothing_here");
+  await results.getByText(/No matches in the current search scope/).waitFor();
+  await page.evaluate(() => { window.failRightIndex = true; });
+  await input.fill("u_left");
+  await results.locator(".search-result").filter({ hasText: "u_left" }).waitFor();
+  await results.getByText(/Partial search.*Compare B structural index unavailable/).waitFor();
+  await input.fill("u_right");
+  await retry.waitFor();
+  assert.doesNotMatch(await results.innerText(), /No matches/);
+  assert.equal(await results.locator(".search-result").count(), 0);
+  await page.evaluate(() => { window.failRightIndex = false; });
+  await retry.click();
+  await results.locator(".search-result").filter({ hasText: "u_right" }).waitFor();
+  assert.equal(await retry.count(), 0);
+  await input.press("Escape");
+  const { visible, entries } = await readFailureLog(page, "error", "Compare search indexing failed", 1);
+  assert.deepEqual(entries.filter(item => item.details?.code === "search.compare-index-failed").map(item => item.details), visible);
+  assert.equal(visible[0].side, "right");
+  assert.equal(visible[0].operation, "search.compare.index");
+  assert.match(visible[0].error.stack, /Injected index failure/);
+  assert.equal(visible[0].error.cause.message, "Test index offline");
+}
+
+await runInspectorCases({ run: netlist, setup: delayAndFail, viewport }, { run: aig, viewport },
+  { run: partial, setup: failSide, viewport });
 console.log("Search Netlist 25 / AIG 101, Worker endpoint 21, retry, draft retention and JSONL passed");

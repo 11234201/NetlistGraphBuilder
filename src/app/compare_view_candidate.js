@@ -1,7 +1,7 @@
 import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { providerNavigationModule } from "./provider_navigation.js";
-import { comparePairChanged } from "./compare_pair_scope.js";
+import { comparePairChanged, sameCompareTarget } from "./compare_pair_scope.js";
 
 const sides = ["left", "right"];
 const bySide = read => Object.fromEntries(sides.map(side => [side, read(side)]));
@@ -9,15 +9,15 @@ const bySide = read => Object.fromEntries(sides.map(side => [side, read(side)]))
 // Resolve the target pair against its saved workspace without replacing either
 // live session. Side Timing belongs to a side, not to the saved module pair.
 export function preparePairCandidate(state, leftModule, rightModule,
-  { createCompareState, restoreCompareWorkspace, occurrencePair }) {
+  { createCompareState, restoreCompareWorkspace, occurrencePair, mergedPair }) {
   const { compare, compareWorkspaces, presentationPolicy, timing } = state;
-  const changed = Boolean(occurrencePair) || comparePairChanged(state, leftModule.name, rightModule.name);
+  const changed = !mergedPair?.retainWorkspace && (Boolean(occurrencePair) || comparePairChanged(state, leftModule.name, rightModule.name));
   const next = changed ? createCompareState(compare) : compare;
-  if (occurrencePair) {
-    next.occurrenceContexts = bySide(side => occurrencePair[side].occurrencePath.length
-      ? { rootModuleName: occurrencePair[side].rootModuleName, occurrencePath: [...occurrencePair[side].occurrencePath] }
-      : null);
-  } else if (changed) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
+  const targets = occurrencePair || mergedPair;
+  if (changed && !targets) restoreCompareWorkspace({ compare: next, compareWorkspaces }, leftModule.name, rightModule.name);
+  const occurrenceContexts = targets ? bySide(side => targets[side].occurrencePath.length
+    ? { rootModuleName: targets[side].rootModuleName, occurrencePath: [...targets[side].occurrencePath] }
+    : null) : next.occurrenceContexts;
   // File reports belong to their side. A live overlay belongs to an
   // occurrence, including when returning to a bare definition.
   const resetTiming = occurrencePair || changed && state.document?.model?.provider;
@@ -27,7 +27,7 @@ export function preparePairCandidate(state, leftModule, rightModule,
     compare: {
       leftModule, rightModule, outputName: next.outputName, forceWhole: next.wholeRequested,
       ...(resetTiming && { sideTiming: next.sideTiming, timing: timing?.providerBinding ? null : timing }),
-      showPath: next.showPath, viewModes: next.viewModes, occurrenceContexts: next.occurrenceContexts,
+      showPath: next.showPath, viewModes: next.viewModes, occurrenceContexts,
       focusedRootNodeIds: next.focusedRootNodeIds, activeFocusedRootNodeId: next.activeFocusedRootNodeId,
       presentationPolicies: bySide(side => scopedPresentationPolicy(presentationPolicy, next.presentationPolicies[side])),
       nodePositions: next.nodePositions, nodeSizes: next.nodeSizes, graphOverrides: next.graphOverrides,
@@ -52,7 +52,7 @@ export function compareCandidateRect(elements, layout) {
 }
 
 export function createCompareViewActions({
-  elements, readCompareSource, readCompare, readModule, readPair, readSingle,
+  elements, readCompareSource, readCompare, readModule, readPair, readSingle, findDesignModule,
   dispatchSingle, dispatchSide, runHistory, setStatus, renderCompareModuleOptions, renderCompareGraphs,
   commitSelection, commitExit, renderSingle, choosePeer, log
 }) {
@@ -131,11 +131,36 @@ export function createCompareViewActions({
     }
 
     function open(right) {
-      renderCompareModuleOptions();
-      elements.leftModuleSelect.value = left.name;
-      elements.rightModuleSelect.value = right.name;
+      showPair(left.name, right.name);
       return applyCompareSelection();
     }
+  }
+
+  function showPair(leftName, rightName) {
+    renderCompareModuleOptions();
+    if (leftName) elements.leftModuleSelect.value = leftName;
+    if (rightName) elements.rightModuleSelect.value = rightName;
+  }
+
+  function assignCompareSideModule(options = {}) {
+    pendingPicker?.abort();
+    // The staged pair already resolved both occurrences against the merged
+    // design. The module selectors alone cannot distinguish them.
+    if (options.merged) {
+      const { leftModule, rightModule, occurrenceContexts } = options.merged;
+      showPair(leftModule.name, rightModule.name);
+      return commitSelection(leftModule, rightModule, occurrenceContexts, options.retainWorkspace);
+    }
+    showPair(options.leftModuleName, options.rightModuleName);
+    const left = findDesignModule(elements.leftModuleSelect.value);
+    const right = findDesignModule(elements.rightModuleSelect.value);
+    if (!left || !right || left === right) {
+      const error = new Error("Choose two different modules to compare");
+      setStatus(error.message);
+      options.onFailed?.(error);
+      return;
+    }
+    return applyCompareSelectionImpl(options);
   }
 
   function applyCompareSelection(options = {}) {
@@ -148,8 +173,7 @@ export function createCompareViewActions({
     const pair = options.occurrencePair || options.restoredPair;
     if (pair && (readCompare().active || (options.occurrencePair &&
         (!pair.left?.occurrencePath?.length || !pair.right?.occurrencePath?.length)) ||
-        pair.left.rootModuleName === pair.right.rootModuleName &&
-        JSON.stringify(pair.left.occurrencePath) === JSON.stringify(pair.right.occurrencePath))) {
+        sameCompareTarget(pair.left, pair.right))) {
       throw Object.assign(new Error("Choose two distinct instances in Single"), { code: "hierarchy.invalid-pair" });
     }
     const resolve = side => {
@@ -177,11 +201,7 @@ export function createCompareViewActions({
         title: entering ? "Opening Compare" : "Applying Compare modules", targetId: entering ? "compareButton" : "applyCompareButton" },
       viewCandidate: { ...candidate, commit: () => {
         commitSelection(left, right, pair ? candidate.compare.occurrenceContexts : undefined);
-        if (pair) {
-          renderCompareModuleOptions();
-          elements.leftModuleSelect.value = left.name;
-          elements.rightModuleSelect.value = right.name;
-        }
+        if (pair) showPair(left.name, right.name);
       } },
       onCommitted: options.onCommitted,
       onFailed(error) { restore(); options.onFailed?.(error); },
@@ -201,5 +221,6 @@ export function createCompareViewActions({
     });
   }
 
-  return { handleCompareOutputChange, enterCompareView, applyCompareSelection, applyCompareSelectionImpl, exitCompareView };
+  return { handleCompareOutputChange, enterCompareView, applyCompareSelection, applyCompareSelectionImpl,
+    assignCompareSideModule, exitCompareView };
 }

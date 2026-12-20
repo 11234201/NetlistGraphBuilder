@@ -143,7 +143,7 @@ test("SVG export records the committed side and original error once, including i
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   state.compare.active = true;
   state.compare.workspaceIdentity = {};
-  state.compare.graphs.left = { moduleName: "left_top", nodes: [], edges: [] };
+  state.compare.graphs.left = { moduleName: "left_top", nodes: [{ id: "cell:u" }], edges: [] };
   const error = new Error("cannot project export highlights", { cause: new TypeError("mount unavailable") });
   const { log, services } = logging();
   const controller = createGoldenController({ state, elements: {}, services, exportScene() { throw error; } });

@@ -12,7 +12,7 @@ import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
 import { planMultiDriverEdges } from "./multi_driver_budget.js";
 import { lowerGraphExpressions } from "./expression_graph.js";
 import { lowerAlwaysBlocks } from "./always_graph.js";
-import { evidencedDirection, resolveGraphCellSemantics } from "./graph_operator_profiles.js";
+import { createExpressionInputResolver, resolveGraphCellSemantics } from "./graph_operator_profiles.js";
 import {
   createModuleParameterEnvironment, resolveDeclarationRange, resolveOccurrenceParameterEnvironment
 } from "./parameter_occurrence.js";
@@ -93,19 +93,13 @@ export function buildSchematicGraph(module, options = {}) {
     }, directionsOnly);
   };
   const lowered = lowerGraphExpressions(module, { resolver,
-    resolveInput(cell, pin) {
-      const semantics = getSemantics(cell, true);
-      const { pinDirections, kind } = semantics;
-      const direction = pinDirections[pin.pinDisplayName || pin.pin];
+    resolveInput: createExpressionInputResolver(getSemantics, cell => {
       const referenced = cell.expressionOperator ? null : referencedModuleFor(cell);
-      const formal = referenced?.ports.find(({ name }) => name === pin.pin);
-      const formalRange = formal ? resolveFormalRange(formal, getChildEnvironment(cell, referenced)) : null;
-      const derivedPort = cell.expressionOperator?.ports?.find((port) => port.name === pin.pin);
-      const connectionWidth = formal ? getFormalWidth(formal, formalRange)
-        : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin);
-      const directionEvidence = evidencedDirection(direction, kind, pin.pin);
-      return { direction: directionEvidence, connectionWidth };
-    } });
+      if (!referenced) return null;
+      const ports = new Map();
+      for (const port of referenced.ports) if (!ports.has(port.name)) ports.set(port.name, port);
+      return { ports, width: formal => getFormalWidth(formal, resolveFormalRange(formal, getChildEnvironment(cell, referenced))) };
+    }) });
   // An expression which was not lowered can still read or write a port
   // without contributing a physical endpoint to the load/driver indexes.
   let completeOutputEvidence = !module.providerBinding && !options.preserveLegacyProjection &&

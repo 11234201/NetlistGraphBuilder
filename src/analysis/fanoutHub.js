@@ -8,19 +8,47 @@ export function simplifyFanoutWithHubs(graph, options = {}) {
     if (!edgesBySourceAndNet.has(key)) edgesBySourceAndNet.set(key, []);
     edgesBySourceAndNet.get(key).push(edge);
   }
-  const hubGroups = [...edgesBySourceAndNet.values()].filter((edges) => {
+  const hubGroups = [];
+  const directRoutes = new Map();
+  for (const edges of edgesBySourceAndNet.values()) {
+    if (edges.length < 2) continue;
     const source = nodeById.get(edges[0]?.source);
     const groupThreshold = isExternalSource(source) ? inputThreshold : threshold;
-    return edges.length >= groupThreshold;
-  }).map((edges) => [...edges].sort(compareEdges))
-    .sort((left, right) => compareEdges(left[0], right[0]));
-  if (hubGroups.length === 0) return graph;
+    // A routing group can contain several physical outputs of one cell.
+    // Never let the first branch stand in for a different driving terminal.
+    const byPin = new Map();
+    for (const edge of edges) {
+      if (!byPin.has(edge.sourcePin)) byPin.set(edge.sourcePin, []);
+      byPin.get(edge.sourcePin).push(edge);
+    }
+    for (const branches of byPin.values()) {
+      // A physical tree is rooted at one driver. Otherwise the shortest
+      // path from a load may discard the other driver's entire lead.
+      const first = branches[0];
+      const driverRoute = byPin.size > 1
+        ? "driver " + JSON.stringify([first.routingNet ?? first.net, first.sourcePin]) : null;
+      if (options.enabled !== false && branches.length >= groupThreshold) {
+        hubGroups.push({ edges: branches.sort(compareEdges), driverRoute });
+      } else if (driverRoute) {
+        for (const edge of branches) directRoutes.set(edge, driverRoute);
+      }
+    }
+  }
+  hubGroups.sort((a, b) => compareEdges(a.edges[0], b.edges[0]));
+  if (hubGroups.length === 0 && !directRoutes.size) return graph;
 
-  const replacedEdgeIds = new Set(hubGroups.flatMap((edges) => edges.map((edge) => edge.id)));
+  const replacedEdgeIds = new Set(hubGroups.flatMap(({ edges }) => edges.map((edge) => edge.id)));
   const nodes = [...graph.nodes];
-  const edges = graph.edges.filter((edge) => !replacedEdgeIds.has(edge.id));
-  for (const [index, fanoutEdges] of hubGroups.entries()) {
+  const edges = [];
+  for (const edge of graph.edges) {
+    if (replacedEdgeIds.has(edge.id)) continue;
+    const routingNet = directRoutes.get(edge);
+    edges.push(routingNet ? { ...edge, routingNet } : edge);
+  }
+  for (const [index, { edges: fanoutEdges, driverRoute }] of hubGroups.entries()) {
     const first = fanoutEdges[0];
+    const identity = [first.source, first.routingNet ?? first.net];
+    if (driverRoute) identity.push(first.sourcePin);
     const hubId = `hub:${safeId(first.net)}:${index}`;
     const occurrencePath = nodeById.get(first.source)?.ref?.occurrencePath;
     nodes.push({
@@ -29,11 +57,12 @@ export function simplifyFanoutWithHubs(graph, options = {}) {
       label: first.label || first.net,
       title: "FANOUT",
       ref: { name: first.net, fanout: fanoutEdges.length,
-        localId: `fanout:${JSON.stringify([first.source, first.routingNet ?? first.net])}`,
+        localId: `fanout:${JSON.stringify(identity)}`,
         ...(occurrencePath?.length ? { occurrencePath: [...occurrencePath] } : {}) }
     });
     edges.push({
       ...first,
+      ...(driverRoute && { routingNet: driverRoute }),
       id: `${first.id}:hub-in`,
       target: hubId,
       targetPin: "H",
@@ -64,6 +93,7 @@ function safeId(value) {
 function compareEdges(left, right) {
   return String(left.source).localeCompare(String(right.source)) ||
     String(left.net).localeCompare(String(right.net)) ||
+    String(left.sourcePin ?? "").localeCompare(String(right.sourcePin ?? "")) ||
     String(left.target).localeCompare(String(right.target)) ||
     String(left.targetPin || "").localeCompare(String(right.targetPin || "")) ||
     String(left.id).localeCompare(String(right.id));

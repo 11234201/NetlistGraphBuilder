@@ -1,4 +1,3 @@
-import { renderOccurrenceChoices } from "../ui/occurrence_choice_panel.js";
 import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { saveModuleWorkspace, restoreModuleWorkspace } from "./appState.js";
@@ -17,18 +16,12 @@ function changedOccurrence(before, after) {
 export function createModuleNavigationController({ state, elements, services, activity }) {
   function renderModuleOptions() {
     elements.moduleHierarchyFilter.value = "";
-    renderOccurrenceChoicePanel([], "");
     updateModuleHierarchyPicker();
     services.renderCompareModuleOptions();
-    renderModuleHierarchy();
   }
 
   function renderModuleHierarchy() {
     services.moduleHierarchyController.render();
-  }
-
-  function renderOccurrenceChoicePanel(occurrences, moduleName) {
-    elements.moduleOccurrenceChoices.innerHTML = renderOccurrenceChoices(occurrences, moduleName);
   }
 
   function handleOccurrenceChoiceClick(event) {
@@ -62,6 +55,7 @@ export function createModuleNavigationController({ state, elements, services, ac
       : "Browse module hierarchy";
     elements.moduleHierarchyMenu.hidden = state.compare.active;
     if (state.compare.active) elements.moduleHierarchyMenu.open = false;
+    else renderModuleHierarchy();
   }
 
   function selectModule(moduleName, options = {}) {
@@ -72,15 +66,16 @@ export function createModuleNavigationController({ state, elements, services, ac
       return;
     }
     const hasExplicitOccurrencePath = Array.isArray(options.occurrencePath);
-    const ambiguousOccurrences = !hasExplicitOccurrencePath
-      ? findModuleOccurrences(buildModuleHierarchy(state.design), module.name)
-      : [];
+    const hierarchy = !hasExplicitOccurrencePath && buildModuleHierarchy(state.design);
+    const ambiguousOccurrences = hierarchy ? findModuleOccurrences(hierarchy, module.name) : [];
     const switchingModule = state.currentModule?.name !== module.name;
     const defaultViewMode = shouldUseSearchFirst(module, services.SEARCH_FIRST_NODE_THRESHOLD) ? "search-first" : "whole";
     const onRendered = graph => {
       options.onRendered?.(graph);
-      if (ambiguousOccurrences.length > 1 && !state.occurrenceContext) {
-        services.setStatus(`${module.displayName} has ${ambiguousOccurrences.length} hierarchy occurrences; choose one from Module hierarchy`);
+      if (!state.occurrenceContext && (ambiguousOccurrences.length > 1 ||
+          hierarchy?.truncated && ambiguousOccurrences[0]?.occurrencePath.length)) {
+        const scope = hierarchy.truncated ? " listed hierarchy occurrences (hierarchy truncated)" : " hierarchy occurrences";
+        services.setStatus(`${module.displayName} has ${ambiguousOccurrences.length}${scope}. Choose one from Module hierarchy.`);
       }
     };
     if (activity && !options.deferRender && state.currentModule) {
@@ -132,12 +127,7 @@ export function createModuleNavigationController({ state, elements, services, ac
           focusedRootNodeIds: state.focusedRootNodeIds, activeFocusedRootNodeId: state.activeFocusedRootNodeId
         });
       }
-      renderOccurrenceChoicePanel(
-        !state.occurrenceContext ? ambiguousOccurrences : [],
-        module.name
-      );
       updateModuleHierarchyPicker();
-      renderModuleHierarchy();
       if (switchingModule && !restoredWorkspace) services.singleViewSession.importQuery({ viewMode: defaultViewMode });
       services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
       if (!deferRender) {
@@ -152,7 +142,7 @@ export function createModuleNavigationController({ state, elements, services, ac
     }
   }
 
-  return Object.freeze({ renderModuleOptions, renderModuleHierarchy, renderOccurrenceChoicePanel, handleOccurrenceChoiceClick, updateModuleHierarchyPicker, selectModule });
+  return Object.freeze({ renderModuleOptions, renderModuleHierarchy, handleOccurrenceChoiceClick, updateModuleHierarchyPicker, selectModule });
 }
 
 // Decode the remembered module in isolation. Its overrides, occurrence and
@@ -191,8 +181,7 @@ export const moduleNavigationPorts = Object.freeze({
     "viewHistory", "viewMode", "workspaceArtifactCache"
   ],
   elements: [
-    "moduleHierarchyCurrent", "moduleHierarchyFilter", "moduleHierarchyMenu", "moduleHierarchySummary",
-    "moduleOccurrenceChoices"
+    "moduleHierarchyCurrent", "moduleHierarchyFilter", "moduleHierarchyMenu", "moduleHierarchySummary"
   ],
   services: [
     "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "logProcess", "moduleHierarchyController",

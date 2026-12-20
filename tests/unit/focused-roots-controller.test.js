@@ -31,6 +31,40 @@ test("Compare port selection cannot replace, add or remove a cell root with the 
   }
 });
 
+test("Compare synchronized adds preflight both sides before staging any Inspector or bulk update", () => {
+  const cell = label => ({ id: "cell:" + label, kind: "cell", label });
+  const ids = Array.from({ length: 32 }, (_, index) => "cell:u" + index);
+  const nodes = [cell("x"), cell("a"), cell("local")];
+  for (const [side, peer, label] of [["left", "right", "B"], ["right", "left", "A"]]) {
+    const renders = [], status = [];
+    const { controller, state } = createFixture({ roots: [], compare: true, services: {
+      setStatus: message => status.push(message), renderCompareGraphs: options => renders.push(options.viewCandidate)
+    } });
+    const roots = { [side]: [], [peer]: ids };
+    Object.assign(state.compare, { selectedSide: side, selectedKind: "cell", selectedName: "x",
+      fullGraphs: { [side]: { nodes }, [peer]: { nodes: nodes.slice(0, 2) } }, focusedRootNodeIds: roots });
+    controller.addSelectedAsFocusedRoot();
+    assert.match(status.at(-1), new RegExp("Focused root limit reached on Compare " + label));
+    assert.throws(() => controller.changeFocusedRoots("add", ["cell:local", "cell:x"], side),
+      { code: "FOCUS_LIMIT", message: status.at(-1) });
+    assert.deepEqual(renders, []);
+    assert.deepEqual(roots, { [side]: [], [peer]: ids });
+    state.compare.selectedName = "local";
+    controller.addSelectedAsFocusedRoot();
+    assert.deepEqual(renders.pop().compare.focusedRootNodeIds, { [side]: ["cell:local"], [peer]: ids });
+    state.compare.selectedName = "x";
+    state.compare.focusedRootsSynchronized = false;
+    controller.addSelectedAsFocusedRoot();
+    assert.deepEqual(renders.pop().compare.focusedRootNodeIds, { [side]: ["cell:x"], [peer]: ids });
+    state.compare.focusedRootsSynchronized = true;
+    roots[peer] = [...ids.slice(1), "cell:x"];
+    controller.addSelectedAsFocusedRoot();
+    const staged = renders.pop().compare;
+    assert.equal(staged.focusedRootNodeIds[peer].length, 32);
+    assert.equal(staged.activeFocusedRootNodeId[peer], "cell:x");
+  }
+});
+
 test("all 32 Focused roots remain reachable when filtering the bounded list", () => {
   const roots = Object.freeze(Array.from({ length: 32 }, (_, index) => `cell:u${String(index).padStart(2, "0")}`));
   const nodes = roots.map((id) => ({ id, label: id.slice(5) }));

@@ -24,7 +24,7 @@ export const aigControls = Object.freeze({
   unavailableControls: ["compareButton", "viewMenu", "layoutMenu", "timingMenu", "adjustLayoutButton", "overviewViewButton", "overviewTargetSelect",
     "libertyMenu", "cellConfigMenu", "addDesignInput", "timingInput", "addTimingInput", "pasteTimingButton", "saveGoldenButton", "saveGoldenDiagnosticsButton", "goldenInput",
     "editCellDefinitionButton",
-    "diagnosticsDrawer", "toggleDiagnosticsButton"],
+    "diagnosticsDrawer", "toggleDiagnosticsButton", "showDesignWarnings"],
   searchPlaceholder: "Find AIG name or source ID…"
 });
 

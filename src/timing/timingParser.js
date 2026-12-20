@@ -472,14 +472,14 @@ function buildTimingDataset({ format, module, stage, unit, records, paths = [], 
   const distinctSubjects = new Set();
 
   for (const record of records) {
-    const scopeKey = record.module || "__default__";
+    const scopeKey = record.module || "";
     if (!scopes[scopeKey]) scopes[scopeKey] = [];
     scopes[scopeKey].push(record);
-    distinctSubjects.add(`${scopeKey}::${getSubjectKey(record.point, record.kind)}`);
+    distinctSubjects.add(JSON.stringify([scopeKey, getSubjectKey(record.point, record.kind)]));
   }
 
   const scopeNames = new Set(Object.keys(scopes));
-  for (const path of paths) scopeNames.add(path.rootModuleName || "__default__");
+  for (const path of paths) scopeNames.add(path.rootModuleName || "");
   return {
     version: "1.0",
     kind: "timing-dataset",

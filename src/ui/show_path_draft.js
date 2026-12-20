@@ -1,6 +1,19 @@
 import { escapeHtml } from "./html.js";
 import { pathReferenceSummary } from "../contracts/show_path.js";
 
+export function renderTimingPaths(paths, unit, open) {
+  const rows = paths.map((path, i) => {
+    const ends = path.ends || [];
+    const destination = ends.length ? "→ " + ends[0] + (ends.length > 1 ? " +" + (ends.length - 1) : "") : "Auto ends";
+    const text = [...new Set([path.label, path.id, path.rootModuleName, destination,
+      Number.isFinite(path.slack) && ["Slack", path.slack, unit].filter(v => v != null).join(" "), path.fileName]
+      .filter(Boolean))].join(" · ");
+    const description = escapeHtml(text);
+    return `<div class="path-row"><span>${description}</span><button type="button" data-path-action="timing-path" data-index="${i}" aria-label="Open path schematic · ${description}">Open path schematic</button></div>`;
+  });
+  return `<details${open ? " open" : ""}><summary>STA critical paths</summary>${rows.join("")}</details>`;
+}
+
 export function formatToolbarSummary(state) {
   const side = state?.side ? (state.side === "left" ? "A · " : "B · ") : "";
   const q = state?.query;

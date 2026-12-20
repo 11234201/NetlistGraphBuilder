@@ -35,6 +35,105 @@ async function openLarge(page, cells) {
   await page.locator("#workspaceMode").filter({ hasText: "Search-first" }).waitFor();
 }
 
+async function overview({ page, mount }, large = false) {
+  if (large) {
+    await page.goto(page.url().replace("renderer=svg", "renderer=canvas"));
+    await mount.locator("canvas").first().waitFor();
+  }
+  const padding = large ? Array.from({ length: 510 }, (_, i) => `wire p${i}; BUF pad${i}(.A(a),.Y(p${i}));`).join("") : "";
+  await importDesign(page, "overview.v", "module top(input a,output y); wire q,n;" +
+    "leaf l(.a(a),.y(q)); BUF glue(.A(q),.Y(n)); leaf r(.a(n),.y(y));" +
+    padding + " endmodule module leaf(input a,output y); assign y=a; endmodule");
+  await page.locator("#statusBar").filter({ hasText: "Loaded overview.v" }).waitFor();
+  await page.locator("#overviewViewButton").click();
+  const mode = page.locator("#workspaceMode").filter({ hasText: "Hierarchy Overview" });
+  await mode.waitFor();
+  const snapshot = await save(page);
+  assert.equal(snapshot.golden.nodes.length, 4);
+  assert.equal(snapshot.golden.layoutOptions.display.viewMode, "hierarchy-overview");
+  await page.evaluate(holdFirst => {
+    const send = Worker.prototype.postMessage;
+    window.goldenModes = [];
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (message?.request?.kind === "workspace") {
+        window.goldenModes.push(message.request.options.viewMode);
+        if (holdFirst && window.goldenModes.length === 1) return;
+      }
+      return send.call(this, message, ...args);
+    };
+  }, large);
+  if (large) {
+    await page.locator("#goldenInput").setInputFiles({ name: "cancel.json", mimeType: "application/json", buffer: snapshot.buffer });
+    await page.waitForFunction(() => window.goldenModes.length > 0);
+    const cancel = page.locator("#workspaceActivities button:visible");
+    await cancel.click();
+    await cancel.waitFor({ state: "hidden" });
+    assert.deepEqual((await save(page)).golden, snapshot.golden);
+  }
+  await roundtrip(page, snapshot);
+  assert.ok(await mode.isVisible());
+  const modes = await page.evaluate(() => window.goldenModes);
+  assert.ok(modes.length >= (large ? 2 : 1) && modes.every(mode => mode === "hierarchy-overview"), JSON.stringify(modes));
+  if (!large) {
+    const point = await mount.locator(".edge.overview-glue .wire-hit-area").first().evaluate(path => {
+      const { x, y } = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return { x, y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await page.getByRole("button", { name: "Focus glue logic" }).waitFor();
+  }
+  const svg = (await download(page, "#exportSvgButton")).toString();
+  const standalone = await page.context().browser().newPage();
+  await standalone.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));
+  const wires = await standalone.locator(".edge .wire").evaluateAll(paths => paths.map(path => ({
+    glue: !!path.closest(".overview-glue"), dash: getComputedStyle(path).strokeDasharray, stroke: getComputedStyle(path).stroke
+  })));
+  await standalone.close();
+  assert.ok(wires.some(w => w.glue) && wires.some(w => !w.glue));
+  for (const wire of wires) assert.equal(wire.dash, wire.glue ? "6px, 4px" : "none");
+  if (!large) assert.ok(wires.some(w => w.glue && w.stroke === "rgb(124, 58, 237)"));
+}
+
+async function sourceNames({ page }) {
+  const verilog = (name, instance) => ({ name, mimeType: "text/plain", buffer: Buffer.from(
+    `module top(input a,output y); BUF ${instance}(.A(a),.Y(y)); endmodule`) });
+  async function open(...files) {
+    await page.locator("#fileInput").setInputFiles(files);
+    await page.locator("#statusBar").filter({ hasText: "Loaded " + files.map(file => file.name).join(" + ") }).waitFor();
+  }
+  const a = verilog("a.v", "first"), b = verilog("b.v", "second");
+  await open(a);
+  const single = await save(page);
+  await open({ ...a, name: "renamed.v" });
+  await load(page, single.buffer);
+  await open(a, b);
+  const merged = await save(page);
+  for (const files of [[a, { ...b, name: "c.v" }], [b, a]]) {
+    await open(...files);
+    await load(page, merged.buffer, false);
+    assert.match(await page.locator("#statusBar").textContent(), /same names, contents and order/);
+  }
+  const { visible, entries } = await readFailureLog(page, "error", "Golden belongs to another source", 2);
+  const failures = entries.filter(row => row.details?.code === "GOLDEN_SOURCE_MISMATCH");
+  assert.equal(failures.length, 2);
+  for (const details of visible) {
+    assert.equal(details.operation, "import.golden");
+    assert.equal(details.recovery, "retained-previous-view");
+    assert.match(details.error.stack, /validateGoldenIdentity/);
+    assert.ok(failures.some(row => row.details.error.stack === details.error.stack));
+  }
+}
+
+async function emptyModule({ page }) {
+  await importDesign(page, "empty.v", "module empty(); endmodule");
+  await page.locator("#statusBar").filter({ hasText: "Loaded empty.v" }).waitFor();
+  await page.locator("#fileMenu > summary").click();
+  await page.locator("#searchFirstSvgHint").filter({ hasText: /no nodes/ }).waitFor();
+  for (const selector of ["#saveGoldenButton", "#exportSvgButton", "#saveGoldenDiagnosticsButton"]) {
+    assert.ok(await page.locator(selector).isDisabled());
+  }
+}
+
 async function searchFirst({ page, mount }) {
   await openLarge(page, Array.from({ length: 510 }, (_, i) => `wire w${i}; BUF u${i}(.A(a),.Y(w${i}));`).join(""));
   const snapshot = await save(page);
@@ -134,5 +233,6 @@ async function definition({ page, mount }) {
   await mount.locator('[data-node-id="cell:u1"] circle[data-pin-name="y"].is-selected').waitFor();
 }
 
-await runInspectorCases({ run: searchFirst }, { run: beyondTree }, { run: definition, viewport: { width: 1650, height: 900 } });
-console.log("Golden download, reload and re-export verified for Search-first, late instance and definition navigation");
+await runInspectorCases({ run: overview }, { run: ctx => overview(ctx, true) }, { run: emptyModule },
+  { run: sourceNames }, { run: searchFirst }, { run: beyondTree }, { run: definition, viewport: { width: 1650, height: 900 } });
+console.log("Verified Overview, standalone SVG, empty modules, source names, Search-first and occurrence navigation");

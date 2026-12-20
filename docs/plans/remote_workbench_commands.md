@@ -285,6 +285,8 @@ Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使�
 
 显式传入 `--cross-hierarchy` 时，查询使用当前工作区的根，并应用草稿的开始和结束端点。直接执行 `path apply` 或点击界面中的 Apply 会保留 STA 草稿的根和有序途经点。
 
+`path draft` 和 `path open` 返回未应用草稿的 `scope`、实际生效的 `rootModuleName` 和有序的 `through` 端点键。`path apply` 和 `path report` 返回已应用的范围和条件。仅指定范围（`--cross-hierarchy` 或 `--local`）且清除了原草稿中的显式根或途经点时，Apply 回执另附 `discardedConstraints` 与 `notice`。可先执行 `path draft` 留存原条件。范围切换和端点替换的语义不变。
+
 本地跨层报告以 `reachable`、`reachabilityUnknown` 和 `visible` 分别表示连通、连通性未定和画布可见状态。返回 `distancesAvailable: false` 时，`distanceNote` 说明级数限制。`path distances` 和 `path report levels` 在该报告上返回 `DISTANCES_UNAVAILABLE`，保留原报告页。
 
 ### 3.7 AIG 对象、名称与高亮

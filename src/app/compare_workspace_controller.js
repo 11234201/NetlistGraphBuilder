@@ -1,7 +1,7 @@
 import { presentationFailureContext, reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { readErrorField } from "../foundation/log_details.js";
-import { assignCompareModules, createCompareRemotePort } from "./compare_remote_port.js";
+import { createCompareRemotePort } from "./compare_remote_port.js";
 import { prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
 import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { comparePairChanged } from "./compare_pair_scope.js";
@@ -36,9 +36,11 @@ export function createCompareWorkspaceController({ state, elements, services, ac
     renderModuleChoices(elements.rightModuleSelect, readCompareSource("right").modules);
   }
 
-  const { handleCompareOutputChange, enterCompareView, applyCompareSelection, applyCompareSelectionImpl, exitCompareView } =
+  const { handleCompareOutputChange, enterCompareView, applyCompareSelection, applyCompareSelectionImpl,
+    assignCompareSideModule, exitCompareView } =
     createCompareViewActions({
       elements, readCompareSource, renderCompareModuleOptions, renderCompareGraphs, commitSelection, commitExit,
+      findDesignModule: name => state.design.modules.find(module => module.name === name),
       log, choosePeer: (left, peers, signal) => chooseComparePeer(elements.compareButton, left, peers, signal),
       readCompare: () => state.compare, readModule: () => state.currentModule,
       readPair: (left, right, occurrencePair) => preparePairCandidate(state, left, right,
@@ -51,7 +53,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
       renderSingle: options => services.renderCurrentModuleGraph(options)
     });
 
-  function commitSelection(left, right, occurrences) {
+  function commitSelection(left, right, occurrences, retainWorkspace = false) {
     cancelCanvasGestures(elements.mount);
     services.workspaceJobs.cancelSession("single:primary");
     // Compare also supersedes a progressive Single DOM render after its job has
@@ -64,8 +66,9 @@ export function createCompareWorkspaceController({ state, elements, services, ac
     state.compare.active = true;
     state.compare.leftModuleName = left.name;
     state.compare.rightModuleName = right.name;
+    if (retainWorkspace) state.compare.occurrenceContexts = occurrences;
     for (const side of ["left", "right"]) services.compareViewSessions.ensure(side);
-    if (pairChanged || occurrences) {
+    if (!retainWorkspace && (pairChanged || occurrences)) {
       restoreCompareWorkspace(state, left.name, right.name,
         value => services.compareViewSessions.importNavigation(value), occurrences);
     }
@@ -395,12 +398,6 @@ export function createCompareWorkspaceController({ state, elements, services, ac
   const { updateCompareSideStatus, updateCompareSideTimingControls, setCompareSideTiming, clearCompareSideTiming } =
     createCompareSideTiming({ readCompare: () => state.compare, elements, readTiming: () => state.timing, readSource: readCompareSource, renderCompareGraphs,
       renderStats: () => services.renderStats(), setStatus: (message) => services.setStatus(message) });
-
-  function assignCompareSideModule(options = {}) {
-    return assignCompareModules({ options, elements, renderModuleOptions: renderCompareModuleOptions,
-      findModule: name => state.design.modules.find(module => module.name === name),
-      applySelection: applyCompareSelectionImpl, setStatus: services.setStatus });
-  }
 
   function renderCompareOutputOptions(left, right) {
     renderCompareOutputChoices(elements.compareOutputSelect, left, right, state.compare.outputName);

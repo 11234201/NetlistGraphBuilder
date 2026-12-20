@@ -70,5 +70,57 @@ async function siblings({page}) {
   assert.equal(await first.evaluate(node => node.isConnected), false);
 }
 
-await runInspectorCases({run:siblings, viewport:{width:1650,height:900}});
+async function occurrences({ page, mount }) {
+  const instances = Array.from({ length: 2100 }, (_, i) => "mid u" + i + "();").join("\n");
+  await importDesign(page, "choices.v", `module top(); ${instances} endmodule
+    module mid(input a,output y); leaf child(.a(a),.y(y)); endmodule
+    module leaf(input a,output y); BUF g(.A(a),.Y(y)); endmodule`);
+  const tree = page.locator("#moduleHierarchyTree"), filter = page.locator("#moduleHierarchyFilter");
+  const choices = page.locator("#moduleOccurrenceChoices");
+  const current = tree.locator('[aria-current="page"]');
+  const search = page.locator("#searchInput");
+  await tree.locator('[data-module-hierarchy-path="u999"]').waitFor({ state:"attached" });
+  await search.fill("mid");
+  await page.locator('#searchResults [data-search-index="0"]').click();
+  const child = mount.locator('[data-node-id="cell:child"] .node-shape');
+  await child.waitFor();
+  await page.locator("#statusBar").filter({ hasText: /1000 listed hierarchy occurrences.*truncated/ }).waitFor();
+  assert.equal(await current.count(), 0);
+  const rows = choices.locator("[data-occurrence-path]");
+  assert.ok(await rows.count() > 0 && await rows.count() < 100);
+  await filter.fill("u1997");
+  await tree.getByText("No matching module or instance").waitFor();
+  assert.equal(await rows.count(), 0);
+  await filter.fill("U999");
+  assert.equal(await rows.count(), 1);
+  assert.equal(await rows.first().getAttribute("data-occurrence-path"), '["u999"]');
+  await child.dblclick();
+  const dialog = page.getByRole("dialog", { name: "Choose a parent occurrence" });
+  await dialog.getByText(/Other parent instances may exist/).waitFor();
+  const input = dialog.getByRole("searchbox");
+  const listed = dialog.locator("[data-occurrence-path]");
+  assert.ok(await listed.count() > 1 && await listed.count() < 100);
+  await input.fill("u1997");
+  await dialog.getByText("No matching listed occurrences").waitFor();
+  await input.fill("");
+  await input.press("Tab");
+  await page.keyboard.press("End");
+  await dialog.locator('[data-occurrence-path=\'["u999"]\']:focus').waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state:"detached" });
+  assert.equal(await filter.inputValue(), "U999");
+  assert.equal(await current.count(), 0);
+  await rows.first().click();
+  await current.waitFor();
+  assert.equal(await current.getAttribute("data-module-hierarchy-path"), "u999");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.waitForFunction(() => document.querySelector("#moduleHierarchyCurrent")?.textContent === "mid");
+  assert.equal(await current.count(), 0);
+  await page.reload();
+  await child.waitFor();
+  assert.equal(await current.count(), 0);
+}
+
+const viewport = { width:1650, height:900 };
+await runInspectorCases({run:siblings, viewport}, {run:occurrences, viewport});
 console.log("Hierarchy coverage, IME, sibling focus, retained rows and document replacement passed");

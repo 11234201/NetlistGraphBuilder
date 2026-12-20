@@ -6,9 +6,12 @@ import {
   renderModuleHierarchyPanel,
   readHierarchyIdentity
 } from "./module_hierarchy_panel.js";
+import { mountOccurrenceChoices } from "./occurrence_choice_panel.js";
 
 export function createModuleHierarchyController({
   container,
+  choiceHost,
+  getOccurrences,
   panel = null,
   filterInput = null,
   searchInput = null,
@@ -26,7 +29,11 @@ export function createModuleHierarchyController({
   let hierarchy = null, hierarchySource = null, requests = null, generation = 0, disposed = false;
   let pair = {};
   let navigationId = 0;
-  let localTree, revision, composing = false;
+  let localTree, revision, choices, choiceModule, composing = false;
+  function clearChoices() {
+    choices?.destroy();
+    choices = choiceModule = null;
+  }
   const isProvider = value => value?.kind === "provider-hierarchy";
   function cancelRequests() { generation++; requests?.abort(); requests=null; }
   function report(error, details = {}) {
@@ -65,12 +72,14 @@ export function createModuleHierarchyController({
       cancelRequests();
       pair = {};
       hierarchy = hierarchySource = localTree = null;
+      clearChoices();
       container.innerHTML = "";
       if (filterInput) filterInput.value = "";
     }
     if (panel && !panel.open) return false;
     const value=getHierarchy(),source=isProvider(value)?value:null;
     if (source !== hierarchySource) {
+      clearChoices();
       if (filterInput) filterInput.value = "";
       cancelRequests();
       hierarchySource = source;
@@ -85,10 +94,28 @@ export function createModuleHierarchyController({
     if (hierarchySource) hierarchy = hierarchySource.read();
     const query = filterInput?.value || "";
     if (!hierarchySource && hierarchy?.length && container.querySelectorAll) {
-      if (localTree?.roots !== hierarchy) localTree = mountLocalHierarchy(container, hierarchy);
-      localTree.update(query, getCurrentModuleName?.(), getCurrentOccurrenceContext?.());
+      if (localTree?.roots !== hierarchy) {
+        clearChoices();
+        localTree = mountLocalHierarchy(container, hierarchy);
+      }
+      const moduleName = getCurrentModuleName?.(), context = getCurrentOccurrenceContext?.();
+      localTree.update(query, moduleName, context);
+      const definition = context?.occurrencePath?.length ? null : moduleName;
+      if (choiceHost && getOccurrences && definition !== choiceModule) {
+        clearChoices();
+        if (definition) {
+          choices = mountOccurrenceChoices(choiceHost, getOccurrences(hierarchy, definition), definition, {
+            minimum: hierarchy.truncated ? 1 : 2,
+            onFailure: error => report(error, { operation: "navigation.hierarchy",
+              code: "hierarchy.choices-failed", moduleName, retainedPreviousView: true })
+          });
+          choiceModule = definition;
+        }
+      }
+      choices?.filter(query, () => localTree.listedOccurrences(choices.moduleName));
       return;
     }
+    clearChoices();
     localTree = null;
     const active = container.ownerDocument?.activeElement;
     const focused = active?.dataset?.moduleHierarchyPathJson && container.contains(active) ? active.dataset : null;
@@ -236,6 +263,7 @@ export function createModuleHierarchyController({
     handleClick,
     handleFilter,
     dispose() {
+      clearChoices();
       disposed=true;cancelRequests();hierarchy=null;hierarchySource=null;localTree=null;pair={};
       container.removeEventListener?.("click", handleClick);
       filterInput?.removeEventListener?.("input", handleFilter);

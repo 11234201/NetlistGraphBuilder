@@ -17,7 +17,14 @@ export function restoreWorkbenchStorage({ windowTarget, logProcess, setCellConfi
   setCellConfig(cellConfig.value);
   const session = loadSessionStateResult();
   if (!session.ok) report(session.error, "load-session", "Stored session could not be restored");
-  if (session.unsavedName !== undefined) onPreviousSession?.(session.previous, session.unsavedName);
+  if (session.viewError) {
+    const saved = session.value || session.previous;
+    writeProcessLogSafely(logProcess, "warning", "persistence", "Saved view was damaged. Using the original saved view.", {
+      operation: "load-session", code: "session.view-invalid", recovery: "restored-base-view",
+      moduleName: saved?.moduleName, documentId: saved?.documentId, error: session.viewError
+    });
+  }
+  if (session.unreadable || session.unsavedName !== undefined) onPreviousSession?.(session.previous, session.unsavedName, session.unreadable);
 
   windowTarget.addEventListener("beforeunload", () => {
     let result, snapshot;

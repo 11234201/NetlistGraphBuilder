@@ -2,22 +2,27 @@ import { createDebouncedPersistence } from "../application/debounced_persistence
 import { hasLoadedDesignSource } from "./appState.js";
 import { createSessionSnapshot } from "./sessionState.js";
 import { markSessionUnsaved, saveSessionStateResult } from "../persistence/session_storage.js";
-import { errorMessage } from "../foundation/log_details.js";
+import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Saving a snapshot never changes the operation timeline or command metadata.
 export function createSessionPersistenceController({ state, services, canPersist, readComparePath = () => null,
   readSingleSelection, readSessionHints, showSaveNotice }) {
-  let marked;
+  let marked, quotaScope;
+  const scope = () => JSON.stringify([state.document?.documentId, state.document?.sourceRevision]);
   function getSessionSnapshot() {
     if (!hasLoadedDesignSource(state)) return null;
     return createSessionSnapshot(state, readComparePath(), readSingleSelection?.(), readSessionHints?.());
   }
   function persistSession() {
-    if (hasLoadedDesignSource(state)) persistence.request();
+    if (hasLoadedDesignSource(state) && (!quotaScope || quotaScope !== scope())) persistence.request();
+  }
+  function retry() {
+    quotaScope = null;
+    persistSession();
   }
   function notify(failure) {
-    try { showSaveNotice?.(failure, persistSession); }
+    try { showSaveNotice?.(failure, retry); }
     catch { /* Keep the storage result and original diagnostic authoritative. */ }
   }
   function showFailure(result) {
@@ -35,12 +40,14 @@ export function createSessionPersistenceController({ state, services, canPersist
     save(snapshot) {
       if (!snapshot) return { ok: true };
       const result = saveSessionStateResult(snapshot);
+      quotaScope = !result.ok && state.document?.sourceRevision != null &&
+        readErrorField(result.error, "name") === "QuotaExceededError" ? scope() : null;
       if (!result.ok) showFailure(result);
       return result;
     },
     canFlush: canPersist,
     // New imports reuse document:primary, even for same-name replacements.
-    readFailureScope: () => JSON.stringify([state.document?.documentId, state.document?.sourceRevision]),
+    readFailureScope: scope,
     onRecovered() {
       notify(null);
       writeProcessLogSafely(services.logProcess, "info", "persistence", "Session saving recovered", {

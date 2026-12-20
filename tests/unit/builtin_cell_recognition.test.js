@@ -12,6 +12,7 @@ import { collectCellTypeSummary, createInferredCellDefinition } from "../../src/
 import { analyzeHierarchicalCone, createModuleConnectivityTemplate, projectHierarchicalRenderGraph } from "../../src/domains/netlist/hierarchy_connectivity.js";
 import { inspectGraphNode } from "../../src/analysis/graphInspector.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
+import { createPathDraftSession } from "../../src/application/path_draft_session.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
 const library = (body) => buildLibertyModel(parseLiberty(`library(explicit){${body}}`, { name: "explicit.lib" }));
@@ -377,7 +378,7 @@ function showPathController(graph) {
     diagnostic: { documentId: "doc-builtin", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([["output:n_ZN", { key: "output:n_ZN", label: "n_ZN", kind: "output" }]]) }),
     visible: () => true, async apply(value) { netlistPathIndex(graph).query(value); return true; } };
-  const command = bindShowPath(panel, { read: () => state, subscribe() {}, log(level, phase, message, details) {
+  const command = bindShowPath(panel, { createPathDraftSession, read: () => state, subscribe() {}, log(level, phase, message, details) {
     if (details.error) seenErrors.push(details.error);
     log.append({ level, phase, message, details });
   } });

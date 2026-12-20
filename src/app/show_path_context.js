@@ -40,7 +40,7 @@ export function visibleNodes(graph) {
   return nodes;
 }
 
-export function netlistPathContext({ document, design, session, side, graph, full, occurrence, rootModuleName, timingPaths,
+export function netlistPathContext({ document, design, session, side, graph, full, occurrence, rootModuleName, timingPaths, timingUnit,
   selectedKey, locate, render, commit, remember, feature }) {
   if (!graph || !full || !session || graph.moduleName !== session.unitId || !document) return null;
   const diagnostic = { documentId: document.documentId, documentRevision: document.sourceRevision, moduleName: session.unitId,
@@ -50,7 +50,7 @@ export function netlistPathContext({ document, design, session, side, graph, ful
   const lookup = pathLookupFor({ full, design, scope, path: graph.path, documentId: document.documentId,
     rootModuleName: rootModuleName || session.unitId });
   return { scope, diagnostic, graph, side, selectedKey, query: session.showPath, path: graph.path, label: session.unitId,
-    hierarchy, timingPaths, lookup,
+    hierarchy, timingPaths, timingUnit, rootModuleName: rootModuleName || session.unitId, lookup,
     resolveSelectedKey() {
       if (session.selectedObjectRef?.kind === "cross-path") {
         const node = visibleNodes(graph).get(session.selectedObjectRef.localId);

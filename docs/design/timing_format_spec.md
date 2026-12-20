@@ -259,7 +259,7 @@ u_add_0/A1      pin     f       0.098    0.065    0.728    0.717   -0.011
    - `pin` 优先查单元引脚，`port` 优先查模块端口。为兼容将边界端口记为引脚、或在父模块报告中将子模块引脚记为端口的输入，首选类型未找到候选时可尝试另一类。若两类均可命中，按声明的类型选择。作用域或引脚归属歧义不触发换类重试。模块包装名有歧义或超出候选预算时，仅允许指定类型的精确对象。
    - `net` 只查线网。随后将其时序关联到驱动端，不计作类型回退。
 3. **缺省 `kind` 时的图实体校验优先级**：
-   - **步骤 1（尝试匹配存在实例的单元引脚 `pin`）**：当候选路径包含 `/` 时，以最后一个 `/` 切分为 `<instanceCandidate>` 与 `<pinCandidate>`，在当前图的 `cell` 节点集合中查找是否存在匹配的实例（支持归一化标识符匹配与层次路径最长后缀匹配）。**唯有当 `<instanceCandidate>` 确实命中图中的 Cell 节点时**，才将该记录归类为该 Cell 的 `pin`。
+   - **步骤 1（尝试匹配存在实例的单元引脚 `pin`）**：当候选路径包含 `/` 时，以最后一个 `/` 切分为 `<instanceCandidate>` 与 `<pinCandidate>`，按归一化标识符及层次路径最长后缀查找真实实例。已解析的本地子模块若具有非空、方向完整且无解析诊断的接口，核对声明名，保留已声明但未连接的引脚及总线位、切片。对声明范围已有固定上下界的总线，同时核对位号和切片端点。参数化范围无法确定时按声明名匹配。不存在的引脚或明确越界的位号不计入最差值和徽标，继续尝试适用的端口或线网匹配。最终未匹配的记录保留在报告中，按 `undeclared-module-pin` 统计。缺少完整声明、黑盒、Provider 继续兼容按实例归类。
    - **步骤 2（匹配边界端口 `port`）**：若步骤 1 未命中任何现有 Cell 实例（或名称不含 `/`），将完整归一化名称与当前图的 `input` / `output` Port 节点直接比对（从而正确支持 `\stage/n_input` 这类含 `/` 的转义端口名）。
    - **步骤 3（匹配内部线网 `net` 并回溯 Source 驱动端）**：若仍未命中，将完整归一化名称与当前模块的 Net 集合比对。命中后：
      - 记录到 `graph.netTiming[netName]`（同时登记原始名与 `assign` 别名链根名）；
@@ -302,7 +302,7 @@ TimingDataset
   unit: "ns" | "ps"
   records: TimingPointRecord[]           # 扁平化总记录数组
   paths: TimingPathRecord[]              # 保留有序途经点的 STA 关键路径
-  scopes: Record<string, TimingPointRecord[]> # 按模块名分组的记录（无模块归入 "__default__"）
+  scopes: Record<string, TimingPointRecord[]> # 按模块名分组，无模块的键为空串，__default__ 是正常模块名
   recordCount: number                    # 有效时序点记录总数（供导入器与 CLI 校验）
   pathCount: number                      # 有效 STA 关键路径数量
   instanceCount: number                  # 涉及的独立对象/实例估算数（供状态栏摘要展示）

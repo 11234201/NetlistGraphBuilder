@@ -4,7 +4,7 @@ import { canZoomNetlistSelection, resolveFocusedRootContext, selectedCompareRoot
 import {
   normalizeFocusedRootNodeIds as normalizeFocusedSelectionRoots,
   resolveFocusedRootState,
-  addFocusedRootNodeId,
+  compareRootResult,
   resolveFocusedRootTarget,
   focusedNetRootId,
   focusedNetName,
@@ -61,7 +61,9 @@ export function createFocusedRootsController({ state, elements, services, readAn
     } else if (operation === "remove") {
       results.push(setCompareFocusedRootNodeIds(oppositeSide, currentRoots.filter((id) => id !== oppositeNode.id)));
     } else if (operation === "add") {
-      results.push(setCompareFocusedRootNodeIds(oppositeSide, addFocusedRootNodeId(currentRoots, oppositeNode.id), oppositeNode.id));
+      const action = resolveFocusedRootAction({ rootNodeIds: currentRoots }, { type: "add", nodeId: oppositeNode.id });
+      if (action.rejected) return compareRootResult(oppositeSide, action);
+      results.push(setCompareFocusedRootNodeIds(oppositeSide, action.rootNodeIds, action.activeRootNodeId));
     }
     return oppositeNode;
   }
@@ -112,9 +114,10 @@ export function createFocusedRootsController({ state, elements, services, readAn
     if (!nodeId || (type === "add" && roots.includes(nodeId)) || (type === "remove" && !roots.includes(nodeId))) return;
 
     const action = resolveFocusedRootAction({ rootNodeIds: roots, activeRootNodeId }, { type, nodeId });
-    if (action.rejected) return services.setStatus("Focused root limit reached");
+    if (action.rejected) return services.setStatus(compareRootResult(side, action).message);
     const results = [{ side, rootNodeIds: action.rootNodeIds, activeRootNodeId: action.activeRootNodeId }];
     const matched = node && syncCompareFocusedRootNode(side, nodeId, type === "set" ? "replace" : type, results);
+    if (matched?.rejected) return services.setStatus(matched.message);
     applyCompareFocusedEffects(side, results);
 
     const label = node ? node.label : `net ${net}`;
@@ -328,14 +331,19 @@ export function createFocusedRootsController({ state, elements, services, readAn
       fullGraph:state.compare.fullGraphs[side]},ids[0]) : activateSingleFocusedRoot(ids[0]);
     const roots = operation === "remove" ? old.filter(id => !ids.includes(id)) :
       [...new Set([...(operation === "add" ? old : []), ...ids])];
-    if (normalizeFocusedSelectionRoots(roots).length !== roots.length)
-      throw Object.assign(new Error("Focused root limit exceeded"), {code:"FOCUS_LIMIT"});
+    if (normalizeFocusedSelectionRoots(roots).length !== roots.length) {
+      const message = side ? compareRootResult(side, { rejected: true }).message : "Focused root limit exceeded";
+      throw Object.assign(new Error(message), {code:"FOCUS_LIMIT"});
+    }
     const active = operation === "remove" ? roots[0] : ids.at(-1);
     if (side) {
       const results = [setCompareFocusedRootNodeIds(side, roots, active)];
       if (operation === "replace") syncCompareFocusedRootNode(side, null, "clear", results);
-      for (const id of ids)
-        if (!focusedNetName(id)) syncCompareFocusedRootNode(side, id, operation === "remove" ? "remove" : "add", results);
+      for (const id of ids) {
+        if (focusedNetName(id)) continue;
+        const matched = syncCompareFocusedRootNode(side, id, operation === "remove" ? "remove" : "add", results);
+        if (matched?.rejected) throw Object.assign(new Error(matched.message), { code: "FOCUS_LIMIT" });
+      }
       return stageCompareRoots(state.compare, services, side, results, undefined, depths);
     }
     if (!roots.length) return runSingleFocusedCommand({type:"focus.clear"});

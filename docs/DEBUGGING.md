@@ -30,7 +30,7 @@
 
 ### 工作台浏览器回归
 
-运行 `npm run test:ux` 串行检查 20 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
+运行 `npm run test:ux` 串行检查 22 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
 
 AIG 运行 `npm run test:aig` 和 `npm run test:aig-ux`。专项浏览器套件支持 `import`、`paths`、`analysis`、`graphs`、`export` 分组，例如 `npm run test:aig-ux -- paths export`。清单在 `tools/aig_browser_suites.mjs`，沿用下文的独立日志与失败报告。核对命令回执时，设 `NGB_CHROME_BINARY` 为浏览器路径，`NGB_TEST_GROUPS=navigation` 后执行 `npm run test:remote-full`。
 
@@ -46,6 +46,8 @@ AIG 运行 `npm run test:aig` 和 `npm run test:aig-ux`。专项浏览器套件�
 | `compare_body_navigation`、`pin_hierarchy_jump` | 分侧钻取和历史、过期命令、服务器批次、父实例消歧 |
 | `golden_roundtrip`、`session_recovery`、`session_compare` | 下载原件回读、恢复身份、保存失败、时序来源及可选续接对比 |
 | `status_sources` | 窄屏结果、A/B 来源、键盘复制及特殊字符 |
+| `netlist_data_integrity` | 算子配置冲突、持久化、时序身份和多驱动端点 |
+| `log_feedback` | 筛选隐藏错误的定位与返回、跨模块解析告警、Copy 快照及 JSONL |
 
 复跑时可指定一个或多个套件，例如 `npm run test:ux -- continuous_search drawer_keyboard`。每次运行输出独立的 `dc_runs/ux-*` 目录。先看 `report.json` 的套件计数、阶段、耗时、退出码和日志路径，再看同名 `.log` 的原始堆栈与服务退出记录。失败另写 `failures.jsonl`。每个脚本独立计为一组，失败不阻止下一组执行。浏览器不可用、未完成、超时或清理失败均使命令返回非零。场景主体默认限时 120000 ms，可用正整数 `NGB_UX_TIMEOUT_MS` 调整。启动和清理有各自的超时。修改执行器时运行 `node --test tests/unit/ux_runner.test.js tests/unit/browser_test_session.test.js`。
 
@@ -96,6 +98,8 @@ npm run test:show-path-browser
 node tests/e2e/cross_hierarchy_path_e2e.mjs
 node tests/e2e/multibit_show_path_e2e.mjs
 ```
+
+**路径草稿被迟到的命令覆盖**时，先查 `src/application/path_draft_session.js` 的版本、报告身份、活动信号和侧别，再查 `src/app/show_path_lookup.js` 是否中止 Worker。用 `node --test tests/unit/path_draft_session.test.js tests/unit/show_path_reporting.test.js` 检查顺序，用 `npm run test:ux -- compare_body_navigation` 检查真实命令、STA 列表和批次传输。
 
 **计算期间拖动或缩放仍卡顿**时，使用 `node tests/e2e/workspace_transition_performance.mjs` 测量首次从 Focused 切换到 Whole。设置 `NGB_TRANSITION_ROOT` 可对照另一份检出目录。保持浏览器、布局器与样本一致，比较总阻塞时间、最长任务、帧间隔和输入延迟，同时核对旧图上的平移与缩放次数。分别检查 `postMessage`、首次读取回包及独立的结构化克隆测量，不能把等待布局的全部时间当成主线程阻塞。已挂载后的手势另跑 `npm run benchmark:frontend`。
 

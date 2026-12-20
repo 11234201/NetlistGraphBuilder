@@ -180,8 +180,21 @@ await runBrowserTest(async ({ browser, url }) => {
     buffer: Buffer.from("module appended(input x, output y); assign y=x; endmodule") });
   await page.locator("#statusBar").filter({ hasText: /Loaded .*3 module\(s\)/ }).waitFor();
   assert.equal(await mode.inputValue(), "bus");
-  await page.locator("#compareButton").evaluate((element) => element.click());
+  // With a third module in a separate file, re-enter the same pair explicitly.
+  await page.locator("#compareButton").click();
+  const picker = page.getByRole("dialog", { name: "Choose module B" });
+  await picker.waitFor();
+  const peer = picker.locator("select");
+  assert.equal(await peer.inputValue(), "");
+  assert.deepEqual(await peer.locator("option:not([disabled])").evaluateAll(rows => rows.map(row => row.value)),
+    ["peer", "appended"]);
+  await peer.selectOption("peer");
+  await picker.getByRole("button", { name: "Compare" }).click();
   await page.locator("#compareMount").waitFor();
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "top");
+  assert.equal(await page.locator("#rightModuleSelect").inputValue(), "peer");
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  await right.locator('[data-label="y_rep[0]"]').waitFor();
   await page.locator('#leftModuleSelect option[value="appended"]').waitFor({ state: "attached" });
   assert.equal(await mode.inputValue(), "bits");
 

@@ -2,6 +2,8 @@ import { formatMergedSourceLabel } from "../domains/netlist/design_merge.js";
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { sampleNetlist } from "./sampleNetlist.js";
+import { matchesArchivedOccurrence } from "./archived_occurrence.js";
+import { sameCompareTarget } from "./compare_pair_scope.js";
 
 export function isBuiltInSample(file) {
   return file?.name === "built-in sample" && file.text === sampleNetlist;
@@ -38,6 +40,26 @@ export function remapModule(modules, snapshot) {
   const declaration = snapshot.span && modules.find(item => matchesSource(item)
     && item.span?.line === snapshot.span.line && item.span?.column === snapshot.span.column);
   return declaration || modules.find(matchesSource) || modules.find(matchesName) || null;
+}
+
+// An append can disambiguate both the root and the destination module.
+// Revalidate the original instance chain against the new module library.
+export function remapComparePair(previous, design, compare, left, right, replacedSide) {
+  const resolve = (side, module) => {
+    if (!module) throw new Error("Choose two different modules to compare");
+    const context = compare.active && side !== replacedSide && compare.occurrenceContexts?.[side];
+    if (!context?.occurrencePath?.length) return { moduleName: module.name, rootModuleName: module.name, occurrencePath: [] };
+    const previousRoot = previous.modules.find(item => item.name === context.rootModuleName);
+    const root = remapModule(design.modules, snapshotModuleIdentity(previousRoot));
+    const target = { moduleName: module.name, rootModuleName: root?.name, occurrencePath: [...context.occurrencePath] };
+    if (!root || !matchesArchivedOccurrence(design, target, module.name)) {
+      throw new Error(`Compare ${side === "left" ? "A" : "B"} occurrence is unavailable after append`);
+    }
+    return target;
+  };
+  const pair = { left: resolve("left", left), right: resolve("right", right), retainWorkspace: compare.active && !replacedSide };
+  if (sameCompareTarget(pair.left, pair.right)) throw new Error("Compare requires two distinct targets");
+  return pair;
 }
 
 export function pickAddedCompareModule(addedModules, peerModule) {

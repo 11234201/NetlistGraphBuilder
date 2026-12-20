@@ -1,6 +1,7 @@
 import { getNodeInstance, prepareTimingPoint } from "./timing_names.js";
+import { timingOccurrenceLabel } from "./timing_occurrence_index.js";
 import { normalizeTimingDisplayPolicy, createPortTimingObject, annotateTimingBadges } from "./timing_badges.js";
-import { createModulePointMatcher, createHierarchyTimingContext, selectModuleRecords } from "./timing_scopes.js";
+import { createModulePointMatcher, createHierarchyTimingContext, selectModuleRecords, separateLegacyScopes } from "./timing_scopes.js";
 import {
   buildCellIndex,
   buildPortIndex,
@@ -37,7 +38,8 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   const hierarchyContext = createHierarchyTimingContext(graph, targetModuleName, options);
   const moduleMatcher = createModulePointMatcher(targetModuleName, hierarchyContext.moduleNames);
   if (!timing.records?.length) return graph;
-  const cellIndex = buildCellIndex(graph.nodes);
+  timing = separateLegacyScopes(timing);
+  const cellIndex = buildCellIndex(graph.nodes, hierarchyContext.moduleLibrary);
   // Diagnostics for rejected or excluded rows may also run outside the
   // matching loop. Retain just the current row, never the entire report.
   let currentPoint;
@@ -161,7 +163,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
     diagnostics.summarizeCells(graph.nodes);
     const occurrenceExamples = [];
     for (const key of matchedOccurrenceKeys) {
-      occurrenceExamples.push(timingNameSample(key));
+      occurrenceExamples.push(timingNameSample(timingOccurrenceLabel(key)));
       if (occurrenceExamples.length === TIMING_SAMPLE_LIMIT) break;
     }
     return {

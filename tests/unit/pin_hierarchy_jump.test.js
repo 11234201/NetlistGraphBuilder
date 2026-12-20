@@ -108,6 +108,46 @@ test("requires an explicit ambiguous parent and handles top, missing modules and
   assert.equal(resolveStepIntoPinTarget(templates, mid, "u_wide", "missing").reason, "unresolved-pin");
 });
 
+test("a pin and its body resolve the same parent before entering a reused definition", async () => {
+  for (const [count, truncated] of [[1, false], [2, false], [2, true]]) {
+    const filler = truncated ? "empty f0();" + Array.from({ length: 2000 }, (_, i) => "empty f_" + i + "();").join("") : "";
+    const text = `module top(input a); mid first(.a(a)); ${filler} ${count === 2 ? "mid last(.a(a));" : ""} endmodule
+      module mid(input a); leaf g(.a(a)); endmodule
+      module leaf(input a); endmodule module empty(); endmodule`;
+    const document = netlistFeature.importSource({ kind: "text", name: "test.v", text });
+    const graph = buildWorkspaceGraph(document.model.modules[1], { moduleLibrary: document.model.modules });
+    const context = { document, graph, moduleName: "mid" };
+    const opened = [], logs = [];
+    let cancel = true, asked = 0;
+    const navigate = createPinHierarchyNavigation({
+      readContext: () => context, setStatus: assert.fail, logProcess: (...args) => logs.push(args),
+      chooseOccurrence(rows, moduleName, limited) {
+        asked++;
+        assert.equal(moduleName, "mid");
+        assert.equal(limited, truncated);
+        return cancel ? null : rows.at(-1);
+      },
+      openTarget: target => opened.push(target)
+    });
+    for (const kind of ["pin", "module"]) {
+      const hit = { kind, nodeId: "cell:g", pinName: "a" };
+      if (count > 1) {
+        cancel = true;
+        await navigate(hit);
+        assert.equal(opened.length, 0);
+      }
+      cancel = false;
+      await navigate(hit);
+      const child = opened.pop();
+      assert.equal(child.rootModuleName, "top");
+      assert.deepEqual(child.occurrencePath, [count === 2 && !truncated ? "last" : "first", "g"]);
+      if (kind === "pin") assert.equal(child.portName, "a");
+    }
+    assert.equal(asked, count === 2 ? 4 : 0);
+    assert.deepEqual(logs, []);
+  }
+});
+
 test("step failure retains the original error and ignores an obsolete or cancelled request", async () => {
   const document = netlistFeature.importSource({ kind: "text", name: "test.v", text: source });
   const graph = { nodes: [{ id: "pin-source", ref: { instance: "u_sub#0", span: { line: 5, column: 3 } } }] };

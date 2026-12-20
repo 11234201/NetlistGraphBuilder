@@ -151,8 +151,9 @@ export function createWorkbenchContextController({ document, windowTarget, readC
   });
 }
 
-function refreshExportGuide({ compareActive, leftPath, rightPath, viewMode, pathEnabled }, get, text) {
-  get("searchFirstSvgHint").hidden = compareActive || viewMode !== "search-first" || pathEnabled || !get("exportSvgButton").disabled;
+function refreshExportGuide({ compareActive, leftPath, rightPath, graphId, svgExportHint }, get, text) {
+  get("searchFirstSvgHint").hidden = compareActive || !!graphId || !svgExportHint || !get("exportSvgButton").disabled;
+  if (svgExportHint) text("searchFirstSvgHint", svgExportHint);
   get("compareSvgGuide").hidden = !compareActive;
   text("exportSvgButton", compareActive ? "Export SVG (Single only)" : "Export SVG");
   if (!compareActive) return;

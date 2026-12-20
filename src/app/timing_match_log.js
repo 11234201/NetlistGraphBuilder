@@ -21,11 +21,13 @@ export function createTimingMatchReporter() {
       documentId: document?.documentId, documentRevision: document?.sourceRevision,
       moduleName: graph.moduleName, scopedRecordCount, excludedRecordCount: diagnostics.reportRecordCount - scopedRecordCount,
       matchedRecordCount, unmatchedRecordCount, candidateMatchedRecordCount: summary.candidateMatchedRecordCount,
-      ambiguousOccurrenceCount, occurrenceExamples, kindFallbacks: diagnostics.kindFallbacks, ...diagnostics
+      ambiguousOccurrenceCount, occurrenceExamples, kindFallbacks: diagnostics.kindFallbacks,
+      ...(diagnostics.undeclaredModulePinCount && { undeclaredModulePinCount: diagnostics.undeclaredModulePinCount }),
+      ...diagnostics
     };
     // Include the compatibility counts even on a fully identified document
     // without spending the log's field budget on empty sample lists.
-    if (details.kindFallbacks) {
+    if (details.kindFallbacks || details.undeclaredModulePinCount) {
       for (const key of ["unmatchedExamples", "ambiguousExamples", "excludedExamples", "cellsWithoutTiming"]) {
         if (details[key]?.length === 0) delete details[key];
       }

@@ -25,13 +25,62 @@ function control(value = "") {
 
 function setupLog(options = {}) {
   const elements = Object.fromEntries(["toggleButton", "count", "controls", "levelFilter", "phaseFilter", "autoScroll",
-    "copyButton", "exportButton", "clearButton", "list"].map((key) => [key, control()]));
+    "copyButton", "exportButton", "clearButton", "list", "hiddenError", "restoreFilters", "designWarnings"].map((key) => [key, control()]));
+  elements.list.querySelector = () => null;
   elements.list.hidden = true;
   const statuses = [];
   const controller = createProcessLogController({ elements, setStatus: (message) => statuses.push(message),
     copyText: async () => {}, downloadText() {}, ...options });
   return { elements, statuses, controller };
 }
+
+test("hidden errors preserve the filters until explicit reveal, with return and eviction", () => {
+  const { controller, elements:e } = setupLog({ capacity:2 });
+  e.phaseFilter.value = "layout";
+  e.levelFilter.value = "warning";
+  const sequence = controller.append("warning","parse","partial");
+  controller.designWarnings({ sequence, warningCount:2 });
+  assert.match(e.designWarnings.textContent, /2/);
+  const error = Error("broken");
+  controller.append("error","parse","broken", {error});
+  controller.append("error","parse","duplicate", {error}, {onlyIfUnreported:true});
+  assert.equal(e.hiddenError.hidden, false);
+  assert.equal(e.phaseFilter.value, "layout");
+  e.hiddenError.fire("click");
+  assert.equal(e.levelFilter.value, "error");
+  assert.equal(e.phaseFilter.value, "");
+  assert.equal(e.restoreFilters.hidden, false);
+  assert.match(e.list.innerHTML, /broken/);
+  e.restoreFilters.fire("click");
+  assert.deepEqual([e.phaseFilter.value, e.levelFilter.value], ["layout", "warning"]);
+  controller.append("error","runtime","second");
+  assert.equal(e.designWarnings.hidden, true);
+  controller.append("info","runtime","later");
+  controller.append("info","runtime","later");
+  assert.equal(e.hiddenError.hidden, true);
+  controller.append("error","runtime","another");
+  controller.clear();
+  assert.equal(e.hiddenError.hidden, true);
+  assert.equal(e.restoreFilters.hidden, true);
+});
+
+test("copy reports exactly the JSONL snapshot even if filters and contents change", async () => {
+  let done, lines;
+  const {controller, elements, statuses} = setupLog({ copyText(text) {
+    lines = text.split("\n").map(JSON.parse);
+    return new Promise(resolve => { done = resolve; });
+  } });
+  const first = controller.append("info","parse","one");
+  const second = controller.append("warning","parse","two");
+  const copying = controller.copy();
+  controller.append("info","parse","three");
+  elements.levelFilter.value = "error";
+  controller.clear();
+  done();
+  await copying;
+  assert.equal(statuses.at(-1), "Copied 2 log entry(s)");
+  assert.deepEqual(lines.map(e => e.sequence), [first, second]);
+});
 
 test("batch error navigation returns the owning sequence and never opens unrelated rows after eviction", () => {
   const { controller, elements, statuses } = setupLog({ capacity: 1 });

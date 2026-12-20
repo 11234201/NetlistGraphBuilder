@@ -36,6 +36,12 @@ function fixture() {
   return { state, graph, activity, services, controller, log, downloads, statuses, cancelled };
 }
 
+test("standalone overview SVG distinguishes glue from direct wires even when selected", () => {
+  const svg = createStandaloneSvg(renderSvgScene(scene()));
+  assert.match(svg, /\.edge\.overview-glue \.wire\s*\{\s*stroke-dasharray:\s*6 4;/);
+  assert.match(svg, /\.wire\.is-selected \{ stroke: var\(--selected\)/);
+});
+
 test("export uses bounded lazy reader batches and the clicked snapshot independently of foreground work", async () => {
   const { activity, state, controller, downloads, statuses, log } = fixture();
   const foreground = activity.begin({ operation: "switch" });

@@ -25,6 +25,19 @@ export function createNavigationCommands(services) {
   const layout = createLayoutCommands(services);
   const aigCommands = createRemoteAigNavigation(domainWorkbench);
   let searches = [];
+  function matchingHits(key, selectedSide) {
+    const matches = searches.filter(item => item.id === key || item.legacyId === key);
+    const preferred = matches.filter(item => !item.side || item.side === selectedSide);
+    return preferred.length ? preferred : matches;
+  }
+  function uniqueHit(key, selectedSide) {
+    if (typeof key !== "string") return key;
+    const matches = matchingHits(key, selectedSide);
+    if (matches.length > 1) throw invalid("AMBIGUOUS_OBJECT",
+      "Ambiguous search ID. Use a unique ID or the complete result from search find.",
+      { candidates: matches.map(item => item.id) });
+    return matches[0];
+  }
   function select(view,item,record = true) {
     if (!view.side) {
       if (!item.node) return a.setSelectedNet(item.name, record);
@@ -74,7 +87,7 @@ export function createNavigationCommands(services) {
     if (name === "search open" && view.compare && !side && !view.selectedSide) {
       // Search-first may not have a selectable object on either side. An ID
       // shared by both sides still needs an explicit hit or an active side.
-      const matches = typeof searchKey === "string" ? searches.filter(item => item.id === searchKey) : [searchKey];
+      const matches = typeof searchKey === "string" ? matchingHits(searchKey) : [searchKey];
       if (matches.length === 1) side = ({ A: "left", B: "right" })[matches[0]?.side];
       if (side) view = read(side);
     }
@@ -92,8 +105,7 @@ export function createNavigationCommands(services) {
     if (name === "search open") {
       const key = searchKey;
       const selectedSide = ({left:"A",right:"B"})[view.side];
-      const hit = typeof key === "string" ? searches.find(item => item.id === key && (!item.side || item.side === selectedSide)) ||
-        searches.find(item => item.id === key) : key;
+      const hit = uniqueHit(key, selectedSide);
       if (!hit?.id) throw invalid("OBJECT_NOT_FOUND","Pass a result from search find");
       checkScope(hit,view);
       // Compare search carries the applied pair and both occurrence identities.
@@ -108,10 +120,18 @@ export function createNavigationCommands(services) {
       if (view.compare && hit.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Search result belongs to another Compare module");
       if (view.compare) {
         if (hit.target.kind === "module") a.clearCompareSelection(view.side);
-        else if (hit.target.kind === "port" && !isSearchTargetPositioned(hit.target, view.graph) ||
+        else if (!isSearchTargetPositioned(hit.target, view.graph) ||
             hit.target.kind === "net" && isHiddenOutputRange(view.graph, hit.target.name) ||
             displayedPartialPort(view.graph, hit.objectRef)) {
+          // Use the same staged Focused candidate as the workbench. The UI
+          // also handles refusals via status text, which is not a receipt.
           await run(() => a.activateSearchResult({ ...hit, side: view.side }));
+          const applied = read(view.side);
+          const selected = currentSelection(applied);
+          if (!isSearchTargetPositioned(hit.target, applied.graph) ||
+              selected?.name !== hit.target.name || (hit.target.kind !== "port" && selected.kind !== hit.target.kind)) {
+            throw invalid("OBJECT_NOT_VISIBLE", "Search target is unavailable in the current Compare view");
+          }
         } else {
           const item = resolveNetlistObject(view,{kind:hit.target.kind,name:hit.target.name});
           select(view,item);
@@ -205,7 +225,7 @@ export function createNavigationCommands(services) {
           throw invalid("STALE_REFERENCE","Focused target belongs to another occurrence");
         const depths = parseFocusDepths(opts, view);
         const ids = args.map(value => {
-          const hit = searches.find(result => result.id === value);
+          const hit = uniqueHit(value, ({left:"A",right:"B"})[view.side]);
           const item = resolveNetlistObject(view,hit || value);
           if (item.node && item.node.kind !== "cell") throw invalid("INVALID_ROOT","Choose a cell or a net");
           if (["remove","activate"].includes(action) && !view.roots.includes(item.id)) throw invalid("ROOT_NOT_FOUND","Unknown Focused root");

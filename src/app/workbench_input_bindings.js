@@ -15,6 +15,13 @@ export function bindWorkbenchInput({ elements, document, windowTarget, importReq
     (readers[options.kind] || loadNetlistText)(text, options));
   const quickInput = createQuickInputController({elements:createQuickInputElements(elements,document.body),
     createNetlistImportBatch, parseJsonAttachmentFile,
+    readClipboardTarget() {
+      const domain = domainWorkbench.context();
+      const view = domain.sourceLabel ? domain : actions.providerPort.readView();
+      return { documentId: view.documentId, documentRevision: view.sourceRevision,
+        sessionId: view.sessionId, moduleName: view.moduleName || view.unitId, side: view.side,
+        rootModuleName: view.rootModuleName, occurrencePath: view.occurrencePath };
+    },
     revealFailures: actions.processLogController?.revealFailures,
     windowTarget,importRequests,getInputPriority:imports.priority,getLevelTarget:imports.levelTarget,readLevelFile:readAigLevelFile,loadText,setStatus,logProcess});
   const navigation = createRemoteNavigation({

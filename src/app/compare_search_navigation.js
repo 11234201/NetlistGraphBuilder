@@ -129,7 +129,7 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
         },
         onRejected() {
           settled = true; if (pending === controller) pending = null;
-          setStatus("Search target could not be added: Focused root limit reached");
+          setStatus(candidate.message);
         },
         onRendered() {
           if (!current()) return;

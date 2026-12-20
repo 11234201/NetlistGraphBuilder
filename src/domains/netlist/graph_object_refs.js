@@ -1,4 +1,4 @@
-import { graphNetEdges } from "../../analysis/inspector_graph_index.js";
+import { graphNetEdges, graphNodeIndex, incidentEdges, selectedAdapterEdges } from "../../analysis/inspector_graph_index.js";
 import { createObjectRef } from "../../contracts/object_ref.js";
 import { isImmutableSnapshot } from "../../foundation/immutable_snapshot.js";
 import { readSignalSelection } from "../../search/signal_reference.js";
@@ -60,7 +60,8 @@ export function findGraphNodeById(graph, id) {
   if (!graph || !id) return null;
   const mapped = Object.hasOwn(graph.busProjection?.displayNodeIds || {}, id)
     ? graph.busProjection.displayNodeIds[id] : id;
-  return graph.nodes.find(node => node.id === id || node.id === mapped) || null;
+  const byId = graphNodeIndex(graph);
+  return byId.get(id) || byId.get(mapped) || null;
 }
 
 export function findGraphNodeByName(graph, kind, name, occurrencePath) {
@@ -93,7 +94,7 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
   if (!ports.length) return {};
   const names = new Set(ports.map(port => port.pin));
   const edgeIds = [], adapters = new Set();
-  for (const edge of graph.edges) {
+  for (const edge of incidentEdges(graph, node.id)) {
     if ((edge.target === node.id && names.has(edge.targetPin)) ||
         (edge.source === node.id && names.has(edge.sourcePin))) {
       edgeIds.push(edge.id);
@@ -102,8 +103,8 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
   }
   if (adapters.size) {
     const seen = new Set(edgeIds);
-    for (const edge of graph.edges) {
-      if (!seen.has(edge.id) && adapters.has(edge.busAdapterNodeId)) edgeIds.push(edge.id);
+    for (const edge of selectedAdapterEdges(graph, adapters)) {
+      if (!seen.has(edge.id)) edgeIds.push(edge.id);
     }
   }
   return { terminalId, edgeIds, pinIds: [...new Set([terminalId, ...ports.map(port => port.terminalId ?? port.pin)])] };

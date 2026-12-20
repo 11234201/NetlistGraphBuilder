@@ -30,7 +30,9 @@ function validateGoldenIdentity(goldenIdentity, currentIdentity) {
   const goldenSource = goldenIdentity.sourceIdentity;
   const currentSource = currentIdentity.sourceIdentity;
   if (!sourceIdentitiesMatch(goldenSource, currentSource)) {
-    throw new Error("Golden belongs to another source");
+    throw Object.assign(new Error("Golden belongs to another source. Reopen the original design. For multiple files, keep the same names, contents and order."), {
+      code: "GOLDEN_SOURCE_MISMATCH"
+    });
   }
 }
 
@@ -48,7 +50,7 @@ export function applyLayoutGoldenState(state, imported, restoreNavigation = (val
     ...(display.faninDepth !== null ? { faninDepth: clamp(display.faninDepth, 0, 99) } : {}),
     ...(display.fanoutDepth !== null ? { fanoutDepth: clamp(display.fanoutDepth, 0, 99) } : {})
   };
-  if (viewMode === "whole" || viewMode === "search-first") {
+  if (viewMode !== "focused") {
     restoreNavigation({ ...viewState, ...query, viewMode, focusedRootNodeIds: [], focusedRootRefs: [], activeFocusedRootNodeId: null, coneRootNodeId: null });
   } else if (display.viewMode) {
     const roots = normalizeFocusedRootNodeIds(display.focusedRootNodeIds, display.coneRootNodeId);

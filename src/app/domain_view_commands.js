@@ -32,7 +32,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
       if (page?.window) {
         const rows = workspace ? aigSearchWindow(workspace.searchIndex, query)
           : designSearchWindow(index, query, netlistSearchGraph);
-        return { length: rows.length, at: i => describe(rows.at(i)), current: () => readWorkspace() === workspace,
+        return { ...rows, at: i => describe(rows.at(i)), current: () => readWorkspace() === workspace,
           context: workspace ? diagnostics?.context() : null };
       }
       // The command reader returns a bounded array, independently of the popup.

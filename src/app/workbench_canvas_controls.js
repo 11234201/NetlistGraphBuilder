@@ -2,6 +2,7 @@ import { createLayoutSpacingController } from "../ui/layout_spacing_controller.j
 import { createTimingDisplayController } from "../ui/timing_display_controller.js";
 import { createWheelGestureController } from "../ui/wheel_gesture_controller.js";
 import { createModuleHierarchyController } from "../ui/module_hierarchy_controller.js";
+import { findModuleOccurrences } from "../domains/netlist/module_hierarchy.js";
 
 import { createSchematicSelectionController } from "../ui/schematic_selection_controller.js";
 
@@ -10,6 +11,8 @@ export function createCanvasControls({ elements, readHierarchy, readHierarchyRev
   commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory, reportHierarchyFailure }) {
   const moduleHierarchyController = createModuleHierarchyController({
     container: elements.moduleHierarchyTree,
+    choiceHost: elements.moduleOccurrenceChoices,
+    getOccurrences: findModuleOccurrences,
     panel: elements.moduleHierarchyMenu,
     filterInput: elements.moduleHierarchyFilter,
     searchInput: elements.searchInput,

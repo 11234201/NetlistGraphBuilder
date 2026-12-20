@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isExpressionNode, expressionObjectId, expressionNodeToObjectRef, findExpressionNode,
   getExpressionSearchContribution, EXPRESSION_SEARCH_POLICY } from "../../src/domains/netlist/expression_objects.js";
-import { searchDesignIndex } from "../../src/search/designSearch.js";
+import { designSearchWindow, searchDesignIndex } from "../../src/search/designSearch.js";
+import { createWorkbenchSearchScope } from "../../src/app/workbench_search_scope.js";
 
 const context = { documentId: "d", unitId: "t" };
 const expression = (identity, source = {}, path) => ({ id: `cell:${identity}`, kind: "cell", label: "shown expression",
@@ -96,8 +97,23 @@ test("search text has a fixed budget and source occurrence never leaks between a
 
 test("an input beyond the expression source cap is rejected as a whole without selecting an arbitrary prefix", () => {
   const nodes = Array.from({ length: EXPRESSION_SEARCH_POLICY.maximumEntries + 1 }, (_, index) => expression(String(index)));
-  const result = getExpressionSearchContribution(graphFor(nodes), context);
+  const graph = graphFor(nodes);
+  const result = getExpressionSearchContribution(graph, context);
   assert.equal(result.partial, true);
   assert.deepEqual(result.entries, []);
   assert.equal(result.diagnostics[0].code, "expression.search-budget");
+  const logs = [];
+  const scope = createWorkbenchSearchScope({
+    readContext: () => ({ active: false, document: context, singleModuleName: "t", singleGraph: graph }),
+    logProcess: (...args) => logs.push(args)
+  });
+  const popup = scope.scopeSearchIndex([], { window: true });
+  for (const query of ["ADD", "unknown"]) {
+    const window = designSearchWindow(popup.readIndex(), query);
+    assert.equal(window.length, 0);
+    assert.equal(window.partial, true);
+    assert.match(window.status, /expression index limit reached \(20000\)/);
+  }
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][3].code, "expression.search-budget");
 });

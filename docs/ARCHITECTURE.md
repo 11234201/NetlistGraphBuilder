@@ -177,6 +177,8 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。Hub 保持旧布局 ID，另以驱动节点与布线组派生稳定 `ref.localId`，并继承来源 occurrence；ObjectRef 与 Compare 查询使用该身份区分同网多驱动，Single 从显示图投影选区。共享导航边界在投影消失时清除选区，避免布局 ID 被其它 hub 复用后误选。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
+- `src/persistence/session_view_storage.js` 为总长至少 65,536 个 UTF-16 码元的源码保留自包含 v2 存档。新源一次写入完整存档，后续同源视图仅写 `netlistGraphBuilder.session.view.v2`。两项以 `sessionBaseId` 关联，写入新源后即使未清理旧视图也不会跨版本组合。视图损坏时退回完整存档并记录 `session.view-invalid`。旧 v1/v2 和小网表沿用内联方式。确定超额后，仅当前文档修订暂停自动尝试，显式重试和离页保存仍可执行。
+- `src/app/netlist_startup.js` 区分首次打开示例与恢复本地源码。模块名失效时保留解析结果供用户重选，从干净的模块视图开始。恢复失败或拒绝恢复不会用示例覆盖原存档。
 - 网表 Session v2 的可选 `selectedObjectRef` 保存 Single 的逻辑选区。自动保存和离开页面共用快照入口。`session_view_restore.js` 在画布安装后校验来源指纹、文档、模块、实例路径和实际对象，再通过现有选区命令同步高亮和 Inspector。恢复沿用已有相机，不追加视图历史。失效引用记录 `session.selection-unavailable` 警告，其余内容继续恢复。
 - `src/app/session_compare_pair.js` 在普通本地 Compare 已提交时生成可选 `comparePair`（版本 1，仅来源指纹和两侧模块、根模块与规范路径）。恢复到 Single 后核对文档、指纹和两侧目标，仅向同一文档提供显式恢复入口。点击后复用 Compare 候选视图提交流程。失效配对记录 `session.compare-pair-unavailable`。Live、固定快照和已有 `comparePathView` 不走此分支。用户 Timing 报告不写入会话，内置示例使用用户报告时保存 `timingDisabled` 防止刷新后重新合成示例时序。
 - Golden 与会话共用 `src/app/archived_occurrence.js` 校验根模块和逐段规范实例路径，沿用层次解析的来源与深度规则，独立于导航树节点截断。Golden v5 显式标记 Search-first 时允许保存空几何。纯索引占位图不能单独导出 SVG。
@@ -298,7 +300,8 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **候选提交** [ViewTransition](../src/application/view_transition.js) 管理待提交操作。查询预演复用会话命令，不通知会话监听器。视图切换、模块导航、历史恢复和重计算设置在候选图与展示就绪后发布。安装前复核信号、会话修订和请求身份，取消或准备失败时丢弃候选。用户可继续操作已提交画布，历史指针在恢复成功后移动。
 - **解析与计算** Netlist 和 AIG 各有独立解析 Worker，处理 Verilog、Timing、Golden 或 DOT、BLIF、Level 输入，按需构建搜索索引。[工作区运行时](../src/domains/netlist/workspace_compute_runtime.js)为 Single、Compare A/B 分开复用 Worker。各自按文档和源修订复用 IR 与有界缓存，完成图提取、投影、测量、布局、路由与 Scene 数据编译。取消在途计算或发生错误会释放对应 Worker。主线程分批保护返回的快照，恢复 Scene 接口并负责 DOM 与交互。
 - **JSON 自动识别** 本地文件、服务器混合导入与全局粘贴共用 Netlist 解析 Worker。文件传 Blob，已解码的文本直接传字符串。依据完整根对象区分 Timing 和 Golden，单份替换复用归一化候选。Timing 数据保持只读，Golden 的位置和徽标保留可编辑性。多文件按项识别，依赖排序后逐项应用。粘贴识别有独立的取消信号，确认是附件前保留在途导入。新请求中止旧识别，过期结果不得提交。
-- **本地多文件导入** 同一批次逐份提交 Verilog。独立的[批次解析器](../src/domains/netlist/parse_runtime.js)只复用与上一请求同名、同内容、同媒体类型的连续前缀，向同一个 Worker 发送剩余来源。缓存保留原始解析结果，文件标记和重名消歧只改模块副本。每次仍为合并后的设计重新建索引。解析失败、取消或批次结束时释放缓存和 Worker。
+- **本地与服务器多文件导入** 同一批次逐份提交 Verilog。独立的[批次解析器](../src/domains/netlist/parse_runtime.js)只复用与上一请求同名、同内容、同媒体类型的连续前缀，向同一个 Worker 发送剩余来源。缓存保留原始解析结果，文件标记和重名消歧只改模块副本。每次仍为合并后的设计重新建索引。解析失败、取消或批次结束时释放缓存和 Worker。
+- **粘贴目标** 识别 JSON 时如果前景正忙，等前景结束后再显示可取消的识别任务，沿用原解析信号。提交前复核文档版本、视图、层次实例及侧别。已被取代的识别不再报告失败。
 - **工作区结果回传** [计算 Worker](../src/domains/netlist/workspace_compute_worker.js) 根据边和导线标识符的文本量选择整包或[分批传输](../src/foundation/worker_reply_chunks.js)。小结果遇到 `DataCloneError` 时也可转为分批。每个请求独立维护对象引用和字符串表，仅转移本次 Scene 独占的空间索引缓冲区。主线程按请求 ID 和序号逐批接收，处理完一批再索取下一批。完整重组后才保护快照并恢复 Scene，取消或失败时丢弃未完成的结果。
 - **已布线图重投影** Debug Adjust 和实时 Timing 会将已布线图从主线程发往计算 Worker，沿用相同的分批编码和逐批确认。发送前捕获可变的 Timing 徽标设置，主线程保留原图和缓冲区的所有权。Worker 在收齐请求后才执行操作，失败和取消都不会安装半成品。
 - **导出** [导出任务](../src/application/export_tasks.js)读取发起时的快照，按边和节点分批序列化 SVG。Process Log JSONL 按条目分批生成，Golden Worker 接收精简的图数据，诊断模式另计算布局质量。下载或交付响应前再检查活动是否有效。`cooperative_task.js` 在迭代步骤间检查取消，以 8 ms 为单批让出预算。
@@ -491,6 +494,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - Logic View（旧存档标识 `abc`）让输入输出自由就近分层，不固定输出行；通过独立 `AIG_ABC_GRAPHVIZ_POLICY` 将 Graphviz crossing-minimization multiplier 设为 0.25，约束深度重汇聚图的交叉优化成本；沿用 network-simplex 上限与 20 秒 Worker 超时。Standard 投影按规范化节点与输入槽编号生成 DOT，使几何与模型数组的排列顺序无关。
 
 ### Show Path 查询边界
+
+装配入口向面板注入[路径草稿会话](../src/application/path_draft_session.js)，统一维护侧别、已应用查询身份、草稿代次和端点解析请求。编辑、清空、切换工作区或取消均能中止待确认的解析。已经进入 Apply 的查询独立运行，期间的草稿编辑留给下一次提交。路径面板和远程命令共享这些检查，STA 路径行只随来源、单位或侧别更新。
 
 反馈可以使端点可达但距离未知。当前层结构反馈使用 `structural-cycle`，跨层已证明路径上的组合环使用 `combinational-cycle`。仅有环路时日志记为 `show-path.partial`，保留已证明的连接。实际命中绘制或搜索限额时仍记录具体限额原因。
 

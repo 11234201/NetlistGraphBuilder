@@ -785,6 +785,7 @@ body.is-dragging-files .drop-overlay {
 
 .module-occurrence-choices-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
@@ -794,8 +795,23 @@ body.is-dragging-files .drop-overlay {
 
 .module-occurrence-choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
   gap: 4px;
 }
+
+.occurrence-choice-dialog {
+  width: min(90vw, 460px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel);
+}
+
+.occurrence-choice-dialog .module-occurrence-choices-panel { margin: 0 0 12px; border: 0; }
+.module-occurrence-choices .module-occurrence-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .module-occurrence-choice {
   display: block;
@@ -2388,6 +2404,8 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .process-log-controls { flex: 0 0 auto; padding: 6px 12px; gap: 8px; }
 .process-log-controls .mini-button { height: 28px; font-size: 12px; }
 .process-log-controls label { white-space: nowrap; }
+#revealFilteredError, #showDesignWarnings { color: #944508; background: #fff3dc; border-radius: 4px; }
+#showDesignWarnings:disabled { display: none; }
 .process-log-list { max-height: none; min-height: 0; font-size: 11px; }
 #closeProcessLogButton { margin-left: auto; }
 .status-bar { grid-row: 7; gap: 12px; padding: 0 10px; background: #fff; font-size: 11px; border-color: var(--ui-border); overflow: hidden; }
@@ -2401,11 +2419,12 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .status-bar:has(#sessionSaveNotice:not([hidden])) { row-gap: 0; }
 #sessionSaveNotice { flex: 1 0 100%; min-width: 0; color: #92400e; background: #fffbeb; }
 #sessionSaveNotice button { color: inherit; text-decoration: underline; font-weight: 600; }
-#sessionSaveNotice, #sessionRecoveryDetails { overflow-wrap: anywhere; }
+#sessionSaveNotice, #sessionRecoveryDetails, #sessionSourceHint { overflow-wrap: anywhere; }
 .app-shell:has(#aigArchiveNotice:not([hidden])) { --status-row-height: minmax(24px, auto); }
 .status-bar:has(#aigArchiveNotice:not([hidden])) { flex-wrap: wrap; row-gap: 0; }
 #aigArchiveNotice { flex: 1 0 100%; min-width: 0; color: #92400e; background: #fffbeb; overflow-wrap: anywhere; }
 #aigArchiveNotice button { color: inherit; font-weight: 600; text-decoration: underline; }
+#sessionSourceModule { display: block; width: 100%; margin-top: 6px; }
 .live-provider-status { order: 1; flex: 1 0 100%; min-width: 0; padding-block: 4px; line-height: 18px; border-top: 1px solid var(--ui-border); }
 .live-provider-timing, .live-provider-error { color: #92400e; overflow-wrap: anywhere; }
 .provider-snapshot-panel { width: min(610px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); color: var(--text); box-shadow: 0 16px 60px #14233440; }

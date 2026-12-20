@@ -10,7 +10,7 @@ const PHASE_SET = new Set(PROCESS_LOG_PHASES);
 
 // An unavailable diagnostic sink must never replace an operation's result.
 export function writeProcessLogSafely(log, ...entry) {
-  try { log(...entry); } catch { /* Preserve the original operation. */ }
+  try { return log(...entry); } catch { /* Preserve the original operation. */ }
 }
 
 export function createProcessLog(options = {}) {

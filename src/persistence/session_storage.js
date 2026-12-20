@@ -1,4 +1,5 @@
-import { decodeSessionSnapshot, encodeSessionSnapshot } from "./session_codec.js";
+import { decodeSessionSnapshot } from "./session_codec.js";
+import { readSessionView, saveSessionView } from "./session_view_storage.js";
 
 export const SESSION_STATE_KEY = "netlistGraphBuilder.session.v2";
 export const LEGACY_SESSION_STATE_KEY = "netlistGraphBuilder.session.v1";
@@ -20,16 +21,18 @@ export function markSessionUnsaved(error, fileName, storage) {
 }
 
 export function loadSessionStateResult(storage) {
+  let encoded;
   try {
     const target = arguments.length > 0 ? storage : globalThis.sessionStorage;
     if (!target || typeof target.getItem !== "function") throw new Error("Session storage is unavailable");
-    const encoded = target.getItem(SESSION_STATE_KEY) || target.getItem(LEGACY_SESSION_STATE_KEY);
-    const value = encoded ? decodeSessionSnapshot(encoded) : null;
+    encoded = target.getItem(SESSION_STATE_KEY) || target.getItem(LEGACY_SESSION_STATE_KEY);
+    const { value, viewError } = encoded ? readSessionView(target, decodeSessionSnapshot(encoded)) : { value: null };
     const marker = target.getItem(UNSAVED_SESSION_KEY);
-    if (marker?.startsWith("!")) return { ok: true, value: null, previous: value, unsavedName: marker.slice(1) };
-    return { ok: true, value };
+    const result = marker?.startsWith("!") ? { ok: true, value: null, previous: value, unsavedName: marker.slice(1) }
+      : { ok: true, value };
+    return viewError ? { ...result, viewError } : result;
   } catch (error) {
-    return { ok: false, value: null, error };
+    return { ok: false, value: null, error, ...(encoded && { unreadable: true }) };
   }
 }
 
@@ -38,7 +41,7 @@ export function saveSessionStateResult(snapshot, storage) {
   try {
     target = arguments.length > 1 ? storage : globalThis.sessionStorage;
     if (!target || typeof target.setItem !== "function") throw new Error("Session storage is unavailable");
-    target.setItem(SESSION_STATE_KEY, encodeSessionSnapshot(snapshot));
+    saveSessionView(target, SESSION_STATE_KEY, snapshot);
     if (target.removeItem) target.removeItem(UNSAVED_SESSION_KEY);
     else if (target.getItem?.(UNSAVED_SESSION_KEY)?.startsWith("!")) target.setItem(UNSAVED_SESSION_KEY, "");
     return { ok: true };

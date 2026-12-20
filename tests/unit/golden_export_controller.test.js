@@ -35,6 +35,27 @@ for (const debug of [false, true]) test(`ordinary Golden never reads diagnostic 
   assert.equal(log.entries({ level: "error" }).length, 0);
 });
 
+test("empty modules refuse downloads and command captures without blocking indexed or report views", () => {
+  const { controller, state, statuses, downloads, log } = fixture(true);
+  state.graph.nodes = [];
+  state.graph.view = { mode: "whole" };
+  for (const attempt of [capture => controller.saveLayoutGolden(capture),
+    capture => controller.saveLayoutGolden(capture, { diagnostics: true }),
+    capture => controller.exportCurrentSvg(null, capture)]) {
+    attempt(false);
+    assert.match(statuses.at(-1), /no nodes/);
+    assert.throws(() => attempt(true), { code: "WORKSPACE_UNAVAILABLE", message: statuses.at(-1) });
+  }
+  assert.deepEqual(downloads, []);
+  assert.equal(log.size, 0);
+  state.graph.view.mode = state.viewMode = "search-first";
+  assert.doesNotThrow(() => getLayoutGoldenState(JSON.parse(controller.saveLayoutGolden(true).text)));
+  assert.throws(() => controller.exportCurrentSvg(null, true), /Search-first/);
+  state.graph.view.mode = state.viewMode = "whole";
+  state.graph.path = { nodeIds: new Set(), edgeIds: new Set() };
+  assert.ok(controller.saveLayoutGolden(true).text);
+});
+
 test("diagnostic export requires Debug and keeps capture separate from capability", () => {
   const { controller, downloads, log } = fixture();
   assert.throws(() => controller.saveLayoutGolden(true, { diagnostics: true }), { code: "DEBUG_REQUIRED" });

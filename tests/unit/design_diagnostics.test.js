@@ -41,6 +41,20 @@ test("warnings, errors and unclassified diagnostics stay visible ahead of bounde
   }
 });
 
+test("design warning feedback counts all affected modules once and links the bounded Log sample", () => {
+  const diagnostics = Array.from({ length:20 }, () => ({ code:"unterminated-module", severity:"warning" }));
+  const modules = diagnostics.map((d, i) => ({ name:"broken" + i, diagnostics:[d] }));
+  const summary = logDesignDiagnostics((level, phase, _, details) => {
+    assert.deepEqual([level, phase, details.documentRevision, details.compareSide], ["warning","parse",7,"left"]);
+    assert.equal(details.warningCount, 20);
+    assert.equal(details.diagnosticExamples.length, 8);
+    return 42;
+  }, { modules, diagnostics }, "all.v", 2, "left", true, {sourceRevision:7});
+  assert.equal(summary.sequence, 42);
+  assert.match(summary.summary, /20 parse warning/);
+  assert.equal(logDesignDiagnostics(() => 1, { modules:[], diagnostics:[{severity:"info"}] }).summary, "");
+});
+
 test("a drawn vector mux does not produce an unsupported-assign import warning", () => {
   const design = parseVerilog(`module mux(input [3:0] a,b,input s,output [3:0] y);
     assign y[3:0]=s?a[3:0]:b[3:0]; endmodule`);

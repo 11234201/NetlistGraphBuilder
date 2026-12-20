@@ -12,6 +12,7 @@ import { sourceIndex } from "../../src/domains/netlist/reconvergence_scope.js";
 import { createCellRecognitionReporter } from "../../src/app/cell_recognition_log.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
+import { createPathDraftSession } from "../../src/application/path_draft_session.js";
 
 const config = (gateKind, pins = {}) => parseCellConfig({ kind: "netlist-cell-config", version: 1,
   cells: { AND2_X1: { gateKind, displayName: "User title", pins } } });
@@ -182,7 +183,7 @@ test("an actual incomplete input produces a scoped partial warning in Show Path 
       state = { ...state, query, path: index.query(query) };
       return true;
     } };
-  const run = bindShowPath(panel, { read: () => state, subscribe() {},
+  const run = bindShowPath(panel, { createPathDraftSession, read: () => state, subscribe() {},
     log: (level, phase, message, details) => log.append({ level, phase, message, details }) });
   await run({ name: "path add", args: ["end", "output:z"], opts: {} });
   await run({ name: "path apply", args: [], opts: {} });

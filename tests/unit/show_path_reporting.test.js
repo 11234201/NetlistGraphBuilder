@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { pathBoundaryReportLines, SHOW_PATH_POLICY } from "../../src/contracts/show_path.js";
 import { createStandaloneSvg } from "../../src/render/svgExport.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
+import { createPathDraftSession } from "../../src/application/path_draft_session.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
+import { mergeTimingDatasets } from "../../src/timing/timingParser.js";
 
 const diagnostic = { code: "unverified-cell-pins", nodeId: "cell:U<1>", label: "U<1>.Z", cellType: "CUSTOM<2>",
   pin: "Z", source: "unknown", reason: "The input pin is unconnected." };
@@ -33,7 +35,8 @@ function controller(path, apply, services = {}) {
   panel.ownerDocument = { getElementById: get, addEventListener() {}, dispatchEvent() {},
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
-    resolveSelectedKey: services.readSelection, lookup: services.lookup, timingPaths: services.timingPaths, hierarchy: services.hierarchy,
+    resolveSelectedKey: services.readSelection, lookup: services.lookup, timingPaths: services.timingPaths,
+    timingUnit: services.timingUnit, hierarchy: services.hierarchy,
     locate: services.locate || (() => {}),
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([
@@ -46,7 +49,7 @@ function controller(path, apply, services = {}) {
       state = { ...state, query, graph: {}, path };
       return true;
     } };
-  const run = bindShowPath(panel, { read: () => state, subscribe: services.subscribe || (() => {}), activity: services.activity,
+  const run = bindShowPath(panel, { createPathDraftSession, read: () => state, subscribe: services.subscribe || (() => {}), activity: services.activity,
     copyText: services.copyText || (async () => {}),
     exportSvg: services.exportSvg || (async () => {}),
     log(level, phase, message, details) {
@@ -60,6 +63,7 @@ function controller(path, apply, services = {}) {
       return panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: action, index: String(index) } }) } });
     },
     replaceQuery(query) { state = { ...state, query }; },
+    replaceTiming({ paths, unit }) { state = { ...state, timingPaths: paths, timingUnit: unit }; },
     replacePath(nextPath) { state = { ...state, path: nextPath, graph: {}, query: { ...state.query, ends: ["output:z", "output:w"] } }; },
     replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {},
       diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
@@ -273,6 +277,53 @@ test("Show Path preserves a failed Worker's cause, activity ID and phase in JSON
   assert.ok(details.activityId);
   assert.equal(details.error.cause.message, "Worker source");
   assert.equal(details.side, "right");
+});
+
+test("Clear, typing or path cancel invalidates a pending endpoint command without logging a late reply", async () => {
+  for (const interrupt of ["clear", "input", "cancel"]) {
+    let finish, signal;
+    const f = controller(null, null, { lookup(query, options) {
+      if (query.kind !== "resolve") return [];
+      signal = options?.signal;
+      return new Promise(resolve => { finish = resolve; });
+    } });
+    const pending = f.run("path add", ["end", "output:z"]);
+    if (interrupt === "cancel") assert.deepEqual(await f.run("path cancel"), { cancelled:true });
+    else if (interrupt === "input") f.get("pathFind").dispatch("input", {});
+    else await f.click("clear");
+    finish(["output:z"]);
+    await assert.rejects(pending, { name:"AbortError" });
+    assert.ok(signal.aborted);
+    assert.deepEqual((await f.run("path draft")).ends, []);
+    assert.deepEqual(f.model.entries(), []);
+  }
+});
+
+test("STA rows identify each destination and refresh for changed reports and converted units", async () => {
+  const long = "nested/".repeat(64) + "y<0>";
+  const common = { id: "critical", label: 'Read "D"', starts: ["a"], ends: [long], slack: -30 };
+  const dataset = mergeTimingDatasets([
+    { records: [], unit: "ns", module: "left", paths: [{ ...common, slack: null }], fileName: "a.json" },
+    { records: [], unit: "ps", module: "right", paths: [common], fileName: "b&c.json" }
+  ]);
+  const f = controller(null, undefined, { timingPaths: dataset.paths, timingUnit: dataset.unit, hierarchy: {} });
+  await f.run("path open");
+  const list = f.get("pathTimingPaths");
+  const labels = [...list.innerHTML.matchAll(/aria-label="([^"]+)"/gu)].map(match => match[1]);
+  assert.equal(labels.length, 2);
+  assert.match(labels[0], /Read &quot;D&quot;.*left.*a\.json/);
+  assert.doesNotMatch(labels[0], /Slack/);
+  assert.match(labels[1], /right.*y&lt;0&gt;.*Slack -0\.03 ns.*b&amp;c\.json/);
+  assert.ok(labels[1].includes("nested/".repeat(64)));
+  assert.ok(labels[1].includes(dataset.paths[1].id));
+  f.replaceTiming({ paths: [common], unit: "ps" });
+  await f.run("path open");
+  assert.match(list.innerHTML, /Slack -30 ps/);
+  assert.doesNotMatch(list.innerHTML, /0\.03 ns|a\.json|y<0>/);
+  f.replaceTiming({ paths: [], unit: "ps" });
+  await f.run("path open");
+  assert.equal(list.hidden, true);
+  assert.equal(list.innerHTML, "");
 });
 
 test("a timing path can be cancelled during hierarchy endpoint lookup before layout starts", async () => {

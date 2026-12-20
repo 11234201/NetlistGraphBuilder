@@ -5,6 +5,7 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { netlistPathIndex } from "../../src/domains/netlist/show_path.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
+import { createPathDraftSession } from "../../src/application/path_draft_session.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
 const query = (starts = [], ends = ["output:z"]) => ({ enabled: true, starts, ends });
@@ -132,7 +133,7 @@ test("the actual cyclic query reports the same default and single-source levels 
       state = { ...state, query: value, path: index.query(value) };
       return true;
     } };
-  const run = bindShowPath(panel, { read: () => state, subscribe() {},
+  const run = bindShowPath(panel, { createPathDraftSession, read: () => state, subscribe() {},
     log: (level, phase, message, details) => log.append({ level, phase, message, details }) });
   const command = (name, args = []) => run({ name, args, opts: {} });
   await command("path add", ["end", "output:z"]);

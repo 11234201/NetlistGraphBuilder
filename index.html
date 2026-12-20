@@ -179,7 +179,7 @@
           <div class="panel-tabs" role="tablist" aria-label="Navigator pages"><button type="button" role="tab" id="hierarchyTab" aria-controls="hierarchyPanel" data-nav-tab="hierarchy" aria-selected="true">Hierarchy</button><button type="button" role="tab" id="designTab" aria-controls="designPanel" data-nav-tab="design" aria-selected="false">Design</button><button type="button" role="tab" id="analysisTab" aria-controls="netlistAnalysis" data-nav-tab="analysis" aria-selected="false">Analysis</button><button type="button" role="tab" id="pathTab" aria-controls="pathPanel" data-nav-tab="path" aria-selected="false">Path</button></div>
           <div id="hierarchyPanel" role="tabpanel" aria-labelledby="hierarchyTab" data-nav-panel="hierarchy">
             <details id="moduleHierarchyMenu" class="navigation-hierarchy" open><summary id="moduleHierarchySummary" title="Browse module hierarchy"><span id="moduleHierarchyCurrent">No module</span></summary>
-              <div class="hierarchy-content"><label class="module-hierarchy-filter-label" for="moduleHierarchyFilter">Find module or instance</label><input id="moduleHierarchyFilter" class="module-hierarchy-filter" type="search" placeholder="Module or instance…" autocomplete="off" aria-controls="moduleHierarchyTree"><div id="moduleHierarchyTree" class="module-hierarchy-body" aria-live="polite">No modules</div><div id="moduleOccurrenceChoices" class="module-occurrence-choices-host" aria-live="polite"></div></div>
+              <div class="hierarchy-content"><label class="module-hierarchy-filter-label" for="moduleHierarchyFilter">Find module or instance</label><input id="moduleHierarchyFilter" class="module-hierarchy-filter" type="search" placeholder="Module or instance…" autocomplete="off" aria-controls="moduleHierarchyTree moduleOccurrenceChoices"><div id="moduleHierarchyTree" class="module-hierarchy-body" aria-live="polite">No modules</div><div id="moduleOccurrenceChoices" class="module-occurrence-choices-host" aria-live="polite"></div></div>
             </details><p id="compareNavigationNote" class="help-text" hidden>Choose A and B above the canvas. Return to Single to browse the hierarchy.</p>
           </div>
           <section id="designPanel" role="tabpanel" aria-labelledby="designTab" data-nav-panel="design" class="panel-section" hidden><h2>Design summary</h2><dl id="designStats" class="stats-list"></dl><div id="moduleAttributes" class="module-attributes-section"></div></section>
@@ -253,12 +253,16 @@
       </section>
       <section id="diagnosticsDrawer" class="diagnostics-drawer" aria-label="Diagnostics" hidden><header class="panel-title"><h2>Diagnostics</h2><button id="closeDiagnosticsButton" class="square-button" type="button" aria-label="Close diagnostics">×</button></header><ul id="diagnosticsList" class="diagnostics-list"></ul></section>
       <section id="processLogDrawer" class="process-log-drawer" aria-label="Process Log">
-        <div id="processLogControls" class="process-log-controls" hidden><strong>Process Log</strong><label>Level <select id="processLogLevelFilter"><option value="">All</option><option value="debug">Debug</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></select></label><label>Phase <select id="processLogPhaseFilter"><option value="">All</option><option value="import">Import</option><option value="parse">Parse</option><option value="timing">Timing</option><option value="graph">Graph</option><option value="layout">Layout</option><option value="render">Render</option><option value="navigation">Navigation</option><option value="export">Export</option><option value="launcher">Launcher</option><option value="persistence">Persistence</option><option value="runtime">Runtime</option></select></label><label><input id="processLogAutoScroll" type="checkbox" checked>Auto-scroll</label><button id="copyProcessLogButton" class="mini-button" type="button">Copy</button><button id="exportProcessLogButton" class="mini-button" type="button">Export</button><button id="clearProcessLogButton" class="mini-button" type="button">Clear</button><button id="closeProcessLogButton" class="square-button" type="button" aria-label="Close process log">×</button></div>
+        <div id="processLogControls" class="process-log-controls" hidden><strong>Process Log</strong>
+          <button id="revealFilteredError" class="mini-button" type="button" hidden>Show new error hidden by filters</button>
+          <button id="restoreLogFilters" class="mini-button" type="button" hidden>Restore filters</button>
+          <label>Level <select id="processLogLevelFilter"><option value="">All</option><option value="debug">Debug</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></select></label><label>Phase <select id="processLogPhaseFilter"><option value="">All</option><option value="import">Import</option><option value="parse">Parse</option><option value="timing">Timing</option><option value="graph">Graph</option><option value="layout">Layout</option><option value="render">Render</option><option value="navigation">Navigation</option><option value="export">Export</option><option value="launcher">Launcher</option><option value="persistence">Persistence</option><option value="runtime">Runtime</option></select></label><label><input id="processLogAutoScroll" type="checkbox" checked>Auto-scroll</label><button id="copyProcessLogButton" class="mini-button" type="button">Copy</button><button id="exportProcessLogButton" class="mini-button" type="button">Export</button><button id="clearProcessLogButton" class="mini-button" type="button">Clear</button><button id="closeProcessLogButton" class="square-button" type="button" aria-label="Close process log">×</button></div>
         <ol id="processLogList" class="process-log-list" hidden></ol>
       </section>
       <footer class="status-bar">
         <span id="statusBar" role="status">Ready</span><span id="activityStatus" hidden></span><span id="providerStatus" class="context-note"></span>
         <button id="statusSourcesButton" type="button" aria-haspopup="dialog" aria-controls="statusSourcesDialog" title="Read and copy the complete status and current sources">Status &amp; sources</button>
+        <button id="showDesignWarnings" type="button" aria-controls="processLogDrawer" title="View parse warnings for all modules in Log" hidden></button>
         <button id="toggleDiagnosticsButton" type="button" aria-controls="diagnosticsDrawer" aria-expanded="false">Diagnostics <span id="diagnosticsCount">0</span></button>
         <button id="toggleProcessLogButton" type="button" aria-controls="processLogDrawer" aria-expanded="false">Log <span id="processLogCount">0</span></button>
         <div id="sessionSaveNotice" hidden><span role="status"></span> <button type="button">Retry save</button></div>
@@ -322,6 +326,20 @@
         <footer>
           <button class="dialog-button" value="empty">Start empty</button>
           <button class="dialog-button primary" value="previous">Restore older copy</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="sessionSourceRecovery" class="text-input-dialog help-dialog" aria-labelledby="sessionSourceTitle" aria-describedby="sessionSourceHint">
+      <form method="dialog" class="text-input-form">
+        <header><h2 id="sessionSourceTitle">Open a module from the saved source</h2></header>
+        <div class="help-content">
+          <p id="sessionSourceHint"></p>
+          <label>Module <select id="sessionSourceModule"></select></label>
+          <p>Opening a module starts a fresh view. Start empty to keep the saved copy until you open another design.</p>
+        </div>
+        <footer>
+          <button class="dialog-button" value="empty">Start empty</button>
+          <button class="dialog-button primary" value="open">Open module</button>
         </footer>
       </form>
     </dialog>

@@ -26,18 +26,3 @@ export function createCompareRemotePort({ state, elements, services, enterCompar
     })
   });
 }
-
-export function assignCompareModules({ options, elements, findModule, renderModuleOptions, applySelection, setStatus }) {
-  renderModuleOptions();
-  if (options.leftModuleName) elements.leftModuleSelect.value = options.leftModuleName;
-  if (options.rightModuleName) elements.rightModuleSelect.value = options.rightModuleName;
-  const left = findModule(elements.leftModuleSelect.value);
-  const right = findModule(elements.rightModuleSelect.value);
-  if (!left || !right || left === right) {
-    const error = new Error("Choose two different modules to compare");
-    setStatus(error.message);
-    options.onFailed?.(error);
-    return;
-  }
-  return applySelection(options);
-}

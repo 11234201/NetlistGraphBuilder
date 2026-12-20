@@ -135,7 +135,7 @@ test("export decoration preserves a lazy scene reader's original exception and c
 test("mapping export reader failure is logged once by the existing SVG export owner with its original cause",t=>{
   const {scene}=fixture(),error=new Error("Mapping scene reader failed",{cause:new Error("Mapping reader original cause")}),canvas={},log=createProcessLog(),failures=[],statuses=[];
   const release=registerViewportHost(canvas,{backend:"canvas",getSelection:()=>null,getMappingHighlights:()=>new Map([["cell:u0","restructured"]])});t.after(release);
-  const state={compare:{active:false},graph:{nodes:[],edges:[]},currentModule:{name:"source_top"},singleWorkspaceIdentity:"ready",
+  const state={compare:{active:false},graph:{nodes:[{id:"cell:u0"}],edges:[]},currentModule:{name:"source_top"},singleWorkspaceIdentity:"ready",
     scene:{...scene,readNodes(){throw error;}},viewMode:"whole",document:{documentId:"snapshot-left",sourceRevision:1}};
   const controller=createGoldenController({state,elements:{},exportScene:value=>withSchematicExportHighlights(value,canvas),services:{
     browserDownload:{text(){assert.fail("A failed export cannot download a success");}},setStatus:value=>statuses.push(value),
@@ -150,7 +150,7 @@ test("a Compare snapshot failure reports only the requested side and retains the
   const canvas = {}, failures = [], statuses = [];
   t.after(registerViewportHost(canvas, { backend: "canvas", getSelection: () => null,
     getCompareHighlights() { throw error; } }));
-  const graph = { moduleName: "peer", nodes: [], edges: [], view: { mode: "focused" }, layoutProvider: "test-provider" };
+  const graph = { moduleName: "peer", nodes: [{ id:"cell:u0" }], edges: [], view: { mode: "focused" }, layoutProvider: "test-provider" };
   const controller = createGoldenController({ elements: {},
     state: { compare: { active: true, workspaceIdentity: "ready", graphs: { right: graph }, scenes: { right: scene } } },
     readCompareSource: side => ({ document: { documentId: "source-" + side, sourceRevision: 7 } }),

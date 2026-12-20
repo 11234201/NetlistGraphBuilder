@@ -1,4 +1,5 @@
 import { SEARCH_FIRST_NODE_THRESHOLD } from "../domains/netlist/netlist_graph_projection.js";
+import { netlistExportHint } from "./netlist_export_policy.js";
 
 export function readWorkbenchViewportData({ side, compareActive, documentId, documentRevision, unitId }, readSession) {
   const context = { side, view: side ? "compare" : "single", documentId, documentRevision,
@@ -31,6 +32,7 @@ export function readWorkbenchViewContext(state, elements, domainWorkbench) {
       moduleLabel: elements.moduleHierarchyCurrent.textContent || state.currentModule?.displayName || "Workspace",
       sourceLabel: (!state.compare.active && state.currentModule?.sourceFile) || state.currentSourceLabel || "No design",
       viewMode: state.graph?.view?.mode || state.viewMode,
+      svgExportHint: netlistExportHint(state.graph, "svg"),
       leftModuleName: state.compare.leftModuleName, rightModuleName: state.compare.rightModuleName,
       pathEnabled: Boolean(state.graph?.path), leftPath: Boolean(state.compare.graphs.left?.path), rightPath: Boolean(state.compare.graphs.right?.path),
       leftMode: state.compare.graphs.left?.view?.mode, rightMode: state.compare.graphs.right?.view?.mode,

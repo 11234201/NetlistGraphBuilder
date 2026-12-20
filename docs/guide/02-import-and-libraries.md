@@ -226,6 +226,8 @@ ngb> job wait <request-id> --timeout 1200000
 
 JSON 可附带 `operatorProfiles`。可用 `namespaces` 指定算子类型前缀，用 `aliases` 声明精确类型别名，并用 `definitions` 提供已知端口角色及位宽约束。上游把 `LOGICAL_0` 和 `LOGICAL_1` 用作未声明常量时，可启用 `"operatorProfiles": { "logicalConstants": true }`。当前作用域中的同名声明或参数仍按 Verilog 解析。见 [算子 profile 契约](../design/multibit_netlist_design.md#6-算子语义契约)。
 
+导入按算子类型合并。已有同名算子时，确认后整组替换该类型的定义、属性和别名，避免混用两套接口。未涉及的类型全部保留。`logicalConstants` 与 `namespaces` 各为一项独立设置，值改变时需确认覆盖，命名空间列表整体替换，空列表也有意义。命令导入遇到冲突需要显式指定 `--on-conflict replace`。状态消息分别统计普通单元、算子类型和设置项，只有算子或设置时也可以导出、重置。
+
 ```json
 {
   "kind": "netlist-cell-config",

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
 import { importDesign, readFailureLog } from "./inspector_test_helpers.mjs";
@@ -159,6 +160,37 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   await page.keyboard.press("Alt+ArrowLeft");
   await waitContext("mid");
   await body.waitFor();
+  await pin(single, "g", "a").dblclick();
+  await chooser.getByText(/Other parent instances may exist/).waitFor();
+  await chooser.getByRole("button", { name: "Cancel" }).click();
+  await waitContext("mid");
+  await importDesign(page, "complete.v", `module mid(input a,output y); leaf g(.a(a),.y(y)); endmodule
+    module leaf(input a,output y); BUF w(.A(a),.Y(y)); endmodule
+    module top(input a,output y,z); mid first(.a(a),.y(y)); mid last(.a(a),.y(z)); endmodule`);
+  await page.locator("#statusBar").filter({ hasText: "Loaded complete.v" }).waitFor();
+  await page.locator("#timingInput").setInputFiles({ name: "occurrence.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ module: "top", points: {
+      "first/g/w/Y": { slack: -1 }, "last/g/w/Y": { slack: -9 }
+    } })) });
+  await page.locator("#statusBar").filter({ hasText: "Loaded timing occurrence.json" }).waitFor();
+  const chooseLast = async () => {
+    await pin(single, "g", "a").dblclick();
+    await chooser.getByRole("button", { name: "top / last" }).click();
+    await waitContext("leaf @ last / g");
+    await node(single, "cell:w").locator(".timing-badge").filter({ hasText: "-9.000" }).waitFor();
+  };
+  await chooseLast();
+  await page.locator("#fileMenu > summary").click();
+  const saved = page.waitForEvent("download");
+  await page.locator("#saveGoldenButton").click();
+  assert.deepEqual(JSON.parse(await readFile(await (await saved).path(), "utf8")).layoutOptions.display.occurrenceContext,
+    { rootModuleName: "top", occurrencePath: ["last", "g"] });
+  await page.keyboard.press("Alt+ArrowLeft");
+  await waitContext("mid");
+  await chooseLast();
+  await node(single, "input:a").locator(".node-shape").dblclick();
+  await waitContext("mid @ last");
+  await pin(single, "g", "a").waitFor();
   assert.deepEqual(errors, []);
   return { single: true, compare: true, history: true, warning: warning.code };
 }, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });

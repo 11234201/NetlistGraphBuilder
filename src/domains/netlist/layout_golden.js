@@ -325,7 +325,7 @@ function optionalBoolean(value) {
 }
 
 function normalizeViewMode(value) {
-  return ["whole", "focused", "search-first", "fanin", "fanout"].includes(value) ? value : null;
+  return ["whole", "focused", "search-first", "hierarchy-overview", "fanin", "fanout"].includes(value) ? value : null;
 }
 
 function cloneJsonRecord(value) {

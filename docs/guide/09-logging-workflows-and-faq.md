@@ -10,13 +10,14 @@
 
 底部状态栏右侧提供两个带计数的独立抽屉入口：
 
-- **`Diagnostics`**：展示当前设计解析、Liberty 语义冲突、AIG/BLIF 映射与布局降级等业务诊断列表。
+- **`Diagnostics`** 展示当前模块的解析结果、Liberty 语义冲突、AIG/BLIF 映射与布局降级等诊断。另有模块解析不完整时，点击状态栏的 `Parse warnings` 查看整个设计的告警计数与最多 8 条样本。
 - **`Log`（Process Log）**：按 11 个处理阶段（`Phase`）记录运行轨迹与结构化错误：
   `Import`、`Parse`、`Timing`、`Graph`、`Layout`、`Render`、`Navigation`、`Export`、`Launcher`、`Persistence`、`Runtime`。
 
 **面板控件与特性**：
 
-- 按 `Level`（`Debug` / `Info` / `Warning` / `Error`）和 `Phase` 筛选。`Auto-scroll` 自动跟随最新条目，`Copy` 复制当前结果，`Clear` 清空内存记录。
+- 按 `Level`（`Debug` / `Info` / `Warning` / `Error`）和 `Phase` 筛选。`Auto-scroll` 自动跟随最新条目，`Copy` 复制点击时的筛选结果，完成提示也按该次快照计数。`Clear` 清空内存记录。
+- 原有筛选隐藏了新错误时，用 `Show new error hidden by filters` 定位并展开详情，再用 `Restore filters` 返回。错误自动展开抽屉时保留当前输入焦点和筛选。
 - `Export` 将点击时符合筛选条件的记录导出为 `netlist-process-log.jsonl`。生成期间新增日志、改变筛选条件或清空列表都不会改变本次文件。可在导出活动条点击 `Cancel` 停止生成。
 - 关闭 `Auto-scroll` 后可展开一条记录，后续日志到达时继续阅读。切换筛选时仍匹配的记录保留展开状态。被过滤、清空或超出容量的记录不保留展开状态。
 - 用 `Enter` 或空格打开 `Log` 时，焦点进入 `Level` 筛选器。打开 `Diagnostics` 时，焦点进入关闭按钮。窄屏的 `Navigator` 和 `Inspector` 抽屉优先聚焦当前页签。可用 `Tab` 离开抽屉，后台错误自动展开日志时仍能继续输入。

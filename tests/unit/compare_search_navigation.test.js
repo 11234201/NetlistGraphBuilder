@@ -69,6 +69,21 @@ function fixture({ visible = true, syncRoots = false } = {}) {
   return { state, sessions, bridge, scope, calls, navigation, controller, history, entry, activate, complete };
 }
 
+test("Compare search identifies the full peer and preserves both sessions and history", () => {
+  const f = fixture({ syncRoots: true, visible: false });
+  for (let i = 0; i < 32; i++) {
+    f.bridge.dispatch("left", { type: "focus.add", objectRef: f.bridge.objectRef("left", "cell", "u" + i) });
+  }
+  f.history.commitViewHistory();
+  const before = f.state.viewHistory.entries.length;
+  f.activate(f.entry("right"));
+  assert.match(f.calls.status.at(-1), /Focused root limit reached on Compare A/);
+  assert.equal(f.bridge.readState("left").focusedRootRefs.length, 32);
+  assert.equal(f.bridge.readState("right").focusedRootRefs.length, 0);
+  assert.deepEqual(f.calls.builds, []);
+  assert.equal(f.state.viewHistory.entries.length, before);
+});
+
 test("Compare scope filters applied modules before the global result limit and preserves canonical refs", () => {
   const f = fixture();
   const module = name => ({ name, ports: [], nets: [], cells: [{ instance: "same", type: "BUF" }] });

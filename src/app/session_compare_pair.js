@@ -1,4 +1,5 @@
 import { matchesArchivedOccurrence } from "./archived_occurrence.js";
+import { sameCompareTarget } from "./compare_pair_scope.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // A resume offer belongs to the exact restored document. It survives another
@@ -42,7 +43,7 @@ export function createSessionComparePair({ readDocument, readFingerprint, readCo
         return Object.freeze({ moduleName, rootModuleName, occurrencePath: Object.freeze([...occurrencePath]) });
       };
       const pair = Object.freeze({ version, fingerprint, left: side(left), right: side(right) });
-      if (left.rootModuleName === right.rootModuleName && JSON.stringify(left.occurrencePath) === JSON.stringify(right.occurrencePath)) {
+      if (sameCompareTarget(left, right)) {
         throw new Error("Compare requires two distinct targets");
       }
       offers.set(document, pair);

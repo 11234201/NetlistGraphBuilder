@@ -1,6 +1,7 @@
 import { buildModuleFullGraph } from "./moduleWorkspace.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
+import { createPathDraftSession } from "../application/path_draft_session.js";
 import { createSavedPathValidator, netlistPathContext } from "./show_path_context.js";
 import { locateNetlistPathNode, navigateShowPathSearchResult, openPathObjectInModule } from "./show_path_navigation.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
@@ -86,6 +87,7 @@ export function createNavigationAssembly({ state, services, actions, getElements
   function bindPanels(elementTarget) {
     services.viewSessions.subscribe(searchListener);
     if (elementTarget.pathPanel) pathCommand = bindShowPath(elementTarget.pathPanel, {
+      createPathDraftSession,
       activity,
       copyText: (text) => copyBrowserText(text, elementTarget.pathPanel.ownerDocument.defaultView.navigator.clipboard),
       navigateResult: (result, preferred) => navigateShowPathSearchResult(result, preferred, {
@@ -107,7 +109,8 @@ export function createNavigationAssembly({ state, services, actions, getElements
         const source = readSource(side);
         const timing = timingForView(source, side ? state.compare.sideTiming[side] : state.timing, state.timing);
         return netlistPathContext({ document: source.document, design: { modules: source.modules }, session, side, graph, full,
-          occurrence: occurrence?.occurrencePath, rootModuleName: occurrence?.rootModuleName, timingPaths: timing?.paths,
+          occurrence: occurrence?.occurrencePath, rootModuleName: occurrence?.rootModuleName,
+          timingPaths: timing?.paths, timingUnit: timing?.unit,
           selectedKey: ref?.kind === "net" ? netPathKey(ref.localId) : ref?.kind === "cross-path" ? ref.localId :
             side ? ref && objectRefToNodeId(ref, full) : state.selectedNodeId,
           feature: services.netlistFeature, render: side ? services.renderCompareGraphs : services.renderCurrentModuleGraph,

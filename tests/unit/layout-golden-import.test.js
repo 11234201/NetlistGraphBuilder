@@ -10,6 +10,8 @@ import {
   parseLayoutGolden
 } from "../../src/domains/netlist/layout_golden.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { sourcePayloadForIdentity } from "../../src/app/design_source_identity.js";
+import { createSourceIdentity } from "../../src/persistence/source_identity.js";
 import { DEFAULT_MODULE_HIERARCHY_LIMITS } from "../../src/domains/netlist/module_hierarchy.js";
 import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 
@@ -181,17 +183,32 @@ test("Golden v3 restores current Focused modes and fingerprints source content",
   }), /another source/);
 });
 
-test("Search-first Golden display state restores without stale roots", () => {
+test("Golden tolerates renaming a single file but not re-identifying same-name modules across multiple files", () => {
+  const a = { name: "a.v", text: "module top; endmodule" };
+  const b = { name: "b.v", text: "module top(input a); endmodule" };
+  const renamed = { ...a, name: "c.v" };
+  const identity = (...files) => ({ sourceIdentity: createSourceIdentity(files[0].name,
+    sourcePayloadForIdentity(files, files[0].text)) });
+  const module = { name: "top" }, design = { modules: [module, { name: "top [b.v]", originalName: "top" }] };
+  const resolve = (saved, current) => resolveLayoutGoldenModule(design, { moduleName: "top", identity: saved }, current);
+  assert.equal(resolve(identity(a), identity(renamed)), module);
+  assert.equal(resolve(identity(a, b), identity(a, b)), module);
+  for (const current of [identity(renamed, b), identity(b, a), identity(a, { ...b, text: a.text })]) {
+    assert.throws(() => resolve(identity(a, b), current), { code: "GOLDEN_SOURCE_MISMATCH", message: /names, contents and order/ });
+  }
+});
+
+for (const viewMode of ["search-first", "hierarchy-overview"]) test(`${viewMode} Golden display state restores without stale roots`, () => {
   const imported = getLayoutGoldenState({
     kind: "netlist-layout-golden",
     version: 3,
     moduleName: "top",
     nodes: [{ id: "cell:u0", x: 1, y: 2 }],
-    layoutOptions: { display: { viewMode: "search-first", focusedRootNodeIds: ["cell:stale"] } }
+    layoutOptions: { display: { viewMode, focusedRootNodeIds: ["cell:stale"] } }
   });
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   applyLayoutGoldenState(state, imported);
-  assert.equal(state.viewMode, "search-first");
+  assert.equal(state.viewMode, viewMode);
   assert.deepEqual(state.focusedRootNodeIds, []);
 });
 

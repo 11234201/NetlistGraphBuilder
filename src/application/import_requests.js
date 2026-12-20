@@ -5,29 +5,41 @@ export function createImportRequests(activity) {
   let probe = null;
   return Object.freeze({
     // Unknown clipboard data must not cancel work until it is identified.
-    // When idle, expose a cancellable foreground task during identification.
+    // Keep the original Worker signal when an overlapping task frees the foreground.
     probeClipboard() {
       probe?.cancel();
       const busy = activity?.snapshot?.().foreground;
-      const task = busy ? null : activity?.begin({ operation: "import.clipboard", title: "Checking pasted JSON" });
-      const controller = task || new AbortController();
-      const unsubscribe = busy && activity.subscribe(({foreground}) => {
-        if (foreground && foreground.activityId !== busy.activityId) controller.abort();
-      });
+      const controller = new AbortController();
+      let task, unsubscribe;
+      function promote() {
+        unsubscribe?.();
+        task = activity?.begin({ operation: "import.clipboard", title: "Checking pasted JSON" });
+        if (!task) return;
+        const abort = () => controller.abort(task.signal.reason);
+        if (task.signal.aborted) abort();
+        else task.signal.addEventListener("abort", abort, { once: true });
+      }
       const handle = {
-        signal: controller.signal, update: task?.update, activityId: task?.activityId,
+        signal: controller.signal, update: progress => task?.update(progress),
+        get activityId() { return task?.activityId; },
+        isCurrent: () => probe === handle && !controller.signal.aborted,
         finish() {
           if (probe === handle) probe = null;
           unsubscribe?.();
           task?.finish();
         },
         cancel() {
-          if (task) task.cancel();
-          else controller.abort();
+          task?.cancel();
+          controller.abort();
           handle.finish();
         }
       };
       probe = handle;
+      if (!busy) promote();
+      else unsubscribe = activity.subscribe(({ foreground }) => {
+        if (!foreground) promote();
+        else if (foreground.activityId !== busy.activityId) handle.cancel();
+      });
       return handle;
     },
     begin(options) {

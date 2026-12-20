@@ -2,7 +2,7 @@ import { comparePathSnapshot, sessionTimingDisabled } from "./sessionState.js";
 import { createSessionComparePair } from "./session_compare_pair.js";
 import { restoreSessionSelection } from "./session_view_restore.js";
 import { canPersistCanvasView } from "../ui/canvas_gesture_lifecycle.js";
-import { showSessionSaveNotice } from "../ui/session_save_notice.js";
+import { chooseSessionModule, showSessionSaveNotice } from "../ui/session_save_notice.js";
 import { writeTimingLog } from "./timing_match_log.js";
 import { createProviderTimingCommands } from "./provider_timing_commands.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
@@ -11,6 +11,7 @@ import { createNavigationPort } from "./remote_navigation_port.js";
 import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
 import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { preparePairCandidate } from "./compare_view_candidate.js";
+import { remapComparePair } from "./design_source_identity.js";
 import { prepareCompareWorkspace, buildCompareSideWorkspace, assembleCompareWorkspace } from "./compareWorkspace.js";
 
 export function createIoAssembly({ state, services, actions, getElements, routeAction, activity, compute,
@@ -28,11 +29,17 @@ export function createIoAssembly({ state, services, actions, getElements, routeA
   };
   const capabilities = {
     "input": { validateSavedPath, activity, restoreComparePair: pair.restore,
+      showDesignWarnings: diagnostics => services.processLogController?.designWarnings?.(diagnostics),
+      chooseSessionModule: options => chooseSessionModule(getElements().status.ownerDocument, options),
       restoreSelection: (saved, graph) => restoreSessionSelection(saved, {
         graph, document: state.document, sourceIdentity: state.sourceIdentity, occurrence: state.occurrenceContext,
         setSelectedNode: actions.setSelectedNode, setSelectedNet: actions.setSelectedNet, logProcess: services.logProcess
       }),
-      readPair: (left, right) => preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace }),
+      readPair(left, right, design, compareSide) {
+        const mergedPair = remapComparePair(state.design, design, state.compare, left, right, compareSide);
+        const candidate = preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace, mergedPair });
+        return { ...candidate, retainWorkspace: mergedPair.retainWorkspace };
+      },
       compareSideActions: {
         setCompareSideTiming: (side, timing, label, opts) => actions.setCompareSideTiming(side, timing, label, opts),
         updateCompareSideTimingControls: () => actions.updateCompareSideTimingControls(),

@@ -16,7 +16,20 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     localStorage.setItem("netlistGraphBuilder.cellConfig.v1", '{"version":99}');
   });
   await page.goto(url);
-  await page.locator("#schematicMount svg").waitFor();
+  const recovery = page.getByRole("dialog", { name: "The saved session could not be read" });
+  await recovery.getByRole("button", { name: "Start empty" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#schematicMount svg").count(), 0);
+  const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2")));
+  assert.equal((await saved()).moduleName, "lost-module");
+  // A damaged archive stays in storage until a replacement is opened.
+  // Use a small design so preference changes write the full v2 entry.
+  await page.locator("#fileInput").setInputFiles({ name: "recovered.v", mimeType: "text/plain",
+    buffer: Buffer.from("module recovered(input a, output y); BUF restored(.A(a),.Z(y)); endmodule") });
+  await page.locator('#schematicMount svg [data-node-id="cell:restored"]').waitFor();
+  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2"))?.moduleName === "recovered");
+  const originalSession = await saved();
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
   assert.deepEqual(errors, []);
   const waitForLog = async (text) => {
     try {
@@ -71,14 +84,22 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await waitForLog("Session could not be saved");
+  const notice = page.locator("#sessionSaveNotice");
+  await notice.filter({ hasText: "recovered.v" }).waitFor();
+  assert.deepEqual(await saved(), originalSession);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("netlistGraphBuilder.session.unsaved")), "!recovered.v");
   await page.evaluate(() => {
     window.restoreTestStorage();
     delete window.restoreTestStorage;
-    const select = document.querySelector("#gateSymbolModeSelect");
-    select.value = select.value === "rectangle" ? "conventional" : "rectangle";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  await notice.getByRole("button", { name: "Retry save" }).click();
   await waitForLog("Session saving recovered");
+  await notice.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("netlistGraphBuilder.session.unsaved")), null);
+  const restoredSession = await saved();
+  assert.equal(restoredSession.source, originalSession.source);
+  assert.notEqual(restoredSession.presentationPolicy.gateSymbolMode, originalSession.presentationPolicy.gateSymbolMode);
+  assert.equal(restoredSession.presentationPolicy.gateSymbolMode, await page.locator("#gateSymbolModeSelect").inputValue());
   await page.evaluate(() => {
     const original = Storage.prototype.setItem;
     window.restoreTestStorage = () => { Storage.prototype.setItem = original; };
@@ -227,6 +248,10 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.doesNotMatch(text, /must-not-export/);
   const saveFailure = entries.find((entry) => entry.details?.operation === "save-session" && entry.level === "error");
   assert.match(saveFailure.details.error.stack, /injected storage failure/);
+  assert.equal(saveFailure.details.moduleName, "recovered");
+  assert.deepEqual(entries.filter(entry => entry.details?.operation === "save-session").map(entry =>
+    [entry.level, entry.details.documentRevision]), [["error", saveFailure.details.documentRevision],
+      ["info", saveFailure.details.documentRevision]]);
   for (const operation of ["load-session", "load-cell-config"]) {
     const entry = entries.find((entry) => entry.details?.operation === operation && entry.level === "error");
     assert.equal(entry.phase, "persistence");

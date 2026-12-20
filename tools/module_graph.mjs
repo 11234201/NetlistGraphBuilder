@@ -199,13 +199,17 @@ function appModuleRank(name) {
 
 function findWorkerRequests(ast) {
   const constructors = new WeakSet(), scriptCalls = new WeakSet(), indirectScripts = new WeakSet();
-  const GLOBAL_OBJECT = Symbol("global-object");
-  const SCRIPT_LOADER = Symbol("importScripts");
+  // A binding can hold different kinds of value on different branches.
+  // Union a fixed set of possibilities instead of enumerating control paths.
+  const ORDINARY = 1, FALSY = 2, NULLISH = 4, WORKER = 8, GLOBAL_OBJECT = 16, SCRIPT_LOADER = 32;
+  const UNKNOWN = ORDINARY | FALSY | NULLISH;
+  const TRUTHY = ORDINARY | WORKER | GLOBAL_OBJECT | SCRIPT_LOADER;
+  const values = new WeakMap();
   const root = {
     parent: null,
     functionScope: null,
     bindings: new Map([
-      ["Worker", true], ["SharedWorker", true],
+      ["Worker", WORKER], ["SharedWorker", WORKER],
       ["window", GLOBAL_OBJECT], ["globalThis", GLOBAL_OBJECT], ["self", GLOBAL_OBJECT],
       ["importScripts", SCRIPT_LOADER]
     ])
@@ -232,29 +236,45 @@ function findWorkerRequests(ast) {
     if (["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type)) {
       const functionScope = { parent: scope, functionScope: null, bindings: new Map() };
       functionScope.functionScope = functionScope;
-      if (node.type === "FunctionExpression" && node.id) declarePattern(node.id, functionScope, false);
-      node.params.forEach((parameter) => declarePattern(parameter, functionScope, false));
-      node.params.forEach((parameter) => assignPattern(parameter, functionScope, false, false));
+      if (node.type === "FunctionExpression" && node.id) declarePattern(node.id, functionScope, ORDINARY);
+      node.params.forEach((parameter) => declarePattern(parameter, functionScope, UNKNOWN));
+      node.params.forEach((parameter) => assignPattern(parameter, functionScope, UNKNOWN, false));
       collectVarDeclarations(node.body, functionScope);
       visit(node.body, functionScope, false);
       return;
     }
     if (node.type === "ImportDeclaration") {
-      node.specifiers.forEach((specifier) => declarePattern(specifier.local, scope, false));
+      node.specifiers.forEach((specifier) => declarePattern(specifier.local, scope, UNKNOWN));
       return;
     }
     if (node.type === "VariableDeclaration") {
       for (const declaration of node.declarations) {
         visit(declaration.init, scope, conditional);
         const declarationScope = node.kind === "var" ? scope.functionScope : scope;
-        assignPattern(declaration.id, declarationScope, bindingValue(declaration.init, scope), conditional, scope);
+        // A block-local declaration is definite within that block. Only var
+        // initialization can leave another value visible outside the branch.
+        assignPattern(declaration.id, declarationScope, bindingValue(declaration.init, scope), conditional && node.kind === "var", scope);
+      }
+      return;
+    }
+    if (node.type === "LogicalExpression" || node.type === "AssignmentExpression" && ["??=", "||=", "&&="].includes(node.operator)) {
+      visit(node.left, scope, conditional);
+      const value = logicalValue(node, scope, optional => {
+        visit(node.right, scope, conditional || optional);
+        return bindingValue(node.right, scope);
+      });
+      values.set(node, value);
+      if (node.type === "AssignmentExpression" && node.left.type === "Identifier") {
+        assignBinding(node.left.name, value, scope, conditional);
       }
       return;
     }
     if (node.type === "AssignmentExpression") {
       visit(node.right, scope, conditional);
       if (node.operator === "=" && ["Identifier", "ArrayPattern", "ObjectPattern"].includes(node.left.type)) {
-        assignPattern(node.left, scope, bindingValue(node.right, scope), conditional);
+        const value = bindingValue(node.right, scope);
+        values.set(node, value);
+        assignPattern(node.left, scope, value, conditional);
       } else visit(node.left, scope, conditional);
       return;
     }
@@ -272,14 +292,23 @@ function findWorkerRequests(ast) {
     }
     if (node.type === "ConditionalExpression") {
       visit(node.test, scope, conditional);
-      visit(node.consequent, scope, true);
-      visit(node.alternate, scope, true);
+      const test = bindingValue(node.test, scope);
+      let value = 0;
+      if (test & TRUTHY) {
+        visit(node.consequent, scope, conditional || Boolean(test & (FALSY | NULLISH)));
+        value |= bindingValue(node.consequent, scope);
+      }
+      if (test & (FALSY | NULLISH)) {
+        visit(node.alternate, scope, conditional || Boolean(test & TRUTHY));
+        value |= bindingValue(node.alternate, scope);
+      }
+      values.set(node, value);
       return;
     }
     if (node.type === "CatchClause") {
       const catchScope = { parent: scope, functionScope: scope.functionScope, bindings: new Map() };
-      declarePattern(node.param, catchScope, false);
-      assignPattern(node.param, catchScope, false, false);
+      declarePattern(node.param, catchScope, UNKNOWN);
+      assignPattern(node.param, catchScope, UNKNOWN, false);
       visit(node.body, catchScope, conditional);
       return;
     }
@@ -291,7 +320,12 @@ function findWorkerRequests(ast) {
     if (node.type === "CallExpression" && node.callee.computed && isGlobal(node.callee.object, scope) &&
         literalString(node.callee.property) === null) indirectScripts.add(node);
     if (resolvesScript(node, scope)) indirectScripts.add(node);
-    if (node.type === "NewExpression" && resolvesWorker(node.callee, scope)) constructors.add(node);
+    if (node.type === "NewExpression") {
+      visit(node.callee, scope, conditional);
+      if (bindingValue(node.callee, scope) & WORKER) constructors.add(node);
+      visit(node.arguments, scope, conditional);
+      return;
+    }
     for (const [key, value] of Object.entries(node)) {
       if (["type", "start", "end", "loc"].includes(key)) continue;
       if (!node.computed && ((node.type === "MemberExpression" && key === "property") ||
@@ -302,15 +336,29 @@ function findWorkerRequests(ast) {
   }
 
   function bindingValue(node, scope) {
-    if (isGlobal(node, scope)) return GLOBAL_OBJECT;
-    return resolvesWorker(node, scope);
+    if (!node) return NULLISH;
+    if (values.has(node)) return values.get(node);
+    if (node.type === "Identifier") {
+      const value = resolveBinding(node.name, scope);
+      return value === SCRIPT_LOADER ? ORDINARY : value;
+    }
+    if (node.type === "Literal") return node.value == null ? NULLISH : node.value ? ORDINARY : FALSY;
+    if (node.type === "UnaryExpression" && node.operator === "void") return NULLISH;
+    if (["ClassExpression", "FunctionExpression", "ArrowFunctionExpression", "ObjectExpression", "ArrayExpression"].includes(node.type))
+      return ORDINARY;
+    if (node.type === "MemberExpression") {
+      const key = node.computed ? literalString(node.property) : node.property?.name;
+      if (!["self", "window", "globalThis", "Worker", "SharedWorker"].includes(key)) return UNKNOWN;
+      const owner = bindingValue(node.object, scope);
+      if (!(owner & GLOBAL_OBJECT)) return UNKNOWN;
+      const member = ["Worker", "SharedWorker"].includes(key) ? WORKER : GLOBAL_OBJECT;
+      return owner === GLOBAL_OBJECT ? member : member | UNKNOWN;
+    }
+    return UNKNOWN;
   }
 
   function isGlobal(node, scope) {
-    if (node?.type === "Identifier") return resolveBinding(node.name, scope) === GLOBAL_OBJECT;
-    if (node?.type !== "MemberExpression") return false;
-    const key = node.computed ? literalString(node.property) : node.property?.name;
-    return ["self", "window", "globalThis"].includes(key) && isGlobal(node.object, scope);
+    return Boolean(bindingValue(node, scope) & GLOBAL_OBJECT);
   }
 
   function resolvesScript(node, scope) {
@@ -319,46 +367,40 @@ function findWorkerRequests(ast) {
     return (node.computed ? literalString(node.property) : node.property?.name) === "importScripts";
   }
 
-  function resolvesWorker(node, scope) {
-    if (node?.type === "Identifier") return resolveBinding(node.name, scope) === true;
-    if (node?.type === "ConditionalExpression") {
-      // Either reachable branch can start a Worker. Resolve nested aliases
-      // at the expression's lexical scope, including direct new (a ? B : C).
-      if (node.test.type === "Literal") return resolvesWorker(node.test.value ? node.consequent : node.alternate, scope);
-      return resolvesWorker(node.consequent, scope) || resolvesWorker(node.alternate, scope);
-    }
-    if (node?.type !== "MemberExpression" || !isGlobal(node.object, scope)) return false;
-    const property = node.computed ? literalString(node.property) : node.property?.name;
-    return ["Worker", "SharedWorker"].includes(property);
+  function logicalValue({ left, operator }, scope, readRight) {
+    const value = bindingValue(left, scope);
+    const whenRight = operator.startsWith("??") ? NULLISH : operator.startsWith("&&") ? TRUTHY : NULLISH | FALSY;
+    const retained = value & ~whenRight;
+    return value & whenRight ? retained | readRight(Boolean(retained)) : retained;
   }
 
   function resolveBinding(name, scope) {
     for (let current = scope; current; current = current.parent) {
       if (current.bindings.has(name)) return current.bindings.get(name);
     }
-    return false;
+    return UNKNOWN;
   }
 
   function assignBinding(name, value, scope, conditional = false) {
     for (let current = scope; current; current = current.parent) {
       if (current.bindings.has(name)) {
-        current.bindings.set(name, conditional ? current.bindings.get(name) === true || value === true : value);
+        current.bindings.set(name, conditional ? current.bindings.get(name) | value : value);
         return;
       }
     }
-    scope.bindings.set(name, conditional ? value === true : value);
+    scope.bindings.set(name, conditional ? UNKNOWN | value : value);
   }
 
   // Defaults and computed keys are executable expressions. A var declaration
   // binds in its function but evaluates them in the surrounding lexical scope.
   function assignPattern(pattern, scope, value, conditional, evaluation = scope) {
     if (!pattern) return;
-    const assign = (target, next = false) => assignPattern(target, scope, next, conditional, evaluation);
+    const assign = (target, next = UNKNOWN) => assignPattern(target, scope, next, conditional, evaluation);
     if (pattern.type === "Identifier") { assignBinding(pattern.name, value, scope, conditional); return; }
     if (pattern.type === "RestElement") { assign(pattern.argument); return; }
     if (pattern.type === "AssignmentPattern") {
       visit(pattern.right, evaluation, true);
-      assign(pattern.left, value || bindingValue(pattern.right, evaluation));
+      assign(pattern.left, value & NULLISH ? value | bindingValue(pattern.right, evaluation) : value);
       return;
     }
     if (pattern.type === "ArrayPattern") pattern.elements.forEach(item => assign(item));
@@ -366,8 +408,9 @@ function findWorkerRequests(ast) {
       if (property.type === "RestElement") { assign(property.argument); continue; }
       if (property.computed) visit(property.key, evaluation, conditional);
       const key = property.computed ? literalString(property.key) : property.key.name || property.key.value;
-      if (value === GLOBAL_OBJECT && key === "importScripts") indirectScripts.add(property);
-      assign(property.value, value === GLOBAL_OBJECT && ["Worker", "SharedWorker"].includes(key));
+      if ((value & GLOBAL_OBJECT) && key === "importScripts") indirectScripts.add(property);
+      const worker = (value & GLOBAL_OBJECT) && ["Worker", "SharedWorker"].includes(key);
+      assign(property.value, worker ? WORKER | (value === GLOBAL_OBJECT ? 0 : UNKNOWN) : UNKNOWN);
     }
     if (pattern.type === "MemberExpression") visit(pattern, evaluation, conditional);
   }
@@ -375,21 +418,21 @@ function findWorkerRequests(ast) {
   function declarePattern(pattern, scope, value) {
     if (!pattern) return;
     if (pattern.type === "Identifier") { scope.bindings.set(pattern.name, value); return; }
-    if (pattern.type === "RestElement") { declarePattern(pattern.argument, scope, false); return; }
-    if (pattern.type === "AssignmentPattern") { declarePattern(pattern.left, scope, false); return; }
-    if (pattern.type === "ArrayPattern") pattern.elements.forEach((item) => declarePattern(item, scope, false));
+    if (pattern.type === "RestElement") { declarePattern(pattern.argument, scope, UNKNOWN); return; }
+    if (pattern.type === "AssignmentPattern") { declarePattern(pattern.left, scope, UNKNOWN); return; }
+    if (pattern.type === "ArrayPattern") pattern.elements.forEach((item) => declarePattern(item, scope, UNKNOWN));
     if (pattern.type === "ObjectPattern") pattern.properties.forEach((property) =>
-      declarePattern(property.type === "RestElement" ? property.argument : property.value, scope, false));
+      declarePattern(property.type === "RestElement" ? property.argument : property.value, scope, UNKNOWN));
   }
 
   function predeclareStatements(statements, scope) {
     for (const statement of statements || []) {
       if (statement.type === "ImportDeclaration") {
-        statement.specifiers.forEach((specifier) => declarePattern(specifier.local, scope, false));
+        statement.specifiers.forEach((specifier) => declarePattern(specifier.local, scope, UNKNOWN));
       } else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") {
-        declarePattern(statement.id, scope, false);
+        declarePattern(statement.id, scope, ORDINARY);
       } else if (statement.type === "VariableDeclaration" && statement.kind !== "var") {
-        statement.declarations.forEach((declaration) => declarePattern(declaration.id, scope, false));
+        statement.declarations.forEach((declaration) => declarePattern(declaration.id, scope, UNKNOWN));
       }
     }
   }
@@ -399,7 +442,7 @@ function findWorkerRequests(ast) {
     if (Array.isArray(node)) { node.forEach((item) => collectVarDeclarations(item, functionScope)); return; }
     if (["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type)) return;
     if (node.type === "VariableDeclaration" && node.kind === "var") {
-      node.declarations.forEach((declaration) => declarePattern(declaration.id, functionScope, false));
+      node.declarations.forEach((declaration) => declarePattern(declaration.id, functionScope, UNKNOWN));
     }
     for (const [key, value] of Object.entries(node)) {
       if (["type", "start", "end", "loc"].includes(key)) continue;

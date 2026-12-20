@@ -3,7 +3,8 @@ import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_fea
 import { resolveStepIntoPinTarget, resolveStepOutPortTarget } from "../domains/netlist/pin_hierarchy_jump.js";
 import { errorMessage } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
-import { resolveChildOccurrence } from "./moduleNavigation.js";
+import { resolveChildOccurrence, resolveParentOccurrence } from "./moduleNavigation.js";
+import { hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
 
 export function createPinHierarchyNavigation({ readContext, chooseOccurrence, openTarget, setStatus, logProcess }) {
   let latestRequest = 0;
@@ -23,7 +24,7 @@ export function createPinHierarchyNavigation({ readContext, chooseOccurrence, op
         view: hit.side ? "compare" : "single", sessionId: context.sessionId,
         sessionRevision: context.sessionRevision, span: node.ref?.span,
         documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
-        moduleName: context.moduleName, occurrencePath: context.occurrencePath || [],
+        moduleName: context.moduleName, rootModuleName: context.rootModuleName, occurrencePath: context.occurrencePath || [],
         ...(hit.kind === "module" ? { nodeId: node.id, targetModuleName: node.referencedModuleName } :
           { pinName: hit.pinName || hit.portName }),
         outcome: "previous-workspace-retained", ...(reason && { reason }), ...(error && { error })
@@ -32,15 +33,18 @@ export function createPinHierarchyNavigation({ readContext, chooseOccurrence, op
     try {
       const templates = hit.kind !== "module" && readNetlistConnectivityTemplates(context.document, context.connectivityOptions);
       let target;
-      if (hit.kind === "module") {
-        target = resolveChildOccurrence(context, node);
-        if (target.reason === "ambiguous-parent") {
-          const occurrence = await chooseOccurrence(target.occurrences, context.moduleName, target.truncated);
+      if (hit.kind === "module" || hit.kind === "pin") {
+        // Resolve the parent before looking up the effective formal pin. In
+        // particular, separate occurrences can have different parameters.
+        let resolution = hit.kind === "module" || hasHierarchyImplementation(node)
+          ? resolveParentOccurrence(context) : { ok: true, parent: context };
+        if (resolution.reason === "ambiguous-parent") {
+          const occurrence = await chooseOccurrence(resolution.occurrences, context.moduleName, resolution.truncated);
           if (!occurrence || !isCurrent()) return;
-          target = resolveChildOccurrence({ ...context, ...occurrence }, node);
+          resolution = { ok: true, parent: occurrence };
         }
-      } else if (hit.kind === "pin") {
-        target = resolveStepIntoPinTarget(templates, context, node.ref.instance, hit.pinName, hit.terminalId);
+        target = !resolution.ok ? resolution : hit.kind === "module" ? resolveChildOccurrence(context, node, resolution)
+          : resolveStepIntoPinTarget(templates, resolution.parent, node.ref.instance, hit.pinName, hit.terminalId);
       } else {
         const roots = context.occurrencePath?.length ? [] : buildModuleHierarchy(context.document.model);
         target = resolveStepOutPortTarget(templates, roots, context, hit.portName, hit.portNet);

@@ -98,6 +98,23 @@ test("cancelled Cell Config reset and conflicting import do not write or log err
   assert.equal(log.size, 0);
 });
 
+test("Golden preflight preserves a graph reader failure before serialization", () => {
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  const { log, services } = logging();
+  const failure = new Error("graph read failed", { cause:new Error("unavailable nodes") });
+  state.currentModule = { name:"top" };
+  state.singleWorkspaceIdentity = {};
+  state.graph = { get nodes() { throw failure; } };
+  const controller = createGoldenController({ state, elements:{}, services });
+  controller.saveLayoutGolden();
+  assert.throws(() => controller.saveLayoutGolden(true), error => error === failure);
+  const [entry] = log.entries();
+  assert.equal(log.size, 1);
+  assert.equal(entry.details.operation, "export-golden");
+  assert.equal(entry.details.error.stack, failure.stack);
+  assert.equal(JSON.parse(log.toJsonLines()).details.error.cause.message, "unavailable nodes");
+});
+
 test("remote SVG capture preserves the serializer cause for the command diagnostic", () => {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   const {log,services} = logging();
@@ -105,7 +122,7 @@ test("remote SVG capture preserves the serializer cause for the command diagnost
   assert.throws(() => controller.exportCurrentSvg(null,true),{code:"WORKSPACE_UNAVAILABLE"});
   state.currentModule = {name:"top"};
   state.singleWorkspaceIdentity = {};
-  state.graph = {nodes:[],edges:[]};
+  state.graph = { nodes: [{ id: "cell:u" }], edges: [] };
   const failure = new Error("scene read failed",{cause:new Error("original cause")});
   Object.defineProperty(state,"scene",{get() { throw failure; }});
   assert.throws(() => controller.exportCurrentSvg(null,true),error => error === failure);
@@ -118,7 +135,8 @@ for (const operation of ["export-svg", "export-golden", "export-cell-config"]) {
       const state = createAppState(DEFAULT_LAYOUT_POLICY);
       state.currentModule = { name: "top", displayName: "top" };
       state.singleWorkspaceIdentity = {};
-      state.graph = { nodes: [], edges: [], moduleName: "top", width: 0, height: 0 };
+      const node = { id: "cell:u", x: 0, y: 0, width: 80, height: 60 };
+      state.graph = { nodes: [node], edges: [], moduleName: "top", width: 80, height: 60 };
       state.autoGraph = state.graph;
       state.scene = { kind: "svg-scene.v1", bounds: { width: 0, height: 0 }, edgeCount: 0, nodeCount: 0,
         readEdges: () => [], readNodes: () => [] };
@@ -127,7 +145,8 @@ for (const operation of ["export-svg", "export-golden", "export-cell-config"]) {
       if (stage === "serialize") {
         state.scene = null;
         state.cellConfig = { kind: "invalid" };
-        if (operation === "export-golden") Object.defineProperty(state.graph, "nodes", { get() { throw failure; } });
+        // Leave the empty-view preflight intact and fail inside the serializer.
+        if (operation === "export-golden") Object.defineProperty(node, "x", { get() { throw failure; } });
       }
       const { log, statuses, services } = logging();
       const download = () => { downloads++; throw failure; };
@@ -144,7 +163,7 @@ for (const operation of ["export-svg", "export-golden", "export-cell-config"]) {
       assert.equal(entry.details.operation, operation);
       assert.ok(entry.details.fileName);
       assert.ok(entry.details.error.stack);
-      if (stage === "download") assert.equal(entry.details.error.stack, failure.stack);
+      if (stage === "download" || operation === "export-golden") assert.equal(entry.details.error.stack, failure.stack);
       assert.equal(statuses.length, 1);
       assert.match(statuses[0], /export failed/);
     });

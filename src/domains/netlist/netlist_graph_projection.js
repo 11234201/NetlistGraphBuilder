@@ -223,5 +223,8 @@ export function applyWorkspaceGraphTransforms(graph, options = {}) {
   if (!options.preserveLegacyProjection) result = projectAliasRoutingIdentity(result, options.fullGraph || graph);
   if (!options.preserveLegacyProjection) result = projectConstantDrivers(result);
   if (options.useFanoutHubs !== false) result = simplifyFanoutWithHubs(result);
+  else if (result.diagnostics?.some(item => item.code === "net-multiple-drivers")) {
+    result = simplifyFanoutWithHubs(result, { enabled: false });
+  }
   return result;
 }

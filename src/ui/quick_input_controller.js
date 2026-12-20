@@ -7,7 +7,7 @@ import { captureDialogFocus } from "./dialog_focus.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
 export function createQuickInputController({ elements, windowTarget, loadText, setStatus, logProcess, revealFailures, createNetlistImportBatch, parseJsonAttachmentFile,
-  importRequests, getInputPriority = getQuickInputPriority, getLevelTarget, readLevelFile, schedule = defaultSchedule }) {
+  importRequests, readClipboardTarget, getInputPriority = getQuickInputPriority, getLevelTarget, readLevelFile, schedule = defaultSchedule }) {
   const reportFailure = (error, message, context = {}) => {
     if (readErrorField(error, "name") === "AbortError") return;
     let sequence;
@@ -471,16 +471,26 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     if (parseJsonAttachmentFile && text.trimStart().startsWith("{")) {
       event.preventDefault();
       const probe = importRequests.probeClipboard();
+      let target;
+      const fail = (error, phase) => reportFailure(error, `Paste failed: ${errorMessage(error)}`, {
+        ...target, operation: "paste-json", activityId: probe.activityId, phase, recovery: "retained-previous-view"
+      });
       try {
-        ({ kind, prepared: preparedAttachment } = await parseJsonAttachmentFile({ text }, {
-          clipboard: true, signal: probe.signal, onProgress: probe.update
-        }));
-        if (probe.signal.aborted || modalOpen() || kind === "unrelated") return;
+        target = readClipboardTarget?.();
+        let failure;
+        try {
+          ({ kind, prepared: preparedAttachment } = await parseJsonAttachmentFile({ text }, {
+            clipboard: true, signal: probe.signal, onProgress: probe.update
+          }));
+        } catch (error) { failure = { error }; }
+        if (!probe.isCurrent() || modalOpen() || kind === "unrelated") return;
+        if (JSON.stringify(target) !== JSON.stringify(readClipboardTarget?.())) return;
+        if (failure) {
+          fail(failure.error, failure.error?.workerPhase || "parse");
+          return;
+        }
       } catch (error) {
-        if (!probe.signal.aborted) reportFailure(error, `Paste failed: ${errorMessage(error)}`, {
-          operation: "paste-json", activityId: probe.activityId, phase: error?.workerPhase || "parse",
-          recovery: "retained-previous-view"
-        });
+        if (probe.isCurrent()) fail(error, "target");
         return;
       } finally { probe.finish(); }
     } else {

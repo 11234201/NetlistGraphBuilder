@@ -9,6 +9,16 @@ export function formatOccurrencePath(segments) {
   return segments.map((name) => name.replaceAll("/", "\\/")).join("/");
 }
 
+export function timingOccurrenceKey(root, segments) {
+  return JSON.stringify([root, segments]);
+}
+
+export function timingOccurrenceLabel(key) {
+  const [root, segments] = JSON.parse(key);
+  const path = formatOccurrencePath(segments);
+  return root.includes("::") || path.includes("::") || root.endsWith(":") || path.startsWith(":") ? key : root + "::" + path;
+}
+
 export function segmentsEqual(left, right) {
   if (left.length !== right.length) return false;
   for (let index = 0; index < left.length; index += 1) {
@@ -27,8 +37,10 @@ export function indexModuleHierarchy(moduleLibrary, moduleNames) {
     moduleByName.set(mod.name, mod);
     if (mod.sourceFile) {
       const rawName = mod.originalName || mod.name;
-      sameSourceMap.set(`${mod.sourceFile}::${rawName}`, mod);
-      sameSourceMap.set(`${mod.sourceFile}::${mod.name}`, mod);
+      if (!sameSourceMap.has(mod.sourceFile)) sameSourceMap.set(mod.sourceFile, new Map());
+      const local = sameSourceMap.get(mod.sourceFile);
+      local.set(rawName, mod);
+      local.set(mod.name, mod);
     }
     const originalName = normalizeHierarchicalName(mod.originalName || mod.name);
     if (!originalModules.has(originalName)) originalModules.set(originalName, []);
@@ -38,7 +50,7 @@ export function indexModuleHierarchy(moduleLibrary, moduleNames) {
   const resolveChild = (typeName, ownerMod) => {
     if (!typeName) return null;
     if (ownerMod?.sourceFile) {
-      const local = sameSourceMap.get(`${ownerMod.sourceFile}::${typeName}`);
+      const local = sameSourceMap.get(ownerMod.sourceFile)?.get(typeName);
       if (local) return local;
     }
     const direct = moduleByName.get(typeName);
@@ -54,13 +66,15 @@ export function indexModuleHierarchy(moduleLibrary, moduleNames) {
   for (const mod of modules) {
     const children = new Map();
     const slashPrefixes = new Set();
-    instancesByModule.set(mod, { children, slashPrefixes });
+    const references = [];
+    instancesByModule.set(mod, { children, slashPrefixes, references });
     for (const cell of mod.cells || []) {
       const child = resolveChild(cell.type, mod);
       if (child) {
         instantiated.add(child.name);
         const instance = normalizeOccurrenceInstance(cell.instance || cell.instanceDisplayName);
         children.set(instance, child);
+        references.push({ instance, child });
         for (let i = instance.indexOf("/"); i >= 0; i = instance.indexOf("/", i + 1)) {
           slashPrefixes.add(instance.slice(0, i));
         }
@@ -92,7 +106,7 @@ export function traceExplicitOccurrences(roots, context, hierarchyIndex) {
       startByModule.set(owner, offset);
     }
     return [{ rootMod, rootModuleName, pathSegments: segments, startByModule, providerPath: true,
-      key: rootMod.name + "::" + formatOccurrencePath(segments) }];
+      key: timingOccurrenceKey(rootMod.name, segments) }];
   }
   const trace = allowLabels => roots.map((root) => {
     const traced = traceOccurrence(root, segments, hierarchyIndex, context.currentMod, allowLabels);
@@ -163,7 +177,7 @@ function traceOccurrence(rootMod, segments, hierarchyIndex, targetModule, allowL
     pathSegments.push(instance);
   }
   const rootModuleName = normalizeHierarchicalName(rootMod.originalName || rootMod.name);
-  return { rootMod, rootModuleName, pathSegments, key: `${rootMod.name}::${formatOccurrencePath(pathSegments)}`, startByModule };
+  return { rootMod, rootModuleName, pathSegments, key: timingOccurrenceKey(rootMod.name, pathSegments), startByModule };
 }
 
 export function findOccurrencePathsToModule(startModules, hierarchyIndex, context, scopeModules, diagnostics) {
@@ -203,12 +217,16 @@ function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModu
       return;
     }
     visits += 1;
-    for (const cell of mod.cells || []) {
-      const inst = normalizeOccurrenceInstance(cell.instance || cell.instanceDisplayName);
+    // For a known target only resolved module instances can match. Keep the
+    // original order and multiplicity, even if the child-name map has ties.
+    // Unloaded targets still need the legacy unresolved-type lookup.
+    const references = hasCurrentMod ? hierarchyIndex.instancesByModule.get(mod).references : mod.cells || [];
+    for (const entry of references) {
+      const inst = hasCurrentMod ? entry.instance : normalizeOccurrenceInstance(entry.instance || entry.instanceDisplayName);
       if (!inst) continue;
       const nextPath = [...pathSegments, inst];
-      const childMod = hierarchyIndex.resolveChild(cell.type, mod);
-      if (matchesCurrentModule(cell.type, childMod)) {
+      const childMod = hasCurrentMod ? entry.child : hierarchyIndex.resolveChild(entry.type, mod);
+      if (matchesCurrentModule(hasCurrentMod ? null : entry.type, childMod)) {
         paths.push({
           rootMod,
           rootModuleName: normalizeHierarchicalName(rootMod.originalName || rootMod.name),

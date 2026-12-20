@@ -110,6 +110,15 @@ async function clipboard({ page, mount }) {
   await page.waitForFunction(() => window.pendingPaste);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.pendingPaste === null);
+  const pending = page.waitForEvent("console", event => event.text() === "pending JSON read");
+  await page.locator("#fileInput").setInputFiles(file("pending.json", "invalid"));
+  await pending;
+  await paste(timing);
+  await page.waitForFunction(() => window.pendingPaste);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Cancel.*Checking pasted JSON/i }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.pendingPaste === null);
   await page.evaluate(() => { window.Worker = Object.getPrototypeOf(window.Worker); });
   await paste('{"points":\n}');
   const {visible:[failure], entries} = await readFailureLog(page, "error", "paste-json.failed", 1);

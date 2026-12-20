@@ -1,7 +1,7 @@
 import { normalizeShowPath, PATH_LEVELS_UNAVAILABLE, pathDrawingLimitedOnly, requirePathLevels, SHOW_PATH_POLICY } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
 import { hasPathDraftChanges } from "./show_path_report.js";
-import { formatToolbarSummary, formatPathDraft } from "./show_path_draft.js";
+import { formatToolbarSummary, formatPathDraft, renderTimingPaths } from "./show_path_draft.js";
 import { createPathReportView } from "./show_path_report_view.js";
 import { resolvePathEndpoint, resolveTimingPath } from "../search/path_endpoint_search.js";
 import { createPathSearch } from "./show_path_search.js";
@@ -9,7 +9,7 @@ import { createQueryList } from "./query_list.js";
 import { beginPathRequest, createPathDistanceQuery } from "./show_path_activity.js";
 import { parseNavigationList } from "../contracts/remote_navigation.js";
 
-export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult, activity }) {
+export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult, activity, createPathDraftSession }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
   const navigator = panel.closest?.("#navigatorPanel");
   const editorHidden = () => panel.hidden || navigator?.hidden || navigator?.inert;
@@ -24,16 +24,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   const toggle = panel.querySelector('[data-path-action="toggle"]');
   const clearButton = panel.querySelector('[data-path-action="clear"]');
   const cancelButton = panel.querySelector('[data-path-action="cancel"]');
-  const queryKeys = new WeakMap();
-  function queryKey(query) {
-    if (!query) return "null";
-    // Normalized session queries are immutable. Also support editable query objects from adapters.
-    if (!Object.isFrozen(query) || !Object.isFrozen(query.starts) || !Object.isFrozen(query.ends) ||
-        !Object.isFrozen(query.through)) return JSON.stringify(query);
-    if (!queryKeys.has(query)) queryKeys.set(query, JSON.stringify(query));
-    return queryKeys.get(query);
-  }
-  let current, scope, saved, draft, explicitSide, pending, sourceLevels;
+  const drafts = createPathDraftSession(context, activity);
+  let current, explicitSide, pending, sourceLevels, timingRows;
   let page = 0, section = "starts", frame = null, lastGraph, selection;
   const sideDrafts = new Map();
   const distances = createPathDistanceQuery();
@@ -52,7 +44,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function isCurrentReport(owner, active = context()) {
     return Boolean(owner && owner.scope === active?.scope && owner.path === active?.path && owner.graph === active?.graph);
   }
-  function reportFailure(error, operation, owner = current, ownerDraft = draft, reportRevision = dialogRevision) {
+  function reportFailure(error, operation, owner = current, ownerDraft = drafts.value, reportRevision = dialogRevision) {
     const reportAction = reportActions.has(operation.slice("show-path.".length)) || operation.startsWith("show-path.report-");
     const query = reportAction ? owner?.query : ownerDraft;
     const details = { ...owner?.diagnostic, ...error?.pathContext, operation, code: error?.code || operation + ".failed", error,
@@ -96,16 +88,15 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     await owner.locate(row.displayId);
     if (isCurrentReport(owner) && revision === dialogRevision) closeReport();
   }
-  function sync(force = false) {
+  function sync(force = false, committed = false) {
     current = context();
-    const key = queryKey(current?.query);
-    const changed = scope !== current?.scope, changedQuery = saved !== key;
+    const { changed, changedQuery } = drafts.sync(current, pending, committed);
     const graphChanged = lastGraph !== current?.graph;
     const selected = (explicitSide ? read() : current)?.selectedKey;
     if (pathSelection.hidden !== !selected) pathSelection.hidden = !selected;
     selection = selected;
     const enabled = Boolean(current?.query?.enabled);
-    if (changed || changedQuery || activeSide !== current?.side) {
+    if (changed || changedQuery) {
       panel.toggleAttribute("data-enabled", enabled);
       if (showPathButton) {
         showPathButton.toggleAttribute("data-enabled", enabled);
@@ -120,20 +111,10 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     if (sidePicker.hidden !== !current?.side) sidePicker.hidden = !current?.side;
     if (!current?.side) explicitSide = undefined;
     else if (sidePicker.value !== current.side) sidePicker.value = current.side;
-    if (changed || changedQuery) {
-      if (changed && activeSide) sideDrafts.set(activeSide, { scope, saved, draft });
-      scope = current?.scope; saved = key;
-      activeSide = current?.side;
-      if (!activeSide) sideDrafts.clear();
-      const cached = changed && sideDrafts.get(activeSide);
-      const editedDuringApply = !changed && pending && saved === pending.queryKey && (pending.draft !== draft || pending.keepDraft);
-      if (!editedDuringApply) draft = cached?.scope === scope && cached?.saved === saved ? cached.draft
-        : { ...current?.query, starts: [...(current?.query?.starts || [])], ends: [...(current?.query?.ends || [])] };
-      if (changed) {
-        closeReport(false);
-        section = "starts";
-        pending?.controller.abort(); pending = null; search.value = ""; message.textContent = "";
-      }
+    if (changed) {
+      closeReport(false);
+      section = "starts";
+      pending?.controller.abort(); pending = null; search.value = ""; message.textContent = "";
     }
     if (changed || changedQuery || lastPath !== current?.path) {
       distances.cancel();
@@ -142,7 +123,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     }
     lastGraph = current?.graph;
     if (changed || graphChanged || editorHidden()) lookup.clear();
-    if ((editorHidden() && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force)) return;
+    if ((editorHidden() && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force || timingChanged())) return;
     pathScope.textContent = current?.label || "Open a design";
     try { candidates(); drawDraft(); drawReport(); }
     catch (error) { reportFailure(error, "show-path.inspect"); }
@@ -170,7 +151,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       return `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(detail)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`;
     }
   });
-  const lookup = createPathSearch({ context, getDraft: () => draft, fail: candidateFailure, display,
+  const lookup = createPathSearch({ context, getDraft: () => drafts.value, fail: candidateFailure, display,
     redraw() {
       drawDraft();
       if (labelError && message.textContent === labelError) message.textContent = "";
@@ -204,18 +185,24 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   host.addEventListener("click", event => {
     if (event.target.closest("[data-query-resume]")) candidateList.resume();
   });
+  function timingChanged() {
+    return timingRows?.paths !== current?.timingPaths || timingRows?.scope !== current?.scope ||
+      timingRows?.unit !== current?.timingUnit || timingRows?.side !== current?.side;
+  }
+  function drawTimingPaths() {
+    if (!timingPathList || !timingChanged()) return;
+    const paths = current?.timingPaths;
+    const open = timingPathList.querySelector("details")?.open;
+    timingPathList.hidden = !current?.hierarchy || !paths?.length;
+    timingPathList.innerHTML = timingPathList.hidden ? "" : renderTimingPaths(paths, current.timingUnit, open);
+    timingRows = { paths, scope: current?.scope, side: current?.side, unit: current?.timingUnit };
+  }
   function drawDraft() {
+    const draft = drafts.value;
     lookup.prepareLabels(current, draft);
     if (acrossHierarchy) acrossHierarchy.checked = Boolean(draft?.acrossHierarchy);
     if (acrossHierarchy) pathHierarchyOption.hidden = !current?.hierarchy;
-    const timingPaths = current?.timingPaths || [];
-    if (timingPathList) timingPathList.hidden = !current?.hierarchy || !timingPaths.length;
-    if (timingPathList && !timingPathList.hidden) {
-      const open = timingPathList.querySelector("details")?.open;
-      timingPathList.innerHTML = `<details${open ? " open" : ""}><summary>STA critical paths</summary>` +
-      timingPaths.map((path, i) => `<div class="path-row"><span>${escapeHtml(path.label || path.id)}${Number.isFinite(path.slack) ?
-        " · Slack " + escapeHtml(path.slack) : ""}</span>${button("Open path schematic", "timing-path", i)}</div>`).join("") + "</details>";
-    }
+    drawTimingPaths();
     draftHost.innerHTML = formatPathDraft(draft, key => lookup.label(key), current?.endpointId);
     const dirty = hasPathDraftChanges(draft, current?.query);
     const status = pathDraftStatus;
@@ -227,7 +214,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     clearButton.hidden = !current?.query && !draft?.starts.length && !draft?.ends.length;
     toggle.hidden = !current?.query;
     toggle.textContent = current?.query?.enabled ? "Turn off" : "Turn on";
-    cancelButton.hidden = !pending;
+    cancelButton.hidden = !pending && !drafts.resolving;
   }
   function drawReport() {
     const path = current?.path;
@@ -240,11 +227,15 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     catch (error) { closeReport(false); throw error; }
     page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
   }
-  function editDraft(next) { draft = next; message.textContent = ""; drawDraft(); }
+  function editDraft(next) {
+    navigation++;
+    drafts.edit(next);
+    message.textContent = ""; drawDraft();
+  }
   function draftForScope(enabled, preservePathMetadata = true) {
     requireValue(!enabled || current?.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
-    const { acrossHierarchy: priorMode, rootModuleName, through, ...local } = draft;
-    return enabled ? { ...(preservePathMetadata ? draft : local), acrossHierarchy: true } : local;
+    const { acrossHierarchy: priorMode, rootModuleName, through, ...local } = drafts.value;
+    return enabled ? { ...(preservePathMetadata ? drafts.value : local), acrossHierarchy: true } : local;
   }
   function setAcrossHierarchy(enabled) {
     const scoped = draftForScope(enabled);
@@ -255,17 +246,22 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     candidates(true);
   }
   function add(key, side) {
+    const draft = drafts.value;
     if (!current || !key || !current.lookup && !(draft.acrossHierarchy && current.hierarchy?.label(key, draft.rootModuleName)) &&
         !current.index().endpoints.has(key)) return;
-    const keys = [...new Set([...draft[side], key])];
-    normalizeShowPath({ ...draft, [side]: keys });
-    openPanel(false); editDraft({ ...draft, [side]: keys });
+    openPanel(false);
+    navigation++;
+    drafts.change(side, [key]);
+    message.textContent = ""; drawDraft();
   }
   async function commit(action, fromCommand = false, acrossHierarchy, timingPath, replacement) {
     const owner = current;
     if (!owner) return;
+    drafts.cancel();
+    navigation++;
+    const draft = drafts.value;
     if (action === "clear" && !owner.query && !pending) {
-      draft = { starts: [], ends: [] }; message.textContent = "";
+      drafts.edit({ starts: [], ends: [] }); message.textContent = "";
       candidates(true);
       drawDraft();
       return;
@@ -275,7 +271,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       { ...owner.query, enabled: !owner.query.enabled } : { ...applyDraft, enabled: true });
     pending?.controller.abort();
     const request = { controller: beginPathRequest(activity, owner, candidate, action), scope: owner.scope, draft, candidate, action,
-      queryKey: queryKey(candidate), keepDraft: action === "toggle" };
+      queryKey: drafts.queryKey(candidate), keepDraft: action === "toggle" };
     const { signal } = request.controller;
     pending = request;
     const cancelled = () => {
@@ -291,11 +287,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (timingPath) {
         const query = owner.lookup ? await owner.lookup({ kind: "timing", path: timingPath }, { signal, onProgress: request.controller.update })
           : resolveTimingPath(owner.hierarchy, timingPath);
-        if (signal.aborted || pending !== request || !isCurrentReport(owner) || draft !== request.draft) {
+        if (signal.aborted || pending !== request || !isCurrentReport(owner) || drafts.value !== request.draft) {
           request.controller.abort(); return;
         }
         candidate = normalizeShowPath({ ...query, enabled: true });
-        Object.assign(request, { draft: candidate, candidate, queryKey: queryKey(candidate) });
+        Object.assign(request, { draft: candidate, candidate, queryKey: drafts.queryKey(candidate) });
         editDraft(candidate);
       }
       const result = await owner.apply(candidate, signal, () => request === pending && owner.scope === context()?.scope);
@@ -305,7 +301,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         return;
       }
       if (result) {
-        saved = undefined; sync(true);
+        sync(true, true);
         const path = current?.path;
         const cycleOnly = path?.reasons?.length === 1 &&
           ["combinational-cycle", "structural-cycle"].includes(path.reasons[0]);
@@ -351,22 +347,25 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const type = el.dataset.pathAction, i = Number(el.dataset.index);
     const reportOwner = reportView.owner;
     sync();
-    const owner = current, ownerDraft = draft, reportRevision = dialogRevision;
+    const owner = current, ownerDraft = drafts.value, reportRevision = dialogRevision;
     if (reportActions.has(type) && !isCurrentReport(reportOwner, owner)) return;
     try {
       if (type === "open" || type === "open-report") { openPath(event); return; }
       if (type === "close-report") { closeReport(); return; }
       if (type === "edit-query") { closeReport(false); openPanel(true); return; }
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
-      if (type === "timing-path") return await commit("apply", false, undefined, owner.timingPaths[i]);
-      if (type === "cancel") { pending?.controller.abort(); message.textContent = "Cancelled"; return; }
+      if (type === "timing-path") {
+        if (el.isConnected === false || timingChanged() || !owner?.timingPaths?.[i]) return;
+        return await commit("apply", false, undefined, owner.timingPaths[i]);
+      }
+      if (type === "cancel") { drafts.cancel(); pending?.controller.abort(); message.textContent = "Cancelled"; return; }
       if (type === "starts" || type === "ends") {
         if (el.isConnected !== false) return add(lookup.at(i)?.key, type);
         return;
       }
       if (type.startsWith("remove-")) {
         const side = type.slice(7);
-        editDraft({ ...draft, [side]: draft[side].filter((_, index) => index !== i) }); return;
+        editDraft({ ...ownerDraft, [side]: ownerDraft[side].filter((_, index) => index !== i) }); return;
       }
       if (type.startsWith("tab-")) { section = type.slice(4); page = 0; }
       if (type === "select-row") { reportView.select(i); return; }
@@ -409,6 +408,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   visibility.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
   if (navigator) visibility.observe(navigator, { attributes: true, attributeFilter: ["hidden", "inert"] });
   function searchEndpoints(event) {
+    drafts.cancel();
+    navigation++;
     if (event?.isComposing) { lookup.clear(); return; }
     if (editor) editor.scrollTop = 0;
     try { sync(); candidates(true); } catch (error) { reportFailure(error, "show-path.inspect"); }
@@ -467,7 +468,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       return {...row, visible:current.visible(row.displayId),
         ...(sourceLevels && section !== "boundaries" ? {reachable:sourceLevels.values.has(row.id), min:range?.min, max:range?.max} : {})};
     });
-    return {section, page:page + 1, status:path.status, partial:path.status === "partial" || Boolean(path.endpointsTruncated),
+    return { ...drafts.conditions(current, current.query), section, page:page + 1, status:path.status, partial:path.status === "partial" || Boolean(path.endpointsTruncated),
       ...(path.distancesAvailable === false && { distancesAvailable: false, distanceNote: PATH_LEVELS_UNAVAILABLE }),
       reasons:path.reasons, starts:path.startCount,
       boundaryDiagnostics:path.boundaryDiagnostics || [], boundaryDiagnosticCount:path.boundaryDiagnosticCount || 0,
@@ -494,7 +495,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       requireValue(target, "NO_DOCUMENT", "Open a design first");
       const cancelled = Boolean(pending && pending.scope === target.scope && !pending.controller.signal.aborted);
       if (cancelled) pending.controller.abort();
-      return {cancelled};
+      return { cancelled: drafts.cancel(target.scope) || cancelled };
     }
     if (opts.side) {
       requireValue(read()?.side, "INVALID_SIDE", "Only Compare has path sides");
@@ -502,8 +503,16 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     }
     openPanel();
     requireValue(current, "NO_DOCUMENT", "Open a design first");
-    const snapshot = () => ({starts:[...draft.starts], ends:[...draft.ends], enabled:Boolean(current.query?.enabled), side:current.side,
-      ...(draft.acrossHierarchy && { acrossHierarchy: true })});
+    const snapshot = () => drafts.snapshot(current);
+    const resolve = (names, root, accept) => {
+      const owner = current;
+      navigation++;
+      const result = drafts.resolve(owner, signal, options => owner.lookup
+        ? owner.lookup({ kind: "resolve", names, root }, options)
+        : names.map(name => resolvePathEndpoint(owner, name, root)), accept);
+      cancelButton.hidden = !pending && !drafts.resolving;
+      return result.finally(() => { cancelButton.hidden = !pending && !drafts.resolving; });
+    };
     switch (name) {
       case "path open":
       case "path draft": return snapshot();
@@ -515,24 +524,24 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       case "path remove": {
         const key = {start:"starts", end:"ends"}[args[0]];
         requireValue(key, "INVALID_ARGUMENT", "Choose start or end");
-        const owner = current, root = draft.rootModuleName, names = args.slice(1);
-        const changes = owner.lookup ? await owner.lookup({ kind: "resolve", names, root })
-          : names.map(name => resolvePathEndpoint(owner, name, root));
-        if (!isCurrentReport(owner)) throw new DOMException("Path scope changed", "AbortError");
-        const keys = name === "path add" ? [...new Set([...draft[key],...changes])] : draft[key].filter(id => !changes.includes(id));
-        const next = {...draft,[key]:keys};
-        if (next.starts.length || next.ends.length) normalizeShowPath(next);
-        editDraft(next);
-        return snapshot();
+        return resolve(args.slice(1), drafts.value.rootModuleName, changes => {
+          drafts.change(key, changes, name === "path remove");
+          message.textContent = ""; drawDraft();
+          return snapshot();
+        });
       }
       case "path apply": {
         requireValue(!opts.local || !opts["cross-hierarchy"], "INVALID_ARGUMENT", "Choose either --local or --cross-hierarchy");
         const acrossHierarchy = opts.local ? false : opts["cross-hierarchy"] ? true : undefined;
         if (opts.from === undefined && opts.to === undefined && opts.through === undefined) {
+          const draft = drafts.value;
+          const reset = acrossHierarchy !== undefined && (draft.rootModuleName || draft.through?.length);
+          const discarded = reset && { rootModuleName: draft.rootModuleName || null, through: [...(draft.through || [])] };
           await commit("apply", true, acrossHierarchy);
-          return reportPage();
+          return { ...reportPage(), ...(discarded && { discardedConstraints: discarded,
+            notice: "Explicit scope resets the draft root and ordered through-points. Use path apply without flags to retain them." }) };
         }
-        const owner = current, prior = draft;
+        const owner = current;
         const starts = parseNavigationList(opts.from), ends = parseNavigationList(opts.to);
         const through = parseNavigationList(opts.through);
         requireValue(starts.length || ends.length, "INVALID_ARGUMENT", "Provide at least one endpoint");
@@ -541,16 +550,13 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         const cross = acrossHierarchy ?? Boolean(through.length);
         requireValue(!cross || owner.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
         const names = [...starts, ...ends, ...through];
-        const keys = owner.lookup ? await owner.lookup({ kind: "resolve", names }, { signal })
-          : names.map(name => resolvePathEndpoint(owner, name));
-        signal?.throwIfAborted();
-        if (!isCurrentReport(owner) || draft !== prior) throw new DOMException("Path scope changed", "AbortError");
-        const split = starts.length + ends.length;
-        const replacement = { starts: keys.slice(0, starts.length), ends: keys.slice(starts.length, split),
-          through: keys.slice(split), acrossHierarchy: cross };
-        // Never install a draft or clear the previous report during resolution.
-        await runActivity(() => commit("apply", true, cross, undefined, replacement));
-        return reportPage();
+        return resolve(names, undefined, async keys => {
+          const split = starts.length + ends.length;
+          const replacement = { starts: keys.slice(0, starts.length), ends: keys.slice(starts.length, split),
+            through: keys.slice(split), acrossHierarchy: cross };
+          await runActivity(() => commit("apply", true, cross, undefined, replacement));
+          return reportPage();
+        });
       }
       case "path clear": await commit("clear",true); return snapshot();
       case "path enable":

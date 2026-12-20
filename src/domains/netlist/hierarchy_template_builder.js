@@ -2,7 +2,7 @@ import { builtinCellTitle } from "../../infer/builtin_cells.js";
 import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
 import { lowerGraphExpressions } from "../../netlist/expression_graph.js";
 import { lowerAlwaysBlocks } from "../../netlist/always_graph.js";
-import { evidencedDirection, resolveGraphCellSemantics } from "../../netlist/graph_operator_profiles.js";
+import { createExpressionInputResolver, evidencedDirection, resolveGraphCellSemantics } from "../../netlist/graph_operator_profiles.js";
 import { isWritableSignalSequence } from "../../netlist/connection_sequences.js";
 import { resolveCellPinFormalWidth } from "../../infer/cell_semantics.js";
 import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
@@ -36,17 +36,10 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     overrides: graphOverrides?.cellPinDirections?.[cell.instance] || {}
   }, directionsOnly);
   const lowered = lowerGraphExpressions(module, { resolver,
-    resolveInput(cell, pin) {
-      const semantics = getSemantics(cell, true);
-      const { pinDirections, kind } = semantics;
-      const direction = pinDirections[pin.pinDisplayName || pin.pin];
-      const evidence = evidencedDirection(direction, kind, pin.pin);
-      const binding = childBindings.get(cell), formal = binding?.ports.get(pin.pin);
-      const derivedPort = cell.expressionOperator?.ports?.find((port) => port.name === pin.pin);
-      return { direction: evidence,
-        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width
-          : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin) };
-    } });
+    resolveInput: createExpressionInputResolver(getSemantics, cell => {
+      const binding = childBindings.get(cell);
+      return binding && { ports: binding.ports, width: formal => binding.resolver.getPortSequence(formal).width };
+    }) });
   if (lowered) {
     module = lowered.module;
     prepared = prepareHierarchyResolvers(module, moduleByName, { ...options, sourceModule }, sameSourceMap, parameterEnvironment);

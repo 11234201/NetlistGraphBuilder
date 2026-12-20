@@ -48,7 +48,17 @@ export function mountLocalHierarchy(container, roots) {
     if (row.group && visible) row.group.count++;
     return visible;
   }
-  return { roots, update(query, moduleName, context) {
+  function listedOccurrences(moduleName) {
+    if (!lastQuery) return null;
+    const visible = new Set();
+    for (const {node, item} of rows) {
+      if (!item.hidden && node.moduleName === moduleName) {
+        visible.add(JSON.stringify([node.rootModuleName, node.canonicalOccurrencePath]));
+      }
+    }
+    return visible;
+  }
+  return { roots, listedOccurrences, update(query, moduleName, context) {
     const normalized = query.trim().toLocaleLowerCase();
     if (normalized !== lastQuery) {
       let any = false;
@@ -156,7 +166,7 @@ export function readHierarchyIdentity(dataset, prefix = "moduleHierarchy") {
 }
 
 function matchesOccurrence(node, context) {
-  if (!context) return true;
+  if (!context) return !node.canonicalOccurrencePath?.length;
   const path = context.occurrencePath || [];
   const nodePath = node.canonicalOccurrencePath || [];
   return (context.rootModuleName || null) === (node.rootModuleName || node.moduleName) &&

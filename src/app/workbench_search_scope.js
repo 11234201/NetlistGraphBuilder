@@ -82,6 +82,8 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
     return rows;
   }
   function readIndex(index, context, window = false) {
+    const incomplete = [];
+    const windowIndex = partitions => incomplete.length ? { partitions, incomplete } : { partitions };
     if (!context.active) {
       const source = getProviderModuleSource(context.document?.model?.modules?.[0]);
       if (source?.capabilities.includes("searchObjects")) {
@@ -93,15 +95,19 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
       }
       const graph = context.singleFullGraph || context.singleGraph;
       if (context.singleModuleName && graph?.moduleName !== context.singleModuleName) return index;
-      const expressions = expressionEntries(graph, context);
-      if (!expressions.length) return index;
+      const expressions = expressionEntries(graph, context, null, incomplete);
+      if (!expressions.length && !(window && incomplete.length)) return index;
       const project = entry => ({ ...entry, expressionScope: context.version });
-      return window ? { partitions: [{ rows: index || [] }, { rows: expressions, project }] }
+      return window ? windowIndex([{ rows: index || [] }, { rows: expressions, project }])
         : [...(index || []), ...expressions.map(project)];
     }
     const scoped = ["left", "right"].flatMap(side => {
       const document = documentFor(context, side), occurrence = occurrenceFor(context, side);
-      if (!document?.documentId) return [];
+      const label = side === "left" ? "Compare A" : "Compare B";
+      if (!document?.documentId) {
+        incomplete.push(label + " document unavailable");
+        return [];
+      }
       const key = JSON.stringify([side, context.modules[side], occurrence]);
       try {
         const entries = (readSideIndex ? readSideIndex(side) : index) || [];
@@ -113,6 +119,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
         return scopedEntries;
       }
       catch (error) {
+        incomplete.push(label + " structural index unavailable");
         if (readErrorField(error, "name") !== "AbortError" && readErrorField(error, "code") !== "CANCELLED") {
           let keys = failedIndexes.get(document); if (!keys) { keys = new Set(); failedIndexes.set(document, keys); }
           if (!keys.has(key)) {
@@ -128,28 +135,36 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
     // Preserve source ordering across equal labels: both structural indexes
     // precede expressions contributed by the two applied graphs.
     const expressions = ["left", "right"].flatMap(side => {
-      const rows = expressionEntries(context.fullGraphs?.[side] || context.graphs?.[side], context, side);
+      const rows = expressionEntries(context.fullGraphs?.[side] || context.graphs?.[side], context, side, incomplete);
       if (!rows.length) return [];
       const project = entry => forSide(entry, side, context);
       return window ? [{ rows, side, project }] : rows.map(project);
     });
-    return window ? { partitions: [...scoped, ...expressions] } : [...scoped, ...expressions];
+    return window ? windowIndex([...scoped, ...expressions]) : [...scoped, ...expressions];
   }
-  function expressionEntries(graph, context, side) {
+  function expressionEntries(graph, context, side, incomplete) {
     const document = documentFor(context, side);
     if (!graph || !document?.documentId || side && graph.moduleName !== context.modules[side]) return [];
     const details = { documentId: document.documentId, documentRevision: document.sourceRevision,
       moduleName: graph.moduleName, view: side ? "compare" : "single", ...(side ? { side } : {}) };
+    const label = side ? (side === "left" ? "Compare A" : "Compare B") : graph.moduleName;
     try {
       const contribution = getExpressionSearchContribution(graph, { ...details, unitId: graph.moduleName,
         ...(side ? { side, searchScope: context.version, occurrencePath: occurrenceFor(context, side).occurrencePath } : {}) });
+      failed.delete(graph);
+      if (contribution.partial) {
+        const budget = contribution.diagnostics.find(item => item.code === "expression.search-budget");
+        incomplete.push(budget ? `${label} expression index limit reached (${budget.maximumEntries})`
+          : `${label} has expressions without unique identifiers`);
+      }
       if (contribution.partial && !reported.has(contribution)) {
         reported.add(contribution);
         for (const diagnostic of contribution.diagnostics) writeProcessLogSafely(logProcess, "warning", "graph", "Expression search is partial", { ...details, ...diagnostic });
       }
       return contribution.entries;
     } catch (error) {
-      if (!failed.has(graph)) {
+      incomplete.push(label + " expression index unavailable");
+      if (!failed.has(graph) && readErrorField(error, "name") !== "AbortError" && readErrorField(error, "code") !== "CANCELLED") {
         failed.add(graph);
         writeProcessLogSafely(logProcess, "error", "graph", "Expression search indexing failed", {
           ...details, operation: "search.expression.index", code: "expression.search-index-failed", error });

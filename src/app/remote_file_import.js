@@ -1,6 +1,6 @@
 import { batchNeedsNetlist, detectQuickInputKind, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
 import { createRemoteInputSource } from "./remote_input_source.js";
-import { parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
+import { createNetlistImportBatch, parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
 
 export function commandFailure(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
@@ -137,7 +137,9 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
     sortQuickInputBatch(entries, priority);
     const needsNetlist = mixed && batchNeedsNetlist(entries, files.length);
     const request = entries.length ? ensureRequest() : null;
-    await applyEntries();
+    const netlistBatch = entries.filter(entry => entry.kind === "netlist").length > 1 ? createNetlistImportBatch() : null;
+    try { await applyEntries(); }
+    finally { netlistBatch?.dispose(); }
     function cancelled() {
       return commandFailure("CANCELLED", "Import cancelled or superseded", {
         name: "AbortError", files: receipt(), ...(seen.size || continuation ? recovery() : {})
@@ -175,6 +177,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             const append = appendable && (adding || seen.has(kind));
             const view = opts.view;
             const options = { kind, label:file.name, request, append, compareSide };
+            if (netlistBatch && kind === "netlist") options.netlistBatch = netlistBatch;
             if (entry.prepared) options.preparedAttachment = entry.prepared;
             if (level) options.levelFile = level.file;
             if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);

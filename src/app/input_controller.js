@@ -1,7 +1,9 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
-import { isBuiltInSample, prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
+import { isBuiltInSample, prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName,
+  remapModule, pickAddedCompareModule } from "./design_source_identity.js";
+import { initializeNetlist } from "./netlist_startup.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
 import { sampleNetlist } from "./sampleNetlist.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
@@ -19,48 +21,16 @@ import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, 
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createInputController({ state, elements, services, activity, readPair, restoreComparePath, restoreSelection,
-  validateSavedPath, restoreComparePair, compareSideActions = null }) {
-  async function initializeApplication(session) {
-    const request = services.importRequests.begin({ operation: "import.startup", title: "Opening workspace" });
-    let restoringSession = false;
-    let openingSample = false;
-    try {
-      const search = globalThis.location?.search || "";
-      const manifest = await fetchStartupManifest(search, undefined, { signal: request.signal });
-      if (!request.isCurrent()) return;
-      if (!manifest) {
-        // The paired import follows startup. Never present synthetic timing
-        // as the initial drawing while waiting for the real design.
-        if (!session && new URLSearchParams(search).get("provider") === "1") return;
-        restoringSession = Boolean(session);
-        const firstRestoredFile = Array.isArray(session?.sourceFiles)
-          ? session.sourceFiles.find((entry) => entry && typeof entry.text === "string")
-          : null;
-        const startupSource = firstRestoredFile?.text || session?.source || sampleNetlist;
-        const startupLabel = firstRestoredFile?.name || session?.sourceLabel || "built-in sample";
-        openingSample = !session && startupSource === sampleNetlist;
-        await loadDesign(startupSource, startupLabel, session, { archiveRestore: Boolean(session), signal: request.signal });
-        restoringSession = false;
-        if (request.isCurrent() && session?.comparePair && !session.comparePathView) restoreComparePair?.(session);
-        if (session?.comparePathView && !session.pathSourceUnverified && request.isCurrent() && session.sourceIdentity?.fingerprint === state.sourceIdentity?.fingerprint) await restoreComparePath?.(session.comparePathView);
-        return;
-      }
-      emitImportLog("info", "launcher", "Applying EDA startup manifest");
-      await executeStartupManifest(manifest, createStartupHandlers(request.signal), { signal: request.signal });
-    } catch (error) {
-      if (!request.isCurrent() || readErrorField(error, "name") === "AbortError") return;
-      if (!restoringSession) writeProcessLogSafely(services.logProcess, "error", "launcher", `Startup failed: ${errorMessage(error)}`, {
-        operation: "startup.apply", code: "startup.failed", error
-      }, { onlyIfUnreported: true });
-      if (!state.currentModule && !openingSample) {
-        try { await loadDesign(sampleNetlist, "built-in sample", null, { signal: request.signal }); }
-        catch (fallbackError) {
-          if (!request.isCurrent() || readErrorField(fallbackError, "name") === "AbortError") return;
-          throw fallbackError;
-        }
-      }
-    } finally { request.finish?.(); }
+export function createInputController({ state, elements, services, activity, readPair, restoreComparePath, restoreSelection, showDesignWarnings,
+  validateSavedPath, restoreComparePair, chooseSessionModule, compareSideActions = null }) {
+  function initializeApplication(session) {
+    return initializeNetlist(session, {
+      request: services.importRequests.begin({ operation: "import.startup", title: "Opening workspace" }),
+      fetchStartupManifest, executeStartupManifest,
+      loadDesign, createStartupHandlers, chooseSessionModule, restoreComparePair, restoreComparePath,
+      hasModule: () => !!state.currentModule, readFingerprint: () => state.sourceIdentity?.fingerprint,
+      logProcess: services.logProcess, setStatus: services.setStatus
+    });
   }
 
   function createStartupHandlers(signal) {
@@ -141,11 +111,11 @@ export function createInputController({ state, elements, services, activity, rea
   const loadTimingText = createTimingInput({ state, services, compareSideActions, activity });
 
   function emitImportLog(level, phase, message, details) {
-    writeProcessLogSafely(services.logProcess, level, phase, message, details);
+    return writeProcessLogSafely(services.logProcess, level, phase, message, details);
   }
 
   function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed,
-    archiveRestore = false, preparedDocument = null, netlistBatch } = {}) {
+    archiveRestore = false, recoverModule, preparedDocument = null, netlistBatch } = {}) {
     assertCurrentImport(signal);
     emitImportLog("info", "import", `Loading design ${label}`);
     const { nextSourceFiles, restoreMulti, canAppend, effectiveLabel } =
@@ -155,7 +125,8 @@ export function createInputController({ state, elements, services, activity, rea
     function reportRestoreFailure(error) {
       emitImportLog("error", "persistence", `Stored design could not be restored: ${errorMessage(error)}`, {
         operation: "session.restore", code: "session.restore-failed", fileCount: nextSourceFiles.length,
-        moduleName: restore?.moduleName, error
+        moduleName: restore?.moduleName, error, recovery: "retained-saved-session",
+        activityId: task?.activityId, phase: task?.read().phase, documentId: restore?.documentId
       });
     }
     const task = activity?.forSignal(signal);
@@ -169,7 +140,7 @@ export function createInputController({ state, elements, services, activity, rea
     }, prepare, error => {
       if (signal?.aborted || error?.name === "AbortError") throw error;
       const providerFailure = readErrorField(error, "code")?.startsWith("provider.");
-      if (restoreMulti) reportRestoreFailure(error);
+      if (restoreMulti || archiveRestore) reportRestoreFailure(error);
       else emitImportLog("error", providerFailure ? "import" : "parse", `Design ${providerFailure ? "import" : "parse"} failed: ${errorMessage(error)}`, {
         operation: canAppend ? "import.merge-netlist" : "import.netlist",
         code: readErrorField(error, "code") || (canAppend ? "netlist.merge-parse-failed" : "netlist.parse-failed"),
@@ -188,11 +159,22 @@ export function createInputController({ state, elements, services, activity, rea
         const design = documentEnvelope.model;
         const restoredModule = findModuleByName(design.modules, restore?.moduleName || preparedDocument?.model.provider.topModules?.[0]);
         if (restore?.moduleName && !restoredModule) {
-          throw new Error(`Startup module not found: ${restore.moduleName}`);
+          const error = new Error(`Startup module not found: ${restore.moduleName}`);
+          if (!archiveRestore || !recoverModule) throw error;
+          reportRestoreFailure(Object.assign(error, { code: "session.module-unavailable" }));
+          return recoverModule(design.modules.map(module => module.name)).then(moduleName => {
+            assertCurrentImport(signal);
+            if (!moduleName) return;
+            // Reuse the parsed document. No saved camera, selection, path,
+            // comparison or geometry belongs to the replacement module.
+            restore = { moduleName, timingDisabled: restore.timingDisabled };
+            return prepare({ documentEnvelope, searchIndex });
+          });
         }
         if (!activity) onDesignParsed?.();
         assertCurrentImport(signal);
-        logDesignDiagnostics(emitImportLog, design, effectiveLabel, nextSourceFiles.length, compareSide, canAppend);
+        const diagnostics = logDesignDiagnostics(emitImportLog, design, effectiveLabel, nextSourceFiles.length,
+          compareSide, canAppend, documentEnvelope);
 
         const prevCurrentSnapshot = snapshotModuleIdentity(state.currentModule);
         const prevLeftSnapshot = snapshotModuleIdentity(
@@ -206,7 +188,7 @@ export function createInputController({ state, elements, services, activity, rea
         if (canAppend && (compareSide || state.compare.active)) {
           return applyCompareDesignMerge({
             design, documentEnvelope, searchIndex, nextSourceFiles, effectiveLabel, compareSide, onDesignParsed,
-            prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal
+            prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal, diagnostics
           });
         }
 
@@ -288,8 +270,9 @@ export function createInputController({ state, elements, services, activity, rea
         if (!viewCandidate) commit();
         return new Promise((resolve, reject) => services.renderCurrentModuleGraph({
           signal, viewCandidate,
-          readyMessage,
+          readyMessage: readyMessage + diagnostics.summary,
           onRendered: (graph) => {
+            showDesignWarnings?.(diagnostics);
             if (reloadTiming) emitImportLog("warning", "persistence", reloadHint, {
               operation: "session.restore", code: "session.timing-reload-required", recovery: "restored-without-timing",
               documentId: documentEnvelope.documentId, documentRevision: documentEnvelope.sourceRevision, moduleName: firstModule.name
@@ -310,9 +293,11 @@ export function createInputController({ state, elements, services, activity, rea
         }));
       } catch (error) {
         if (error?.name === "AbortError" || signal?.aborted) throw error;
-        if (restoreMulti) reportRestoreFailure(error);
+        if (restoreMulti || archiveRestore) reportRestoreFailure(error);
         else emitImportLog("error", "import", `Load failed: ${errorMessage(error)}`, {
-          operation: "import.netlist", code: "netlist.load-failed", label, fileName: label, error
+          operation: canAppend ? "import.merge-netlist" : "import.netlist", code: "netlist.load-failed",
+          label, fileName: label, error, compareSide, documentId: state.document?.documentId,
+          documentRevision: state.document?.sourceRevision, recovery: "retained-previous-view"
         });
         services.setStatus(`Load failed: ${errorMessage(error)}`);
         throw error;
@@ -322,7 +307,7 @@ export function createInputController({ state, elements, services, activity, rea
 
   function applyCompareDesignMerge({
     design, documentEnvelope, searchIndex, nextSourceFiles, effectiveLabel, compareSide, onDesignParsed,
-    prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal
+    prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal, diagnostics
   }) {
     const sourceIdentity = createSourceIdentity(effectiveLabel, sourcePayloadForIdentity(nextSourceFiles, ""));
     const clearDemoTiming = state.timing?.builtInSample;
@@ -356,12 +341,14 @@ export function createInputController({ state, elements, services, activity, rea
       rightModule = pickAddedCompareModule(addedModules, leftModule) || rightModule;
     }
     const readyMessage = `Loaded ${effectiveLabel}: ${design.modules.length} module(s)` +
-      (clearDemoTiming ? " · Sample timing cleared" : "");
+      (clearDemoTiming ? " · Sample timing cleared" : "") + diagnostics.summary;
+    const pair = activity && readPair?.(leftModule, rightModule, design, compareSide);
 
     return new Promise((resolve, reject) => {
       const callbacks = {
         signal, readyMessage,
         onCommitted: (graphs) => {
+          showDesignWarnings?.(diagnostics);
           services.renderStats();
           services.setStatus(readyMessage);
           services.commitViewHistory({ label: "Merge Compare design" });
@@ -370,16 +357,13 @@ export function createInputController({ state, elements, services, activity, rea
         onFailed: reject,
         onCancelled: () => reject(createStartupCancellationError("Compare merge render was cancelled"))
       };
-      if (activity && readPair) {
-        if (!leftModule || !rightModule || leftModule === rightModule) {
-          reject(new Error("Choose two different modules to compare"));
-          return;
-        }
+      if (pair) {
         const viewCandidate = prepareMergeCandidate({
           document: documentEnvelope, sourceIdentity, left: leftModule, right: rightModule,
-          pair: readPair(leftModule, rightModule), commit() {
+          pair, commit() {
             commit();
             compareSideActions.applyMergedCompareModules({ deferRender: true,
+              merged: viewCandidate.compare, retainWorkspace: pair.retainWorkspace,
               leftModuleName: leftModule.name, rightModuleName: rightModule.name });
           }
         });

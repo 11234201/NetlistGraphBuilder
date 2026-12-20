@@ -5,7 +5,7 @@ import { createWorkbenchSearchScope } from "../../src/app/workbench_search_scope
 import { createCompareSearchNavigation } from "../../src/app/compare_search_navigation.js";
 import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
-import { buildDesignSearchIndex, searchDesignIndex } from "../../src/search/designSearch.js";
+import { buildDesignSearchIndex, designSearchWindow, searchDesignIndex } from "../../src/search/designSearch.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
 function fixture({ visible = true } = {}) {
@@ -76,14 +76,29 @@ test("snapshot search locates and focuses only its typed side and failed candida
 
 test("one side's indexing failure preserves peer results and logs its original error only once per document scope", () => {
   const f = fixture(), error = new Error("right snapshot index failed", { cause: new Error("index original cause") }); f.failures.right = error;
+  const popup = f.scope.scopeSearchIndex([], { window: true });
+  const healthy = designSearchWindow(popup.readIndex(), "tail");
+  assert.equal(healthy.at(0).side, "left");
+  assert.equal(healthy.length, 1);
+  assert.equal(healthy.partial, true);
+  assert.match(healthy.status, /Compare B structural index unavailable/);
+  const missing = designSearchWindow(popup.readIndex(), "missing");
+  assert.equal(missing.length, 0);
+  assert.equal(missing.restartable, true);
   for (let count = 0; count < 2; count++) {
     const rows = f.rows(); assert.ok(rows.some(row => row.target.name === "tail_left")); assert.ok(rows.every(row => row.side === "left"));
   }
   assert.equal(f.logs.length, 1); assert.equal(f.logs[0].details.error, error); assert.equal(f.logs[0].details.documentId, "snapshot:right");
   assert.equal(f.logs[0].details.documentRevision, 2); assert.equal(f.logs[0].details.code, "search.compare-index-failed");
   assert.match(f.processLog.toJsonLines(), /index original cause/);
-  delete f.failures.right; f.rows(); f.failures.right = error; f.rows(); assert.equal(f.logs.length, 2, "successful recovery permits the next real failure diagnostic");
-  f.documents.right = Object.freeze({ ...f.documents.right, documentId: "snapshot:right:replacement" }); f.rows(); assert.equal(f.logs.length, 3); f.dispose();
+  delete f.failures.right;
+  const recovered = designSearchWindow(popup.readIndex(), "tail");
+  assert.equal(recovered.at(1).side, "right");
+  assert.ok(!recovered.partial && !recovered.restartable);
+  f.failures.right = error; f.rows(); assert.equal(f.logs.length, 2, "successful recovery permits the next real failure diagnostic");
+  f.documents.right = Object.freeze({ ...f.documents.right, documentId: "snapshot:right:replacement" });
+  assert.equal(popup.current(), false);
+  f.rows(); assert.equal(f.logs.length, 3); f.dispose();
 });
 
 test("late failed search work is isolated from a newer occurrence or document and scope-query failure keeps its original exception", () => {
