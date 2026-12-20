@@ -76,7 +76,7 @@ const expected = {
   yosys_workflow_regressions: {
     "process/regressions/busy/warning/provider.busy": 1,
     "process/regressions/golden-feedback/warning/show-path.partial": 1,
-    "process/regressions/golden-rejected/error/golden.load-failed": 1,
+    "process/regressions/golden-rejected/error/GOLDEN_SOURCE_MISMATCH": 1,
     "process/timing/reconvergence/error/reconvergence.presentation.failed": 1,
     "process/timing/timing-mismatch/warning/timing.partial-match": 1,
     "process/timing/conflicting-scopes/error/INVALID_ARGUMENT": 1,

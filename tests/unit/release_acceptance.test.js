@@ -228,6 +228,22 @@ test("release verification rejects old receipts, missing channels, extra, mispla
   }
 });
 
+test("Golden rejection requires exactly one source mismatch and rejects generic load failures", () => {
+  const prefix = "process/regressions/golden-rejected/error/";
+  const expected = prefix + "GOLDEN_SOURCE_MISMATCH";
+  for (const mutate of [
+    d => delete d[expected],
+    d => d[expected]++,
+    d => { delete d[expected]; d[prefix + "golden.load-failed"] = 1; }
+  ]) {
+    const report = validReport();
+    const diagnostics = report.checks.yosys_workflow_regressions.diagnostics;
+    assert.equal(diagnostics[expected], 1);
+    mutate(diagnostics);
+    assert.throws(() => verify(report), /yosys_workflow_regressions diagnostics/);
+  }
+});
+
 test("release receipts require the complete stage matrix rather than mapped47 or a passing aggregate", () => {
   const baseline = validReport();
   assert.equal(requiredChecks("release").netlist_stages, 282);

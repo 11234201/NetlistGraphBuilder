@@ -858,6 +858,7 @@ test("real Yosys QA workflow: " + lane, {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const before = await snapshot(), selection = await ok("selection", "get");
     const rejected = await command("golden", "load", goldenFile); assert.equal(rejected.status, "failed");
+    assert.equal(rejected.error.code, "GOLDEN_SOURCE_MISMATCH");
     assert.match(rejected.error.message, /Golden belongs to another source/);
     assert.deepEqual(await snapshot(), before); assert.deepEqual(await ok("selection", "get"), selection);
     const logs = (await ok("log", "list")).filter(row => row.details?.operation === "golden load" || row.details?.command === "golden load");
@@ -865,7 +866,17 @@ test("real Yosys QA workflow: " + lane, {
     if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
     const row = page.locator("#processLogList li").filter({ hasText:"Golden belongs to another source" }).first();
     await row.locator("summary").click(); assert.ok(JSON.parse(await row.locator("details[open] pre").innerText()).error.stack);
-    await ok("log", "export", "--out", join(out, "golden_rejection.jsonl"));
+    const exported = join(out, "golden_rejection.jsonl");
+    await ok("log", "export", "--out", exported);
+    const errors = (await readFile(exported, "utf8")).trim().split("\n").map(JSON.parse)
+      .filter(entry => entry.details?.command === "golden load" && entry.level === "error");
+    assert.equal(errors.length, 1);
+    const { details } = errors[0];
+    assert.equal(details.operation, "import.golden");
+    assert.equal(details.code, rejected.error.code);
+    assert.equal(details.error.code, rejected.error.code);
+    assert.equal(details.recovery, "retained-previous-view");
+    assert.ok(details.error.stack);
     await page.screenshot({ path:join(out, "golden_rejection.png") });
     return { fingerprint:saved.sourceIdentity.fingerprint, rejection:rejected.error, retainedView:true };
   });
