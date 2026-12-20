@@ -494,7 +494,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - `app/aig_collection_bindings.js` 连接文件入口、示例、图管理和 Level 移除。`app/aig_collection.js` 在确认激活后提交当前条目，按图保留视图。当前页面内的后退和前进历史由 Focused 控制器按图维护，移图时释放。图名可以重复，条目编号不重用。
 - `persistence/aig_collection_storage.js` 将单图和多图统一保存为 `ngb.aig-collection.v1` 清单（版本 3）和按图分开的 `ngb.aig-source.gN` 来源记录。视图变化复用未变的源码与 Level。旧的 `ngb.domain-workspace.v1` 单图存档仍可读，成功保存时迁移。先校验清单身份，再逐项核对来源和规范化版本。缺失条目单列提示，其他图可恢复。存储失败保留内存状态，提示重试，在来源集合变化或主动重试前停止重复写入。
 - Graphviz 几何缓存最多四项、合计 20000 节点。运行时按图分配身份，独立导入以文档隔离。缓存键还包括规范化和显示版本、字体、引擎版本、样式、范围、完整 DOT、标签与分层。相同条目切回或只改 Level 备注可复用相同投影的几何。源文档、分析、选区和视图修订按本次请求提交。Worker、WASM、场景和几何不落盘。
-- Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 9；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
+- `aig_refinement` 只重算分组拆分波及的邻接签名，仍按原有 JSON 顺序同步编号。`aig_shared_symmetry` 仅在证明存在保持分组、方向、相位和重边数量的一一映射后跳过等价分支。编号工作量耗尽时，`aig.identity-budget` 记录节点数、已用工作量和上限。
+- Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 10。Standard 与 Logic View 都可按同一驱动和相位跨越的实际层数为长扇出加入临时分叉。`aig_fanout_routes` 在公共几何转换之前校验并接回各原始边的曲线和箭头。模型、独立 DOT、选区和 SVG 都只保留原节点与原边。
 - AIG 邻接高亮通过 `selection_highlights.js` 查询缓存入边/出边索引。端口选择按广度优先遍历扇入或扇出，每条连接为一级，共享节点按最短有向距离到达且最多展开一次。展示策略 `connectionHighlight` 默认为 `all`，`off` 关闭高亮，正整数则限制遍历层数。旧存档的 `neighbors` 开关映射为 `all` 或 `off`。选中 AND 时分别沿入边和出边从该节点开始遍历，各自应用同一级数上限。画布与 SVG 导出共用追踪结果，灰显选区外的节点和边。调整深度只更新高亮图元属性。
 - `domain_workbench` 按 Document 身份区分导入与重新布局：同文档提交仅替换画布，保留工具栏和侧栏 DOM、搜索状态与侧栏滚动，并恢复画布对象焦点；不变的详情数据不重绘，以保留异步布局期间的 IME 组合输入。跨文档导入继续清理原搜索状态。连接高亮模式与级数的变更只更新受影响的图元。
 - Logic View（旧存档标识 `abc`）让输入输出自由就近分层，不固定输出行；通过独立 `AIG_ABC_GRAPHVIZ_POLICY` 将 Graphviz crossing-minimization multiplier 设为 0.25，约束深度重汇聚图的交叉优化成本；沿用 network-simplex 上限与 20 秒 Worker 超时。Standard 投影按规范化节点与输入槽编号生成 DOT，使几何与模型数组的排列顺序无关。

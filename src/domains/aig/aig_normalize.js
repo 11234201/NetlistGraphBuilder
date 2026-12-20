@@ -1,6 +1,8 @@
 import { AIG_IMPORT_LIMITS, requireAig } from "./aig_diagnostics.js";
 import { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
 import { createAigTreeSymmetry } from "./aig_symmetry.js";
+import { createAigRefinement } from "./aig_refinement.js";
+import { createSharedSymmetry } from "./aig_shared_symmetry.js";
 export { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
 
 // Forward structure, output-use context and bounded partition refinement label
@@ -132,7 +134,9 @@ function canonicalOrder(active, context, stableSourceTies) {
   const cost = active.length + active.reduce((sum, node) => sum + node.incoming.length, 0);
   const consume = (amount = cost) => {
     work += amount;
-    requireAig(work <= AIG_IMPORT_LIMITS.normalizationWork, "AIG canonical identity work budget exceeded; use a smaller graph", context);
+    if (work > AIG_IMPORT_LIMITS.normalizationWork) requireAig(false,
+      "AIG canonical identity work budget exceeded; reduce unresolved symmetric branches", context,
+      { work, limit: AIG_IMPORT_LIMITS.normalizationWork, nodes: active.length }, "aig.identity-budget");
   };
   const compress = (keys) => {
     const ids = new Map([...new Set(keys.values())].sort(compare).map((key, index) => [key, index]));
@@ -144,23 +148,19 @@ function canonicalOrder(active, context, stableSourceTies) {
   // declarations cannot exchange their labels or stored selection targets.
   // References are already sorted; do not include source positions or labels.
   const sourceKeys = stableSourceTies ? new Map(active.map((node) => [node.index, JSON.stringify(node.sourceRefs.map((ref) => ref.id))])) : null;
-  function refine(seed) {
-    let colors = seed;
-    let count = new Set(colors.values()).size;
-    while (true) {
-      consume();
-      const next = compress(new Map(active.map((node) => [node.index, JSON.stringify([colors.get(node.index), node.incoming.map((edge) => [colors.get(edge.source), edge.inverted]).sort(tupleCompare), node.outgoing.map((edge) => [colors.get(edge.target), edge.inverted]).sort(tupleCompare)])])));
-      const nextCount = new Set(next.values()).size;
-      colors = next;
-      if (nextCount === count) return colors;
-      count = nextCount;
-    }
-  }
-  const stack = [initial];
+  const refine = createAigRefinement(active, consume);
+  const stack = [{ seed: initial }];
   let best = null;
   let symmetry, pruned = false;
+  // A later leaf may have a smaller structural code. Only recover the
+  // optimal source binding when the winning code is known or tied.
+  function resolved(leaf) {
+    if (!pruned || !sourceKeys) return leaf.order;
+    return leaf.minimum ??= symmetry.minimumOrder(leaf.order, leaf.colors);
+  }
   while (stack.length) {
-    const colors = refine(stack.pop());
+    const branch = stack.pop();
+    const colors = refine(branch.seed, branch.pinned, branch.unique);
     const cells = new Map();
     for (const node of active) {
       const color = colors.get(node.index);
@@ -171,28 +171,28 @@ function canonicalOrder(active, context, stableSourceTies) {
     if (cell) {
       let unique = 0;
       for (const color of colors.values()) unique = Math.max(unique, color + 1);
-      // Legacy v1 must still reproduce the exact previous representative.
-      // Only prune proven automorphisms, never a mere color/signature tie.
-      if (sourceKeys && symmetry === undefined) symmetry = createAigTreeSymmetry(topological, sourceKeys, consume);
-      const choices = symmetry ? symmetry.representatives(cell, colors) : cell;
-      if (choices.length < cell.length) pruned = true;
-      for (const node of choices) {
-        consume();
-        const branch = new Map(colors);
-        branch.set(node.index, unique);
-        stack.push(branch);
+      if (!symmetry) {
+        const shared = [...cells.values()].some(group => group.length > 1 && group[0].outgoing.length > 1);
+        symmetry = (!shared && sourceKeys && createAigTreeSymmetry(topological, sourceKeys, consume)) ||
+          createSharedSymmetry(active, colors, sourceKeys, consume, refine);
       }
+      const choices = symmetry.representatives(cell, colors);
+      if (choices.length < cell.length) pruned = true;
+      // Siblings share their immutable parent. Refinement reads the single
+      // override directly, so queuing a branch no longer copies the graph.
+      consume(choices.length);
+      for (const node of choices) stack.push({ seed: colors, pinned: node.index, unique });
       continue;
     }
     const order = [...active].sort((first, second) => kindOrder(first) - kindOrder(second) || first.level - second.level || (first.kind === "pi" || first.kind === "po" ? compare(first.label, second.label) : colors.get(first.index) - colors.get(second.index)) || compare(first.sourceRefs[0]?.id || "", second.sourceRefs[0]?.id || ""));
     const positions = new Map(order.map((node, index) => [node.index, index]));
     const code = JSON.stringify(order.map((node) => [node.kind, node.label || "", node.incoming.map((edge) => [positions.get(edge.source), edge.inverted]).sort(tupleCompare)]));
     if (best && code > best.code) continue;
-    const candidate = pruned ? symmetry.minimumOrder(order) : order;
-    if (!best || code < best.code || sourceKeys && compareSourceOrders(candidate, best.order, sourceKeys) < 0)
-      best = { code, order: candidate };
+    const candidate = { code, order, colors };
+    if (!best || code < best.code || sourceKeys && compareSourceOrders(resolved(candidate), resolved(best), sourceKeys) < 0)
+      best = candidate;
   }
-  return best.order;
+  return resolved(best);
 }
 
 function compareSourceOrders(first, second, sourceKeys) {

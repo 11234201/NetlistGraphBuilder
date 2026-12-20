@@ -8,7 +8,8 @@ export function aigError(message, source = {}, location = {}, code = "aig.invali
   error.name = "AigImportError";
   error.code = code;
   error.diagnostic = Object.freeze({ severity: "error", code, message, file: prefix, line, column, objectId: location.generatedFor || location.id || null,
-    ...(Number.isInteger(location.inputCount) ? { inputCount: location.inputCount } : {}) });
+    ...(Number.isInteger(location.inputCount) ? { inputCount: location.inputCount } : {}),
+    ...(code === "aig.identity-budget" ? { work: location.work, limit: location.limit, nodes: location.nodes } : {}) });
   return error;
 }
 

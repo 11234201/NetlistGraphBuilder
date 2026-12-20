@@ -2,6 +2,21 @@ import { collectCut, compareStructureId } from "./structure_index.js";
 import { classifyStructureFunction, evaluateCut, minimizeStructureFunction } from "./structure_functions.js";
 import { createStructureBudget } from "./structure_policy.js";
 
+// Every path through two slots driven by the same node follows this prefix.
+// Stop before the block limit so an unverified deeper cut keeps its usual
+// budget and partial-result handling.
+function sharedPrefix(index, source, maximum, budget) {
+  const ids = new Set();
+  for (let depth = 0; depth < maximum; depth++) {
+    if (!budget.spend()) return null;
+    ids.add(source);
+    const inputs = index.incoming.get(source);
+    if (inputs.length !== 2 || inputs[0].source !== inputs[1].source) return { ids, capped: false };
+    source = inputs[0].source;
+  }
+  return { ids, capped: true };
+}
+
 export function findStructureBlocks(index, policy) {
   const budget = createStructureBudget(policy.blockWork), found = new Map();
   let rootsChecked = 0, cachedCount = 0;
@@ -43,14 +58,27 @@ export function findStructureBlocks(index, policy) {
     if (root.kind !== "and" || index.incoming.get(root.id).length !== 2) { cuts.set(root.id, [root.kind === "constant" ? [] : [root.id]]); cachedCount++; continue; }
     const [first, second] = index.incoming.get(root.id);
     const candidates = new Map();
-    for (const left of cuts.get(first.source) || []) {
-      for (const right of cuts.get(second.source) || []) {
+    const leftCuts = cuts.get(first.source) || [], rightCuts = cuts.get(second.source) || [];
+    const prefix = first.source === second.source && leftCuts.length > 1
+      ? sharedPrefix(index, first.source, policy.blockNodes, budget) : null;
+    // A cut touching the prefix stops at its first such leaf. Combining
+    // it with any other cut can only select one of their individual stops.
+    // Still evaluate each stop with both physical slots and their polarities.
+    const pairs = prefix ? rightCuts.filter(cut => !cut.some(id => prefix.ids.has(id))) : rightCuts;
+    for (const left of leftCuts) {
+      const stopped = prefix && left.some(id => prefix.ids.has(id));
+      const partners = stopped ? [left] : pairs;
+      // Beyond a full prefix every pair exceeds blockNodes before its
+      // first leaf. Preserve the same candidate keys for downstream cuts.
+      const blocked = prefix?.capped && !stopped;
+      for (const right of partners) {
         if (!budget.spend()) break;
-        const leaves = [...new Set([...left, ...right])].sort(compareStructureId);
+        const leaves = left === right ? left : [...new Set([...left, ...right])].sort(compareStructureId);
         if (leaves.length > 3) continue;
         const key = JSON.stringify(leaves);
         if (!candidates.has(key)) {
-          const reached = inspect(root, leaves) || leaves;
+          if (blocked) budget.limit("block-node-limit");
+          const reached = blocked ? leaves : inspect(root, leaves) || leaves;
           candidates.set(reached === leaves ? key : JSON.stringify(reached), reached);
         }
       }

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { runBrowserTest } from './browser_test_session.mjs';
 import { readAigArchive } from './aig_archive.mjs';
+import { checkAigSymmetry } from './aig_symmetry_checks.mjs';
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || 'playwright');
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -124,5 +125,6 @@ await runBrowserTest(async ({ browser, url }) => {
   }
   assert.deepEqual(errors, []);
   await page.close();
+  await checkAigSymmetry(browser, url);
 }, { root, chromium, executablePath: process.env.NGB_CHROME });
 console.log('AIG quick input: file filters, content detection, paste, drop and failure retention passed');

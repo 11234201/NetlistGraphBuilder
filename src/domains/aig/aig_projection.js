@@ -1,8 +1,9 @@
 import { projectAbcAigDot } from "./abc_projection.js";
 import { normalizeAigViewStyle } from "./aig_presentation.js";
 import { quoteDot as quote } from "./dot_attributes.js";
+import { prepareAigFanout } from "./aig_fanout_routes.js";
 
-export const AIG_DISPLAY_VERSION = 9;
+export const AIG_DISPLAY_VERSION = 10;
 export const AIG_FONT = "Arial";
 // Graphviz otherwise permits INT_MAX network-simplex iterations. These named
 // quality/cost limits supplement the Worker's hard timeout; they do not change
@@ -16,7 +17,19 @@ const byCanonicalId = (a, b) => idOrder.compare(a.id, b.id);
 // Only generated, quoted attributes reach Graphviz. Source DOT attributes never
 // cross this boundary (including URLs, images, HTML labels and scripts).
 export function projectAigDot(model, presentation = {}) {
-  const nodeDefaults = `node [fontname=${quote(AIG_FONT)}, fontsize=12, margin="0.12,0.07"];`;
+  return writeDot(model, presentation, "");
+}
+
+// Standalone DOT remains a direct, self-contained topology projection.
+// Only the production layout pipeline can reassemble temporary fanout paths.
+export function projectAigLayout(model, presentation = {}) {
+  const fanout = prepareAigFanout(model);
+  if (!fanout) return { dot: projectAigDot(model, presentation) };
+  return { dot: writeDot(fanout.projected, presentation, "\n" + fanout.helpers), fanout: fanout.plan };
+}
+
+function writeDot(model, presentation, helpers) {
+  const nodeDefaults = `node [fontname=${quote(AIG_FONT)}, fontsize=12, margin="0.12,0.07"];` + helpers;
   if (normalizeAigViewStyle(presentation?.viewStyle) === "abc") return projectAbcAigDot(model, AIG_GRAPHVIZ_POLICY, nodeDefaults);
   const used = new Set(model.edges.flatMap((edge) => [edge.source, edge.target]));
   const nodes = model.nodes.filter((node) => node.kind !== "constant" || model.focused || used.has(node.id)).sort(byCanonicalId);

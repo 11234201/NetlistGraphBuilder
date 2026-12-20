@@ -3,7 +3,8 @@ import { defineDomainFeature } from "../../contracts/domain_feature.js";
 import { aigGeometryOwner, importAigDocument, readAigSearchIndex, restoreImportedAigView, validateAigSource } from "./parse_runtime.js";
 import { queryAigView, restoreAigFocus } from "./aig_view_query.js";
 import { searchAigIndex, createAigQuery } from "./aig_query.js";
-import { projectAigDot, AIG_DISPLAY_VERSION, AIG_FONT } from "./aig_projection.js";
+import { projectAigLayout, AIG_DISPLAY_VERSION, AIG_FONT } from "./aig_projection.js";
+import { restoreAigFanout } from "./aig_fanout_routes.js";
 import { createAigScene } from "./aig_scene.js";
 import { normalizeAigPresentation, aigNodeStyle, aigEdgeStyle, changedFanoutNodes } from "./aig_presentation.js";
 import { graphvizJsonToGeometry } from "../../layout/graphviz_geometry.js";
@@ -83,7 +84,7 @@ export const aigFeature = defineDomainFeature({
           const value = cache.get(key); cache.delete(key); cache.set(key, value); return value;
         }
         const json = await layout.render(diagram.dot, { signal });
-        const value = graphvizJsonToGeometry(json, { nodeLabels: diagram.nodeLabels });
+        const value = graphvizJsonToGeometry(restoreAigFanout(json, diagram.fanout), { nodeLabels: diagram.nodeLabels });
         if (signal?.aborted) throw Object.assign(new Error("AIG layout cancelled"), { name: "AbortError" });
         if (!cache.has(key) && value.nodes.length <= MAX_CACHE_NODES) {
           while (cache.size && (cache.size >= MAX_CACHE_ENTRIES || cacheNodes + value.nodes.length > MAX_CACHE_NODES)) {
@@ -127,7 +128,7 @@ export const aigFeature = defineDomainFeature({
 
 function projectAigDiagram(imported, { presentationPolicy } = {}) {
   if (!imported.model.nodes.length) return { dot: null };
-  return { dot: projectAigDot(imported.model, presentationPolicy),
+  return { ...projectAigLayout(imported.model, presentationPolicy),
     style: normalizeAigPresentation(presentationPolicy).viewStyle, scope: imported.analysisScopeLabel || "whole",
     levels: imported.model.nodes.map(node => node.level),
     nodeLabels: new Map(imported.model.nodes.map((node) => [node.id, node.label])) };
