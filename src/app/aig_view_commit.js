@@ -55,7 +55,7 @@ export function commitAigView({ next, restore, candidateMount, empty, previous, 
     if (!sameGraph) shell.switchShell(true);
     exportButton.disabled = Boolean(empty);
     canvas.apply();
-    if (policyChanged) shell.applyShapeStyles();
+    if (policyChanged) shell.applyShapeStyles(restore.presentationPolicy, livePolicy);
     structure.attach(next, objectElements);
     // Preserve live panel inputs on relayout, including IME composition.
     select(restoredId, false, { refreshDetails, preserveAnalysis: true, previousId,

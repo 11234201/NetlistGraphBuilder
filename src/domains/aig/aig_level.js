@@ -6,7 +6,7 @@ import { bindAigCiLevels } from "./aig_ci_level.js";
 
 // Keep one candidate or an ambiguity marker per kind. Repeated lookups of a
 // common DOT label remain bounded even in graphs with many equally named gates.
-function indexLevelPoints(model) {
+function indexLevelPoints(model, inputOnly) {
   const names = new Map();
   const inputs = new Map();
   function addCandidate(index, key, node) {
@@ -15,17 +15,19 @@ function indexLevelPoints(model) {
   }
   function add(name, node, port) {
     if (!name) return;
+    if (port && node.kind === "pi") addCandidate(inputs, name, node);
+    if (inputOnly) return;
     if (!names.has(name)) names.set(name, new Map());
     const byKind = names.get(name);
     addCandidate(byKind, node.kind, node);
     if (port) addCandidate(byKind, "port", node);
-    if (port && node.kind === "pi") addCandidate(inputs, name, node);
   }
   for (const node of model.nodes) {
+    if (inputOnly && node.kind !== "pi") continue;
     const isPort = node.kind === "pi" || node.kind === "po";
     const portIds = new Set();
     for (const ref of node.sourceRefs) {
-      if (ref.generatedFor) continue;
+      if (ref.generatedFor || inputOnly && ref.alias) continue;
       const port = isPort && !ref.alias;
       if (port) portIds.add(ref.id);
       add(ref.id, node, port);
@@ -41,9 +43,9 @@ function indexLevelPoints(model) {
 function resolvePoint({ names, inputs }, row, file) {
   const byKind = names.get(row.point);
   let candidate;
-  if (byKind) {
-    if (row.inputOnly) candidate = inputs.get(row.point);
-    else if (row.kind) candidate = byKind.get(row.kind);
+  if (row.inputOnly) candidate = inputs.get(row.point);
+  else if (byKind) {
+    if (row.kind) candidate = byKind.get(row.kind);
     else if (byKind.has("port")) candidate = byKind.get("port");
     else candidate = byKind.size === 1 ? byKind.values().next().value : null;
   }
@@ -57,9 +59,11 @@ function resolvePoint({ names, inputs }, row, file) {
 }
 
 function bindReports(model, file) {
-  const points = indexLevelPoints(model);
+  let points;
   const reports = new Map();
   for (const row of readAigLevelRows(file)) {
+    // One header governs the file. Shorthand can only name primary inputs.
+    points ??= indexLevelPoints(model, row.inputOnly);
     const node = resolvePoint(points, row, file);
     const { id } = node;
     if (!reports.has(id)) reports.set(id, { values: { at: null, rt: null, slack: null, slackDerived: false }, lines: {} });

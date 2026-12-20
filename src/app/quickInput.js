@@ -11,7 +11,7 @@ const TIMING_DIRECTIVE_PATTERN = /^\s*@(?:module|stage|unit)\b/im;
 const TIMING_HEADER_PATTERN =
   /^\s*(?:point|name|object|pin|path|node)(?:\s+|\s*,\s*)(?:at|arrival|rt|rat|required|slack|delay|incr|slew|trans|transition|edge|rf|pol|kind|type)\b/im;
 const TIMING_ROW_PATTERN =
-  /^\s*(?:\\\S+|"[^"]+"|[A-Za-z_$/][\w$.[\]/\\-]*)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)/im;
+  /^\s*(?:\\\S+|"[^"]+"|[A-Za-z_$/][\w$.[\]/\\-]*)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)/im;
 
 // A failed classification could have been the main design. A known AIG
 // cannot own Netlist attachments even when it fails to open.

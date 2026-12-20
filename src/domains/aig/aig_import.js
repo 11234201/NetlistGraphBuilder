@@ -9,11 +9,27 @@ import { applyAigLevelFile } from "./aig_level.js";
 import { freezeAig, requireAig } from "./aig_diagnostics.js";
 import { isAigerSource } from "../../contracts/aig_import_limits.js";
 
+// A pasted BLIF may start with millions of short comment lines. Skip them
+// iteratively so format detection never needs a backtracking stack per line.
+function hasBlifHeader(text) {
+  if (typeof text !== "string") return false;
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] === "#") {
+      const newline = text.indexOf("\n", index);
+      if (newline < 0) return false;
+      index = newline + 1;
+    } else if (/\s/.test(text[index])) index++;
+    else return /^\.model\b/.test(text.slice(index, index + 7));
+  }
+  return false;
+}
+
 export function importAigSource(text, options = {}) {
   requireAig(!isAigerSource(text, options.name),
     "AIGER is not supported. Export ABC AIG DOT or two-input BLIF and open that file.",
     options, { line: 1, column: 1 }, "aig.unsupported-aiger");
-  const format = options.format === "dot" ? "abc-dot" : options.format || (/\.blif$/i.test(options.name || "") || /^\s*(?:#[^\n]*\n\s*)*\.model\b/.test(text) ? "blif" : "abc-dot");
+  const format = options.format === "dot" ? "abc-dot" : options.format || (/\.blif$/i.test(options.name || "") || hasBlifHeader(text) ? "blif" : "abc-dot");
   requireAig(["abc-dot", "blif"].includes(format), "Supported formats are ABC AIG DOT and flat two-input BLIF", options);
   const source = format === "abc-dot" ? parseDotSource(text, options) : parseBlifSource(text, options);
   options.onNormalize?.();

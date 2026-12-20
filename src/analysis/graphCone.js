@@ -13,7 +13,7 @@ export function summarizeGraphCone(graph, startNodeIds, direction, nodeById) {
   return walkGraphCone(graph, null, { startNodeIds, direction }, { nodeById, summaryOnly: true });
 }
 
-function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOnly = false } = {}) {
+function walkGraphCone(graph, startNodeId, options, { nodeById, roots, indexed, summaryOnly = false } = {}) {
   const direction = options.direction === "fanin" ? "fanin" : "fanout";
   const maxDepth = normalizeBudget(options.maxDepth);
   const nodes = graph?.nodes || [];
@@ -36,7 +36,8 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
   // An omitted seed can also be reached from several visible drivers.
   // Count it once, independently of the number of cut branches.
   const omittedRoots = hiddenRootNodeCount ? new Set(requestedStartNodeIds.slice(startNodeIds.length)) : null;
-  const adjacency = summaryOnly && isImmutableSnapshot(graph) ? null : buildAdjacency(edges, direction, !summaryOnly);
+  const readAdjacent = indexed && (direction === "fanin" ? indexed.incomingEdges : indexed.outgoingEdges);
+  const adjacency = readAdjacent || summaryOnly && isImmutableSnapshot(graph) ? null : buildAdjacency(edges, direction, !summaryOnly);
   const depthByNode = new Map(startNodeIds.map((nodeId) => [nodeId, 0]));
   const queue = [...startNodeIds];
   const maximumFrontier = normalizeBudget(options.maximumFrontier);
@@ -53,9 +54,11 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
     }
     if (maxDepthReached >= maxDepth) break;
     const nodeId = queue[index];
-    const adjacent = adjacency ? adjacency.get(nodeId) : inspectionEdges(graph, nodeId, direction);
+    const adjacent = readAdjacent ? readAdjacent(nodeId) :
+      adjacency ? adjacency.get(nodeId) : inspectionEdges(graph, nodeId, direction);
     if (!adjacent?.length) continue;
-    const ordered = summaryOnly && maxDepthReached === 0 && adjacent.length > 1 ? [...adjacent].sort(compareEdges) : adjacent;
+    const ordered = (indexed || summaryOnly && maxDepthReached === 0) && adjacent.length > 1
+      ? [...adjacent].sort(compareEdges) : adjacent;
     for (const edge of ordered) {
       const nextNodeId = direction === "fanin" ? edge.source : edge.target;
       if (!nodeById.has(nextNodeId) || depthByNode.has(nextNodeId)) continue;
@@ -70,7 +73,8 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
   }
 
   if (summaryOnly) return { immediateNodeIds, nodeCount: queue.length, maxDepthReached };
-  const includedEdges = edges.filter((edge) =>
+  const candidates = indexed ? queue.flatMap(id => indexed.incomingEdges(id)) : edges;
+  const includedEdges = candidates.filter((edge) =>
     depthByNode.has(edge.source) && depthByNode.has(edge.target)
   );
 
@@ -79,7 +83,7 @@ function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOn
     startNodeIds,
     direction,
     maxDepth,
-    nodeIds: nodes.filter((node) => depthByNode.has(node.id)).map((node) => node.id),
+    nodeIds: indexed ? queue : nodes.filter((node) => depthByNode.has(node.id)).map((node) => node.id),
     edgeIds: includedEdges.map((edge) => edge.id),
     immediateNodeIds,
     depthByNode,
@@ -104,10 +108,20 @@ export function createConeGraph(graph, startNodeId, options = {}) {
   };
 }
 
+// An indexed caller provides the nodes and incident edges of its current
+// scope. Visit internal edges once at their target, then add the output cuts.
+function* indexedEdges(indexed, nodeIds) {
+  for (const id of nodeIds) {
+    yield* indexed.incomingEdges(id);
+    for (const edge of indexed.outgoingEdges(id)) if (!nodeIds.has(edge.target)) yield edge;
+  }
+}
+
 export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
   const faninDepth = normalizeBudget(options.faninDepth ?? 3);
   const fanoutDepth = normalizeBudget(options.fanoutDepth ?? 3);
-  const nodeById = new Set((graph?.nodes || []).map(node => node.id));
+  const indexed = options.neighborhoodIndex;
+  const nodeById = indexed?.nodeById ?? new Set((graph?.nodes || []).map(node => node.id));
   const rootNodeIds = normalizeStartNodeIds(
     options.rootNodeIds === undefined ? startNodeId : options.rootNodeIds,
     nodeById
@@ -123,7 +137,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     direction, maxDepth,
     maximumVisibleNodes: options.maximumVisibleNodes,
     maximumFrontier: options.maximumFrontier
-  }, { nodeById, roots: seedNodeIds });
+  }, { nodeById, roots: seedNodeIds, indexed });
   const fanin = traverse("fanin", faninDepth);
   const fanout = traverse("fanout", fanoutDepth);
   const candidateNodeIds = new Set([
@@ -149,7 +163,8 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
   const omittedNetEndpoints = seeds.length > maximumVisibleNodes
     ? netSeedNodeIds.reduce((n, id) => n + Number(nodeById.has(id) && !nodeIds.has(id)), 0) : 0;
   const edgeIds = [], cutEdges = [];
-  for (const edge of graph?.edges || []) {
+  const candidates = indexed ? indexedEdges(indexed, nodeIds) : graph?.edges || [];
+  for (const edge of candidates) {
     const sourceVisible = nodeIds.has(edge.source), targetVisible = nodeIds.has(edge.target);
     if (sourceVisible && targetVisible) edgeIds.push(edge.id);
     else if (sourceVisible || targetVisible) cutEdges.push(edge);
@@ -161,7 +176,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     netSeedNodeIds,
     faninDepth,
     fanoutDepth,
-    nodeIds: (graph?.nodes || []).filter((node) => nodeIds.has(node.id)).map((node) => node.id),
+    nodeIds: indexed ? visibleNodeIds : (graph?.nodes || []).filter((node) => nodeIds.has(node.id)).map((node) => node.id),
     edgeIds,
     cutEdges,
     fanin,

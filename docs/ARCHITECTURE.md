@@ -485,6 +485,7 @@ BLIF 归一化 v3 在折叠别名和生成显示标签前取定义 ID。无尾�
 ABC DOT 继续使用 v1。公共工作区在创建候选会话前调用领域的 `restoreView(document, restore)`，不读取领域字段。AIG 恢复器只为有旧对象引用的 BLIF v1/v2 存档从原 AST 重建对应的旧编号，按定义、极性和原始输入槽迁移节点及边选区、来源映射、Focused 和 Show Path。保存实际版本后不重复迁移。失败仍由原候选工作区边界记录并保留旧视图。
 
 - `domains/aig/` 解析 ABC DOT 和平坦组合 BLIF。parser 保留 cover、注释和源位置，语义层将最多两输入的函数归约为常量、别名、AND 和反相边。XOR/XNOR 的辅助点保留生成声明来源。规范化保留输入槽与极性，以独立索引绑定设计名、driver 与输出端口，搜索和映射表共享该身份。
+- ABC DOT 的默认标签会应用到多个节点，`\N` 会替换为完整节点名。语义层在拼接前检查所有逻辑节点展开后的标签总长度，上限与源文本相同，均为 16,777,216 个 UTF-16 代码单元。超限时以 `aig.dot-label-limit` 指明触发限制的节点及源位置，保留原工作区。
 - `aig_view_query` 从源模型提取多根 Focused 子图。真实节点与内部边交给结构分析；截断处的显示节点和带极性的边交给 Graphviz、Scene 和 SVG。整个文档的搜索索引仍可定位范围外对象。存档保存规范化版本、roots 与两向深度，恢复时在已重新导入的文档上校验 roots。
 - `bootstrap/default_domains.js` 静态注册 Netlist 与 AIG。AIG 的 `createWorkspaceStages` 贡献通过公共 `runViewPipeline` 执行；应用公共层没有领域 ID 分支。AIG 曲线使用 `curve-geometry.v1` 的中心/边界、三次样条路径、箭头及文字坐标，不进入 `edge.points`、wireRoutes、正交 validator 或 Adjust。
 - `application/domain_workspace.js` 在独立候选 Document/ViewSession 中运行 JobCoordinator，首个 Scene 成功后由装配层在分离 DOM 中渐进挂载并原子提交。展示重新布局使用独立候选 ViewSession，共享当前不可变 Document，并将候选 presentationPolicy 传入流水线；释放旧会话不关闭仍被使用的文档。失败、取消、过期成功或错误不会替换当前视图；候选和旧文档的 jobs、sessions、artifacts 随生命周期释放。

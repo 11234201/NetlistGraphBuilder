@@ -26,6 +26,28 @@ function index(ids, edges, outputs = []) {
     new Map(ids.map((id) => [id, { key: id, label: id, starts: [id], ends: [id] }])));
 }
 
+test("sparse and dense path reports retain lexical level, automatic endpoint and diagnostic order", () => {
+  const sources = Array.from({ length: 40 }, (_, i) => "input" + i);
+  const expected = sorted(sources);
+  const arcs = sources.map(source => ({ source, target: "out", wire: source + ":out" }));
+  const inputs = sources.map(id => ({ id, label: id, displayId: id, upstreamIssue: "unknown-input",
+    boundaryDiagnostic: { nodeId: id } }));
+  const output = { id: "out", label: "out", displayId: "out" };
+  const endpoints = new Map([["out", { label: "out", ends: ["out"] }]]);
+  for (const extra of [0, 1, 1000]) {
+    const unrelated = Array.from({ length: extra }, (_, i) => ({ id: "unused" + i }));
+    const graph = createPathIndex([output, ...unrelated, ...inputs], arcs.toReversed(), endpoints);
+    const path = graph.query(query([], ["out"]));
+    assert.equal(path.status, "partial");
+    assert.deepEqual([...path.levels.keys()], [...expected, "out"]);
+    assert.deepEqual(path.starts.map(row => row.id), expected);
+    assert.deepEqual(path.boundaryDiagnostics.map(row => row.nodeId),
+      expected.slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics));
+    assert.equal(path.boundaryDiagnosticCount, sources.length);
+    assert.equal(path.boundaryDiagnosticsTruncated, true);
+  }
+});
+
 test("path union and min/max equal an independent all-path oracle on every four-vertex DAG", () => {
   const ids = ["a", "b", "c", "d"];
   const possible = ids.flatMap((source, i) => ids.slice(i + 1).map((target) => ({ source, target, wire: source + target })));

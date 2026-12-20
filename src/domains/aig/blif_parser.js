@@ -10,7 +10,7 @@ export function parseBlifSource(text, options = {}) {
   let pending = null;
   let previousRow = null;
   let current = null;
-  let offset = 0, line = 0;
+  let offset = 0, line = 0, ports = 0;
   while (offset < text.length) {
     const newline = text.indexOf("\n", offset);
     const end = newline < 0 ? text.length : newline;
@@ -40,6 +40,13 @@ export function parseBlifSource(text, options = {}) {
     previousRow = null;
     const statement = pending || { fields: [], positions: [] };
     for (const token of (continued ? part.slice(0, -1) : part).matchAll(/\S+/g)) {
+      // A short repeated token can fit millions of times in the text limit.
+      // Bound the retained fields before allocating their source positions.
+      const directive = statement.fields[0];
+      if (directive === ".inputs" || directive === ".outputs") ports++;
+      if (ports > AIG_IMPORT_LIMITS.objects || statement.fields.length > AIG_IMPORT_LIMITS.objects)
+        requireAig(false, `BLIF object count exceeds the ${AIG_IMPORT_LIMITS.objects}-object import limit`,
+          source, statement.positions[0], "blif.object-limit");
       statement.fields.push(token[0]);
       statement.positions.push({ line, column: token.index + 1 });
     }

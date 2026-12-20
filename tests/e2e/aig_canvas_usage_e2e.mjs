@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
 import { readAigArchive } from "./aig_archive.mjs";
@@ -126,9 +127,17 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("f");
     assert.equal((await readAigArchive(page)).selectedId, gate);
+    // The last large highlight job has finished. Its element map must not
+    // pin the previous SVG until another high-fanout selection is made.
+    await page.evaluate(() => { window.priorCanvas = new WeakRef(document.querySelector("#schematicMount svg")); });
     await policy("viewStyle", "standard"); await idle();
     assert.equal(await active(), gate);
     assert.equal(await tabStops.count(), 1);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
+      assert.equal(await page.evaluate(() => !window.priorCanvas.deref()), true, "retired SVG released");
+    } finally { await cdp.detach(); }
     await page.keyboard.press("Tab");
     assert.equal(await active(), undefined);
 
@@ -151,11 +160,54 @@ await runBrowserTest(async ({ browser, url }) => {
     await el("#domainInspector [data-aig-analysis-select]").filter({ hasText: "MUX2 · y" }).first().press("Enter");
     assert.match(await el(".aig-analysis-formula").textContent(), /s \?/);
     await page.keyboard.press("f");
+    const halo = await el(".aig-analysis-halo").first().elementHandle();
+    const overlayColors = () => el(".aig-edge[data-aig-analysis-role] :is(.aig-edge-path, .aig-edge-arrow)")
+      .evaluateAll(shapes => shapes.map(shape => shape.getAttribute("stroke")));
+    const colorsBefore = await overlayColors();
+    await policy("critical", true);
+    assert.ok(await el(".aig-edge[data-aig-analysis-role] [data-aig-critical]").count());
+    assert.ok(await el('.aig-edge:not([data-aig-analysis-role]) .aig-edge-path[stroke="#dc2626"]').count());
+    assert.deepEqual(await overlayColors(), colorsBefore);
+    assert.equal(await halo.evaluate(node => node.isConnected), true, "critical edits preserve the structure overlay");
+    await halo.dispose();
     const layouts = await page.evaluate(() => window.layouts);
     for (const index of [0, 1, 0]) { await el("#aigGraphSelect").selectOption({ index }); await idle(); }
     assert.equal(await page.evaluate(() => window.layouts), layouts);
     assert.equal((await readAigArchive(page)).graphId, original.graphId);
     assert.equal((await readAigArchive(page)).selectedId, gate);
+    await page.evaluate(() => {
+      const original = SVGElement.prototype.setAttribute;
+      SVGElement.prototype.setAttribute = function (name, value) {
+        if (name === "data-aig-critical") {
+          SVGElement.prototype.setAttribute = original;
+          throw new Error("Critical edge paint failed", { cause: new Error("Test SVG write failure") });
+        }
+        return original.call(this, name, value);
+      };
+    });
+    await policy("critical", true);
+    assert.equal(await el('[data-domain-policy="critical"]').isChecked(), false);
+    assert.equal(await el('.aig-node-shape[fill="#fee2e2"], .aig-edge-path[stroke="#dc2626"]').count(), 0);
+    assert.equal((await readAigArchive(page)).presentationPolicy.critical, false);
+    const entry = el("#processLogList .level-error").filter({ hasText: "Critical edge paint failed" });
+    await entry.locator("summary").click();
+    const details = JSON.parse(await entry.locator("pre").innerText());
+    assert.equal(details.operation, "aig.overlay.update");
+    assert.equal(details.code, "aig.overlay.update.failed");
+    assert.equal(details.field, "critical");
+    assert.equal(details.recovery, "restored-overlay");
+    assert.ok(details.sessionId && details.documentId && details.viewScopeId);
+    assert.match(details.error.stack, /Critical edge paint failed/);
+    assert.equal(details.error.cause.message, "Test SVG write failure");
+    const saved = page.waitForEvent("download");
+    await el("#exportProcessLogButton").click();
+    const logText = await readFile(await (await saved).path(), "utf8");
+    const events = logText.trim().split("\n").map(JSON.parse).filter(row => row.details?.operation === details.operation);
+    assert.deepEqual(events.map(row => row.details), [details]);
+    await policy("critical", true);
+    assert.ok(await el(".aig-edge-path[data-aig-critical]").count());
+    assert.equal((await readAigArchive(page)).selectedId, gate);
+    assert.equal(await page.evaluate(() => window.layouts), layouts);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

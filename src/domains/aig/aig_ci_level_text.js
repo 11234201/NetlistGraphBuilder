@@ -26,16 +26,20 @@ function firstLine(text) {
 export function isAigCiLevelText(text) {
   const first = firstLine(text);
   if (!first) return false;
+  // Ordinary Level rows have no CI header. In particular, avoid allocating
+  // a column object for every delimiter before the five-field reader runs.
+  const possibleCi = /^\s*"?ci(?:"|[\s,]|$)/.test(first.raw) || /\bnewCiLv\b/.test(first.raw);
+  if (!possibleCi) return false;
   try {
     const { fields } = splitDelimitedHeader(first.raw,
       { firstColumn: "ci", requiredColumns: ["newCiLv"], maxFields: AIG_IMPORT_LIMITS.tokens });
-    if (fields.slice(1).some(({ value }) => value === "newCiLv")) return true;
+    if (fields.some(({ value }, index) => index > 0 && value === "newCiLv")) return true;
     const dataRow = fields.length >= 2 && fields.length <= 8 && areNumericOrMissingFields(fields, { start: 1, end: 6 });
     if (dataRow) return false;
     if (fields.some(({ value }) => value === "newCiLv")) return true;
     return fields[0]?.value === "ci";
   } catch {
-    return /^\s*"?ci(?:"|[\s,]|$)/.test(first.raw) || /\bnewCiLv\b/.test(first.raw);
+    return true;
   }
 }
 

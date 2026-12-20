@@ -74,7 +74,7 @@ export function completeEndpointRead(iterator) {
 }
 
 export function* rankAigEndpoints(endpoints, text) {
-  const term = text.trim().toLowerCase(), words = term.split(/\s+/);
+  const term = text.trim().toLowerCase(), words = [...new Set(term.split(/\s+/))];
   const groups = Array.from({ length: 7 }, () => []);
   let scanned = 0;
   if (term) for (const entry of endpoints.values()) {

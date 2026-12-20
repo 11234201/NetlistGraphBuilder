@@ -8,7 +8,7 @@ const normalized = text => (text || "").trim().toLowerCase();
 export function createListScan({ count, textAt, query, categories, category, base = null,
   changeCategory = false, previousQuery, order }) {
   const term = normalized(query), prefix = normalized(previousQuery);
-  const words = textAt && term ? term.split(/\s+/) : null;
+  const words = textAt && term ? [...new Set(term.split(/\s+/))] : null;
   const buildCategory = changeCategory && category && categories?.values.some(([key]) => key === category);
   const nextBase = changeCategory ? (buildCategory ? [] : null) : base;
   const matches = words ? [] : nextBase;

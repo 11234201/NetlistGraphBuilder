@@ -1,4 +1,4 @@
-import { AIG_IMPORT_LIMITS, requireAig } from "./aig_diagnostics.js";
+import { AIG_IMPORT_LIMITS, aigError, requireAig } from "./aig_diagnostics.js";
 
 export function adaptAbcDot(source, options = {}) {
   const context = { ...options, format: "abc-dot" };
@@ -6,11 +6,13 @@ export function adaptAbcDot(source, options = {}) {
   const byId = new Map();
   const helpers = new Set();
   const outputs = [];
+  let labelBudget = AIG_IMPORT_LIMITS.sourceCharacters;
   for (const record of source.nodes) {
     const attributes = record.attributes;
     const shape = attributes.shape || "ellipse";
-    const label = attributes.label === undefined ? record.id : decodeLabel(attributes.label, record.id);
     if (shape === "plaintext") { helpers.add(record.id); continue; }
+    const label = decodeLabel(record, labelBudget, context);
+    labelBudget -= label.length;
     let kind = { triangle: "pi", invtriangle: "po", ellipse: "and" }[shape];
     if (shape === "box" && /^(?:Const)?[01]$/.test(label.trim())) kind = "constant";
     requireAig(Boolean(kind), `Unsupported ABC AIG node shape '${shape}' at ${record.id}`, context, record);
@@ -117,24 +119,42 @@ export function adaptAndNotBlif(source, options = {}) {
   return { name, format: "blif", nodes, outputs: outputs.map((output) => ({ ...output, source: output.name, inverted: false })) };
 }
 
+// There are only 2, 4 and 16 Boolean functions for the supported arities.
+// A cube mask has one bit per matching input assignment. Build the small
+// tables once, keeping source positions and validation local to each row.
+const covers = [0, 1, 2].map(size => {
+  const assignments = Array.from({ length: 1 << size }, (_, bits) =>
+    Array.from({ length: size }, (_, slot) => (bits >> (size - slot - 1)) & 1));
+  const masks = new Map();
+  for (const [bit, inputs] of assignments.entries()) {
+    let patterns = [""];
+    for (const input of inputs) patterns = patterns.flatMap(prefix => [prefix + input, prefix + "-"]);
+    for (const cube of patterns) masks.set(cube, (masks.get(cube) || 0) | (1 << bit));
+  }
+  const gates = Array.from({ length: 1 << assignments.length }, (_, mask) =>
+    classifyFunction(size, assignments, assignments.map((_, bit) => (mask >> bit) & 1)));
+  return { masks, gates };
+});
+
 function classifyCover(declaration, context, location) {
   const size = declaration.arguments.length - 1;
-  const cubes = new Set();
-  let phase;
+  const { masks, gates } = covers[size];
+  let mask = 0, phase;
   for (const row of declaration.rows) {
     const rowLocation = { ...location, line: row.line, column: row.column };
     requireAig(row.fields.length === (size ? 2 : 1), "Invalid BLIF cover row", context, rowLocation, "blif.cover-row");
     const cube = size ? row.fields[0] : "";
     const output = row.fields.at(-1);
-    requireAig(cube.length === size && /^[01-]*$/.test(cube) && /^[01]$/.test(output), "Invalid BLIF cube or output value", context, rowLocation, "blif.cover-value");
+    const bits = masks.get(cube);
+    requireAig(bits && /^[01]$/.test(output), "Invalid BLIF cube or output value", context, rowLocation, "blif.cover-value");
     requireAig(phase === undefined || phase === Number(output), "Mixed ON/OFF BLIF covers are unsupported", context, rowLocation, "blif.cover-phase");
-    cubes.add(cube);
+    mask |= bits;
     phase = Number(output);
   }
-  phase ??= 1;
-  const cover = [...cubes];
-  const assignments = Array.from({ length: 1 << size }, (_, bits) => Array.from({ length: size }, (_, slot) => (bits >> (size - slot - 1)) & 1));
-  const values = assignments.map((bits) => cover.some((cube) => [...cube].every((character, slot) => character === "-" || Number(character) === bits[slot])) ? phase : 1 - phase);
+  return gates[phase === 0 ? (gates.length - 1) ^ mask : mask];
+}
+
+function classifyFunction(size, assignments, values) {
   if (values.every((value) => value === values[0])) return { kind: "constant", value: values[0] };
   for (let slot = 0; slot < size; slot++) for (const inverted of [false, true]) {
     if (values.every((value, index) => value === (assignments[index][slot] ^ Number(inverted)))) return { kind: "alias", literals: [{ slot, inverted }] };
@@ -156,6 +176,35 @@ function checkNames(ports, kind, context) {
   }
 }
 
-function decodeLabel(value, id) {
-  return value.replace(/\\([Nnlr\\])/g, (_, escaped) => escaped === "N" ? id : escaped === "\\" ? "\\" : "\n");
+// A default label applies to every node and each \N inserts the entire ID.
+// Charge expanded characters before joining fragments. Periodic joins keep
+// even a field consisting entirely of short escapes from growing a huge array.
+function decodeLabel(record, remaining, context) {
+  const { id, attributes: { label } } = record;
+  function charge(count) {
+    remaining -= count;
+    if (remaining < 0) throw aigError("Expanded DOT labels exceed the AIG source character limit", context,
+      { line: record.line, column: record.column, id: id.slice(0, 150) }, "aig.dot-label-limit");
+  }
+  if (label === undefined || !label.includes("\\")) {
+    const value = label ?? id;
+    charge(value.length);
+    return value;
+  }
+  const chunks = [], parts = [];
+  let start = 0;
+  for (const match of label.matchAll(/\\([Nnlr\\])/g)) {
+    const replacement = match[1] === "N" ? id : match[1] === "\\" ? "\\" : "\n";
+    charge(match.index - start + replacement.length);
+    parts.push(label.slice(start, match.index), replacement);
+    start = match.index + match[0].length;
+    if (parts.length === 8192) {
+      chunks.push(parts.join(""));
+      parts.length = 0;
+    }
+  }
+  charge(label.length - start);
+  parts.push(label.slice(start));
+  chunks.push(parts.join(""));
+  return chunks.join("");
 }

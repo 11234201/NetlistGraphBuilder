@@ -11,6 +11,7 @@ export function createLatestFrameScheduler(task, options = {}) {
     frameHandle = null;
     if (!hasPendingValue) return;
     const value = latestValue;
+    latestValue = undefined;
     hasPendingValue = false;
     task(value);
   };
@@ -29,6 +30,7 @@ export function createLatestFrameScheduler(task, options = {}) {
     cancel() {
       if (frameHandle !== null) cancelFrame(frameHandle);
       frameHandle = null;
+      latestValue = undefined;
       hasPendingValue = false;
     },
     get pending() {

@@ -31,6 +31,26 @@ test("frame scheduler flushes the final pointer value synchronously", () => {
   assert.equal(frames.pendingCount(), 0);
 });
 
+test("consuming a frame preserves payloads queued by its callback, even on failure", () => {
+  const frames = new FakeFrames(), values = [];
+  const failure = new Error("frame failed");
+  const scheduler = createLatestFrameScheduler(value => {
+    values.push(value);
+    if (value === "first") {
+      scheduler.schedule("second");
+      throw failure;
+    }
+  }, frames.options());
+  scheduler.schedule("cancelled");
+  scheduler.cancel();
+  scheduler.schedule("first");
+  assert.throws(() => frames.runNext(), error => error === failure);
+  assert.equal(scheduler.pending, true);
+  scheduler.flush();
+  assert.deepEqual(values, ["first", "second"]);
+  assert.equal(frames.pendingCount(), 0);
+});
+
 class FakeFrames {
   constructor() {
     this.nextId = 1;

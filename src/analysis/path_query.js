@@ -60,6 +60,13 @@ export function* buildPathIndex(vertices, arcs, endpoints, cuts = [],
     if (++scanned % 256 === 0) yield;
   }
   const orderedIds = [...all].sort();
+  // Sort sparse selections directly. For dense ones, filtering the already
+  // sorted index costs less than another k log k sort.
+  function orderedSubset(ids) {
+    if (ids.size === orderedIds.length) return orderedIds;
+    return ids.size * Math.log2(ids.size + 1) < orderedIds.length
+      ? [...ids].sort() : orderedIds.filter((id) => ids.has(id));
+  }
   let previousKey, previousResult;
   return { endpoints, query(value) {
     const query = normalizeShowPath(value);
@@ -163,7 +170,8 @@ export function* buildPathIndex(vertices, arcs, endpoints, cuts = [],
     }
     const order = topologicalOrder(nodes, members);
     if (order.length !== members.size) reasons.add(cycleReason);
-    const automatic = (direction) => orderedIds.filter((id) => members.has(id) && !nodes.get(id)[direction].length)
+    const orderedMembers = orderedSubset(members);
+    const automatic = (direction) => orderedMembers.filter((id) => !nodes.get(id)[direction].length)
       .map((id) => ({ id, name: nodes.get(id).label }));
     const actualStarts = starts.length ? starts : automatic("incoming");
     const actualEnds = ends.length ? ends : automatic("outgoing");
@@ -198,7 +206,7 @@ export function* buildPathIndex(vertices, arcs, endpoints, cuts = [],
     }
     const limit = SHOW_PATH_POLICY.maximumReportedEndpoints;
     const rows = (refs) => refs.slice(0, limit).map((ref) => row(ref, relative));
-    const boundaryDiagnostics = orderedIds.filter((id) => diagnosticIds.has(id))
+    const boundaryDiagnostics = orderedSubset(diagnosticIds)
       .slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics).map((id) => nodes.get(id).boundaryDiagnostic);
     return { work, unknownDistanceCount, nodeIds: displayNodes, edgeIds: displayEdges, reasons: [...reasons].sort(),
       boundaryDiagnostics, boundaryDiagnosticCount: diagnosticIds.size,
@@ -207,7 +215,7 @@ export function* buildPathIndex(vertices, arcs, endpoints, cuts = [],
       starts: rows(actualStarts), ends: rows(actualEnds), startCount: actualStarts.length, endCount: actualEnds.length,
       endpointsTruncated: actualStarts.length > limit || actualEnds.length > limit,
       automaticStarts: !starts.length, automaticEnds: !ends.length,
-      levels: new Map(orderedIds.filter((id) => members.has(id) && nodes.get(id).displayId).map((id) => [id, row({ id }, relative)])),
+      levels: new Map(orderedMembers.filter((id) => nodes.get(id).displayId).map((id) => [id, row({ id }, relative)])),
       // One source at a time, including automatically discovered sources.
       // Never materialize a sources-by-nodes distance matrix.
       fromStart: createStartDistanceReader({ nodes, order, members })

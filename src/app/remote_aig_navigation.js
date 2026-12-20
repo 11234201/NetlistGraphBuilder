@@ -3,7 +3,24 @@ import { runViewportCommand } from "./remote_viewport_commands.js";
 import { parseFocusDepths } from "../contracts/remote_navigation.js";
 import { aigBindingFor, aigDefinitionRef, matchesAigRoot } from "../contracts/aig_identity.js";
 
+// Page the two adjacency lists in fanin-first order without copying the full fanout.
+function connectionPage(item, {incoming,outgoing}, group, page) {
+  if (group === "incoming") return pageRows(incoming,page);
+  if (group === "outgoing") return pageRows(outgoing,page);
+  if (group !== "connections") throw invalid("INVALID_ARGUMENT","Unknown AIG connection group");
+  if (item.source !== undefined && item.target !== undefined) return pageRows([item.source,item.target],page);
+  return pageRows({
+    length: incoming.length + outgoing.length,
+    slice(start,end) {
+      const offset = incoming.length;
+      if (start >= offset) return outgoing.slice(start - offset,end - offset);
+      return incoming.slice(start,end).concat(outgoing.slice(0,Math.max(0,end - offset)));
+    }
+  },page);
+}
+
 export function createRemoteAigNavigation(domain) {
+  const connectionIds = id => domain.navigation.connections(id,{idsOnly:true});
   function resolve(key,view) {
     const outer = reference(key);
     checkScope(outer,view);
@@ -12,7 +29,7 @@ export function createRemoteAigNavigation(domain) {
     const field = ref?.sourceId !== undefined ? "sourceId" : ref?.mappedName !== undefined ? "mappedName" : null;
     const id = typeof ref === "string" ? ref : field ? ref[field] : ref?.localId ?? ref?.id;
     const slot = ref?.slot !== undefined && ref.nodeId;
-    let object = slot ? domain.navigation.connections(ref.nodeId).incoming.find(e => String(e.slot) === String(ref.slot)) :
+    let object = slot ? connectionIds(ref.nodeId).incoming.map(id => domain.navigation.object(id)).find(e => String(e.slot) === String(ref.slot)) :
       field ? null : domain.navigation.object(id);
     if (!object && !slot && id && (field || typeof ref === "string")) {
       const ids = domain.navigation.named(id,field);
@@ -130,19 +147,22 @@ export function createRemoteAigNavigation(domain) {
       if (page.page > 1 && !page.items.length) throw invalid("PAGE_OUT_OF_RANGE","Source page is out of range");
       return {...page,object:info,group:opts.group};
     }
-    const edges = nav.connections(item.id);
     if (action === "connections") {
-      const groups = {incoming:edges.incoming,outgoing:edges.outgoing,connections:[...edges.incoming,...edges.outgoing]};
-      if (item.source !== undefined && item.target !== undefined)
-        groups.connections = [nav.object(item.source),nav.object(item.target)].filter(Boolean);
       const group = opts.group || "connections";
-      if (!Object.hasOwn(groups,group)) throw invalid("INVALID_ARGUMENT","Unknown AIG connection group");
-      return {...pageRows(groups[group].map(edge => ({...record(edge,view),source:edge.source,target:edge.target,slot:edge.slot})),opts["page-number"]),object:info,group};
+      const page = connectionPage(item,connectionIds(item.id),group,opts["page-number"]);
+      const items = page.items.map(id => {
+        const edge = nav.object(id);
+        return {...record(edge,view),source:edge.source,target:edge.target,slot:edge.slot};
+      });
+      return {...page,items,object:info,group};
     }
-    const fields = {summary:info,connections:{incoming:edges.incoming.length,outgoing:edges.outgoing.length},source:{
+    const fields = {summary:info,get connections() {
+      const edges = connectionIds(item.id);
+      return {incoming:edges.incoming.length,outgoing:edges.outgoing.length};
+    },source:{
       id:item.id,description:item.description,source:item.source,target:item.target,slot:item.slot,sourceRefs:item.sourceRefs,nameMappings:item.nameMappings},
-      analysis:{...nav.analysis(item.id), ...(item.kind ? {topologyLevel:item.level} : {}),
-        ...(item.levelReport ? {levelReport:item.levelReport} : {})}};
+      get analysis() { return {...nav.analysis(item.id), ...(item.kind ? {topologyLevel:item.level} : {}),
+        ...(item.levelReport ? {levelReport:item.levelReport} : {})}; }};
     if (opts.tab && !Object.hasOwn(fields,opts.tab)) throw invalid("INVALID_ARGUMENT","Unknown AIG inspector tab");
     return {object:info,...(opts.tab ? {[opts.tab]:fields[opts.tab]} : fields)};
   };

@@ -23,6 +23,47 @@ function label(presentation, node) {
   return text;
 }
 
+test("hidden block labels wait for a reveal while a selected pair still locates its endpoints", () => {
+  const stem = position("s", 55, 60, 28), merge = position("m", 188, 60, 28);
+  let scans = 0;
+  const geometry = { bounds: { width: 340, height: 220 },
+    get nodes() { scans++; return [stem, merge, position("root", 100, 82, 28)]; } };
+  const pair = selection(["root"]);
+  const view = { data: pair.data }, hidden = { structureLabels: false };
+  const empty = createStructurePresentation(geometry, view, hidden);
+  assert.equal(empty.labels.size, 0);
+  assert.equal(createStructurePresentation(geometry, view, hidden).labels, empty.labels);
+  assert.equal(scans, 0);
+  const shown = createStructurePresentation(geometry, view);
+  assert.equal(shown.labels.size, 1);
+  assert.equal(empty.labels.size, 0, "the original presentation remains unchanged after reveal");
+  assert.equal(createStructurePresentation(geometry, view, hidden).labels, shown.labels);
+  assert.equal(scans, 1);
+  const selected = createStructurePresentation(geometry, selection(["root"]), hidden);
+  assert.ok(label(selected, stem));
+  assert.ok(label(selected, merge));
+  assert.equal(scans, 2);
+});
+
+test("browsing AIG blocks and roots defers the independent index of pair witnesses", () => {
+  const { data } = selection(["s", "m"]);
+  const paths = data.reconvergence.results[0].paths;
+  let reads = 0;
+  const pair = id => ({ id, category: "reconvergence", get paths() { reads++; return paths; } });
+  const first = pair("pair1"), second = pair("pair2");
+  data.reconvergence.results = [second, first];
+  const query = createStructureQuery(data);
+  assert.equal(query.get(first.id), first);
+  assert.equal(query.uniqueRoots, 2);
+  assert.deepEqual(query.relatedTo(first, "block", { nodeIds: ["s", "m"] }).map(block => block.rootId), ["m", "s"]);
+  assert.equal(reads, 0);
+  assert.deepEqual(query.related(["s", "a", "m"], "reconvergence"), [first, second]);
+  assert.equal(reads, 2);
+  assert.deepEqual(query.relatedTo(first, "reconvergence", { nodeIds: ["b"] }), [second]);
+  assert.deepEqual(query.related(["s"], "unknown"), []);
+  assert.equal(reads, 2, "duplicate memberships and repeated selections reuse the same index");
+});
+
 test("endpoint text avoids actual nodes and visible block labels without moving the graph or reserving stale slots", () => {
   const stem = position("s", 55, 60, 28), merge = position("m", 188, 60, 28);
   const geometry = { bounds: { width: 340, height: 220 },

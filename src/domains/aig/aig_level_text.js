@@ -12,16 +12,28 @@ const kinds = new Set(["pi", "po", "and", "constant"]);
 // either notation, including CSV doubled quotes and literal whitespace.
 function splitFields(line, index, file) {
   const fields = [];
-  const token = /"((?:[^"]|"")*)"|([^\s,"]+)/y;
+  const token = /[^\s,"]+/y;
   const separator = /[ \t]*,[ \t]*|[ \t]+/y;
   let offset = line.search(/\S/);
   while (offset < line.length) {
-    token.lastIndex = offset;
-    const match = token.exec(line);
     const location = { line: index, column: offset + 1 };
-    if (!match || fields.length === 5) throw aigError("Expected at most five nonempty Level fields", file, location, "aig.level-row");
-    fields.push({ value: match[2] ?? match[1].replace(/""/g, '"'), column: offset + 1 });
-    offset = token.lastIndex;
+    const invalid = () => aigError("Expected at most five nonempty Level fields", file, location, "aig.level-row");
+    if (fields.length === 5) throw invalid();
+    if (line[offset] === '"') {
+      // A repeated regex alternation can exhaust its stack on a legal long
+      // field. Skip doubled quotes, then decode only the completed field.
+      let end = line.indexOf('"', offset + 1);
+      while (end >= 0 && line[end + 1] === '"') end = line.indexOf('"', end + 2);
+      if (end < 0) throw invalid();
+      fields.push({ value: line.slice(offset + 1, end).replace(/""/g, '"'), column: offset + 1 });
+      offset = end + 1;
+    } else {
+      token.lastIndex = offset;
+      const match = token.exec(line);
+      if (!match) throw invalid();
+      fields.push({ value: match[0], column: offset + 1 });
+      offset = token.lastIndex;
+    }
     if (offset === line.length) break;
     separator.lastIndex = offset;
     if (!separator.exec(line) || separator.lastIndex === line.length)

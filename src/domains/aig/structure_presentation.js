@@ -34,18 +34,20 @@ function available(box, bounds, occupied, labelsVisible = true) {
     !neighbors.some(other => (labelsVisible || !other.blockLabel) && overlaps(padded, other));
 }
 
-function labelLayout(geometry, data, query, needsEndpoints) {
+function labelLayout(geometry, data, query, needsEndpoints, labelsVisible) {
   if (!data) return { labels: new Map() };
   let byData = labelCache.get(geometry);
   if (!byData) { byData = new WeakMap(); labelCache.set(geometry, byData); }
   const cached = byData.get(data);
-  if (cached && (cached.positions || !needsEndpoints)) return cached;
-  const labels = cached?.labels || new Map();
-  if (!query.uniqueRoots && !needsEndpoints) {
-    const empty = { labels };
+  if (cached?.positions) return cached;
+  if (!needsEndpoints && (!query.uniqueRoots || !labelsVisible)) {
+    if (cached) return cached;
+    const empty = { labels: new Map() };
     byData.set(data, empty);
     return empty;
   }
+  // A newly populated map tells the canvas to install labels on first reveal.
+  const labels = !query.uniqueRoots && cached ? cached.labels : new Map();
   const occupied = new SpatialHashIndex(), positions = new Map();
   for (const node of geometry.nodes) { occupied.insert(node, nodeBox(node)); positions.set(node.id, node); }
   for (const [id, blocks] of [...query.rootEntries()].sort(([a], [b]) => compareStructureId(a, b))) {
@@ -97,7 +99,7 @@ export function createStructurePresentation(geometry, view = {}, policy = {}) {
     nodeRoles.set(selected.stemId, "stem"); nodeRoles.set(selected.mergeId, "merge");
   }
   const pair = selected?.category === "reconvergence", labelsVisible = policy.structureLabels !== false;
-  const layout = labelLayout(geometry, view.data, query, pair);
+  const layout = labelLayout(geometry, view.data, query, pair, labelsVisible);
   const endpoints = pair ? endpointLabels(layout, geometry.bounds, selected, labelsVisible) : {};
   return { active: Boolean(selected), dim: policy.structureDim !== false, labelsVisible,
     nodeRoles, edgeRoles, labels: layout.labels,

@@ -1,6 +1,7 @@
 import { aigBindingFor, aigDefinitionRef, aigMatchLabel, aigMatchRank, aigSignalText } from "../../contracts/aig_identity.js";
 
 const queryCache = new WeakMap();
+const lastSearch = new WeakMap();
 
 export function createAigQuery(model, analysis) {
   const existing = queryCache.get(model);
@@ -41,7 +42,11 @@ export function createAigQuery(model, analysis) {
       return [label ?? node.description ?? node.label, ...titleDetails.get(id)].join("\n");
     },
     incomingEdges, outgoingEdges,
-    connections(id) { return { incoming: incomingEdges(id), outgoing: outgoingEdges(id) }; }
+    connections(id, { idsOnly = false } = {}) {
+      if (!nodeById.has(id)) return { incoming: [], outgoing: [] };
+      if (idsOnly) return { incoming: analysis.incoming[id] || [], outgoing: analysis.outgoing[id] || [] };
+      return { incoming: incomingEdges(id), outgoing: outgoingEdges(id) };
+    }
   });
   queryCache.set(model, { analysis, query });
   return query;
@@ -90,17 +95,24 @@ export function aigSearchWindow(index, query = "", limit = index.length) {
   const term = String(query).trim().toLowerCase();
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : index.length;
   if (!term || !count) return { length: Math.min(count, index.length), at: i => browseEntry(index[i]) };
-  const words = term.split(/\s+/);
+  const words = [...new Set(term.split(/\s+/))];
   const groups = Array.from({ length: 7 }, () => []);
   let total = 0;
   const field = "\n" + term + "\n";
-  for (const entry of index) {
+  // Refining an all-words search can only remove hits. Keep one complete
+  // candidate list in index order, since exact ranks change while typing.
+  const previous = lastSearch.get(index);
+  const candidates = previous && term.startsWith(previous.term) ? previous.entries : index;
+  const entries = count >= index.length && Object.isFrozen(index) ? [] : null;
+  for (const entry of candidates) {
     const rank = entry.text.includes(field) ? exactHitRank(entry, term) : 6;
     if (groups[rank].length === count || (rank === 6 && !words.every(word => entry.text.includes(word)))) continue;
     groups[rank].push(entry);
+    entries?.push(entry);
     total++;
     if (groups[0].length === count) break;
   }
+  if (entries) lastSearch.set(index, { term, entries: total === index.length ? index : entries });
   const length = Math.min(count, total);
   return { length, at(i) {
     if (i < 0 || i >= length) return;
@@ -121,7 +133,7 @@ function browseEntry(entry) {
 // complete alias evidence, polarity text and canonical identity description.
 function createAigObjectFilter(term) {
   const field = "\n" + term + "\n";
-  const words = term.split(/\s+/);
+  const words = [...new Set(term.split(/\s+/))];
   return {
     matches(entry) {
       const text = entry.text ?? aigSignalText(entry).toLowerCase();
@@ -140,7 +152,8 @@ function createAigObjectFilter(term) {
 }
 
 function exactHitRank(entry, term) {
-  const source = entry.sourceRefs.find(ref => ref.id.toLowerCase() === term || ref.label?.toLowerCase() === term);
+  const source = entry.sourceRefs.find(ref => ref.id.toLowerCase() === term ||
+    ref.id !== ref.label && ref.label?.toLowerCase() === term);
   const mapping = entry.nameMappings?.find(row => row.name.toLowerCase() === term);
   const alias = source ? source.alias : mapping && mapping !== entry.primaryNameMapping;
   return aigMatchRank(term, { kind: alias ? null : entry.kind, sourceId: source?.id ?? source?.label,
@@ -148,7 +161,10 @@ function exactHitRank(entry, term) {
 }
 
 function describeHit(entry, term, words, rank) {
-  const hit = describeBindings(entry, hitBindings(entry, term, words));
+  // A label can identify a specific source even at partial rank (ABC DOT).
+  // Only skip exact binding resolution when no field equals the search text.
+  const exact = rank !== 6 || entry.text.includes("\n" + term + "\n");
+  const hit = describeBindings(entry, exact ? hitBindings(entry, term, words) : partialBindings(entry, words));
   const match = aigMatchLabel(rank);
   return match ? { ...hit, detail: [match, hit.detail || hit.id].join(" · ") } : hit;
 }
@@ -158,16 +174,24 @@ function hitBindings(entry, term, words) {
   const exact = (text) => typeof text === "string" && text.toLowerCase() === term;
   // The binding selected by Enter must explain the node's winning field.
   // A different alias may have mapped its name to the exact source ID.
-  const matches = mappings.filter(row => exact(row.signalId));
-  const sources = entry.sourceRefs.filter(ref => exact(ref.id));
-  if (sources.length) {
-    const mappedIds = new Set(matches.map((row) => row.signalId));
-    for (const ref of sources) if (!mappedIds.has(ref.id)) matches.push(ref);
+  const matches = [], byName = [], mappedIds = new Set();
+  for (const row of mappings) {
+    if (exact(row.signalId)) {
+      matches.push(row);
+      mappedIds.add(row.signalId);
+    } else if (exact(row.name)) byName.push(row);
   }
-  for (const row of mappings) if (!exact(row.signalId) && exact(row.name)) matches.push(row);
-  for (const ref of entry.sourceRefs) if (!exact(ref.id) && exact(ref.label)) matches.push(ref);
-  if (matches.length) return matches;
+  for (const ref of entry.sourceRefs) {
+    if (exact(ref.id)) {
+      if (!mappedIds.has(ref.id)) matches.push(ref);
+    } else if (ref.id !== ref.label && exact(ref.label)) byName.push(ref);
+  }
+  if (matches.length || byName.length) return matches.concat(byName);
   if (exact(entry.id) || exact(entry.label)) return entry.primaryNameMapping ? [entry.primaryNameMapping] : [];
+  return partialBindings(entry, words);
+}
+
+function partialBindings(entry, words) {
   const ref = partialBinding(entry, words);
   return ref ? [ref] : [];
 }

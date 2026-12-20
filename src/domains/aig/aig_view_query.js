@@ -23,40 +23,42 @@ export function restoreAigFocus(document, unitId, value) {
 export function queryAigView(document, session = {}) {
   const imported = document.model;
   const focused = session.viewMode === "focused" || session.mode === "focused";
-  if (!focused && !session.showPath?.enabled) {
+  const showPath = session.showPath?.enabled === true;
+  if (!focused && !showPath) {
     if ((session.viewMode || session.mode) !== "search-first") return imported;
     const model = { nodes: [], edges: [] };
     return { searchFirst: true, model, analysis: analyzeAig(model),
       analysisScopeId: "search-first", analysisScopeLabel: "search-first" };
   }
   const { model, analysis } = imported;
-  const path = session.showPath?.enabled ? aigPathIndex(model).query(session.showPath) : null;
-  const pathGraph = path ? { nodes: model.nodes.filter((n) => path.nodeIds.has(n.id)),
-    edges: model.edges.filter((e) => path.edgeIds.has(e.id)) } : model;
-  const rootNodeIds = normalizeFocusedRootIds(session.focusedRootRefs?.map((ref) => ref.localId) ?? session.rootNodeIds);
-  const focus = focused ? analyzeFocusedNeighborhood(pathGraph, rootNodeIds, { rootNodeIds, ...DEFAULT_FOCUSED_VIEW_POLICY,
-    faninDepth: normalizeViewDepth(session.faninDepth), fanoutDepth: normalizeViewDepth(session.fanoutDepth) }) : { nodeIds: pathGraph.nodes.map((n) => n.id),
-      edgeIds: pathGraph.edges.map((e) => e.id), cutEdges: [], truncated: false, hiddenEndpointCount: 0 };
+  const path = showPath ? aigPathIndex(model).query(session.showPath) : null;
   const full = createAigQuery(model, analysis);
+  const rootNodeIds = normalizeFocusedRootIds(session.focusedRootRefs?.map((ref) => ref.localId) ?? session.rootNodeIds);
+  const focus = focused ? analyzeFocusedNeighborhood(model, rootNodeIds, { ...DEFAULT_FOCUSED_VIEW_POLICY,
+    neighborhoodIndex: path ? {
+      nodeById: path.nodeIds,
+      incomingEdges: id => full.incomingEdges(id).filter(edge => path.edgeIds.has(edge.id)),
+      outgoingEdges: id => full.outgoingEdges(id).filter(edge => path.edgeIds.has(edge.id))
+    } : full,
+    faninDepth: normalizeViewDepth(session.faninDepth), fanoutDepth: normalizeViewDepth(session.fanoutDepth)
+  }) : { nodeIds: [...path.nodeIds], edgeIds: [...path.edgeIds], cutEdges: [], truncated: false, hiddenEndpointCount: 0 };
   const visibleNodeIds = new Set(focus.nodeIds.sort());
   const visibleEdgeIds = new Set(focus.edgeIds.sort());
   const analysisModel = { nodes: [...visibleNodeIds].map((id) => full.nodeById.get(id)),
     edges: [...visibleEdgeIds].map((id) => full.edgeById.get(id)) };
   const boundary = projectCut(focus, visibleNodeIds, full);
   if (path) {
-    const cutEdges = model.edges.filter((edge) => visibleNodeIds.has(edge.target) && !path.edgeIds.has(edge.id));
+    const cutEdges = [];
+    for (const id of visibleNodeIds) for (const edge of full.incomingEdges(id)) {
+      if (!path.edgeIds.has(edge.id)) cutEdges.push(edge);
+    }
     const inputs = projectCut({ cutEdges }, visibleNodeIds, full, true);
     boundary.nodes = boundary.nodes.concat(inputs.nodes);
     boundary.edges = boundary.edges.concat(inputs.edges);
   }
   const displayModel = { focused: true, ...(model.hasInputLevelOffsets && { hasInputLevelOffsets: true }),
     nodes: [...analysisModel.nodes, ...boundary.nodes], edges: [...analysisModel.edges, ...boundary.edges] };
-  const displayAnalysis = analyzeAig(displayModel);
-  // The logical critical path and fanout refer to the source design. Only
-  // connections in this display model participate in selection traversal.
-  displayAnalysis.fanout = analysis.fanout;
-  displayAnalysis.criticalNodes = focus.nodeIds.filter((id) => full.criticalNodes.has(id));
-  displayAnalysis.criticalEdges = focus.edgeIds.filter((id) => full.criticalEdges.has(id));
+  const displayAnalysis = analyzeAig(displayModel, { query: full, fanout: analysis.fanout });
   return { path, outsideRoots: path ? rootNodeIds.filter((id) => !path.nodeIds.has(id)) : [], model: displayModel, analysis: displayAnalysis, analysisModel, visibleNodeIds, visibleEdgeIds,
     analysisScopeId: visibleNodeIds.size === model.nodes.length && visibleEdgeIds.size === model.edges.length ? "whole" : JSON.stringify([focus.nodeIds, focus.edgeIds]),
     analysisScopeLabel: (focused ? `focused(${rootNodeIds.join(",")}) in=${focus.faninDepth} out=${focus.fanoutDepth}` : "whole") + (path ? " · Show Path" : ""),

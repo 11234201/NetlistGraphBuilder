@@ -23,7 +23,7 @@ export function revealAigNavigatorSelection(workspace, options, selectedId, fano
 export function getIndexes(workspace) {
   let context = panelIndexes.get(workspace.query);
   if (!context) {
-    context = { query: workspace.query, fanoutCounts: new Map() };
+    context = { query: workspace.query, bases: new Map() };
     panelIndexes.set(workspace.query, context);
   }
   return context;
@@ -73,6 +73,21 @@ function createOrder(workspace, sort) {
   };
 }
 
+// The unfiltered order ends in the unique node ID. A binary lookup avoids
+// building a second, full ID index for every sort or type switch.
+function basePosition(base, node, compare) {
+  if (!node) return -1;
+  let lo = 0, hi = base.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const delta = compare(base[mid], node);
+    if (!delta) return mid;
+    if (delta < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return -1;
+}
+
 // Standalone presenters can provide an array search instead of a full index.
 function arrayFilter(workspace, term) {
   const matches = term ? new Map(workspace.search(term, Number.MAX_SAFE_INTEGER).map(row => [row.id, row])) : null;
@@ -92,12 +107,14 @@ export function objectRows(workspace, context, { baseKey, query, sort, eligible 
   const previous = sameBase && context.objects;
   const indexed = workspace.searchIndex && workspace.query.objectFilter;
   const filter = indexed ? workspace.query.objectFilter(term) : arrayFilter(workspace, term);
-  const base = sameBase ? previous.base :
-    (indexed ? workspace.searchIndex : workspace.search("", Number.MAX_SAFE_INTEGER)).filter(eligible).sort(compare);
-  const positions = sameBase ? previous.positions : new Map();
-  if (!sameBase) {
+  // Keep at most three sorted arrays (name, depth and fanout). Thresholds and
+  // type combinations cannot accumulate indefinitely in an open document.
+  let base = context.bases.get(baseKey);
+  if (!base) {
+    base = (indexed ? workspace.searchIndex : workspace.search("", Number.MAX_SAFE_INTEGER)).filter(eligible).sort(compare);
     work.sorted = base.length;
-    for (let i = 0; i < base.length; i++) positions.set(base[i].id, i);
+    if (context.bases.size === 3) context.bases.delete(context.bases.keys().next().value);
+    context.bases.set(baseKey, base);
   }
 
   let order, inverse;
@@ -126,12 +143,12 @@ export function objectRows(workspace, context, { baseKey, query, sort, eligible 
   const original = i => order ? order[i] : i;
   const position = i => inverse ? (inverse[i] || 0) - 1 : i ?? -1;
   const rows = {
-    term, work, base, positions, order, count: order?.length ?? base.length,
+    term, work, base, order, count: order?.length ?? base.length,
     matches: filter.matches,
     keyAt: i => base[original(i)].id,
     rowNumber: i => original(i) + 1,
     findNumber: n => position(n - 1),
-    findKey: id => position(positions.get(id)),
+    findKey: id => position(basePosition(base, workspace.query.nodeById.get(id), compare)),
     at(i) {
       work.materialized++;
       return filter.describe(base[original(i)]);
@@ -159,7 +176,7 @@ export function nameRows(workspace, context, query) {
       context.characters = work.characters;
       work.normalized = all.length;
     }
-    const words = term.split(/\s+/);
+    const words = [...new Set(term.split(/\s+/))];
     const candidates = previous && term.startsWith(previous.term) ? previous.order : null;
     work.scanned = candidates?.length ?? all.length;
     order = [];

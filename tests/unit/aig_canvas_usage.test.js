@@ -8,6 +8,7 @@ import { createDomainWorkspace } from "../../src/application/domain_workspace.js
 import { aigFeature } from "../../src/domains/aig/aig_feature.js";
 import { changedFanoutNodes } from "../../src/domains/aig/aig_presentation.js";
 import { nextAigFocus } from "../../src/ui/aig_canvas_focus.js";
+import { applyAigShapeStyles } from "../../src/ui/aig_shape_styles.js";
 import { aigExample, openAigExample } from "../../src/app/aig_example.js";
 import { createDomainViewCommands } from "../../src/app/domain_view_commands.js";
 
@@ -95,4 +96,56 @@ test("threshold updates visit only crossing nodes and keyboard navigation preser
   assert.equal(step("e0", "ArrowRight", "c").id, "e1");
   assert.equal(step("e1", "ArrowDown").id, "b");
   assert.equal(step("e1", "ArrowUp").id, "c");
+});
+
+test("critical and fanout edits repaint only affected visible shapes, retaining analysis and inversion", () => {
+  const nodes = ["driver", "critical", "load", "other"].map(id => ({ id, kind: "and" }));
+  const edges = ["normal", "covered", "unrelated"].map(id => ({ id, inverted: true }));
+  const workspace = {
+    feature: aigFeature, displayModel: { nodes, edges },
+    displayAnalysis: { fanout: { driver: 4, critical: 1, load: 3, other: 1 } },
+    displayQuery: { nodeById: new Map(nodes.map(node => [node.id, node])),
+      edgeById: new Map(edges.map(edge => [edge.id, edge])),
+      criticalNodes: new Set(["driver", "critical"]), criticalEdges: new Set(["normal", "covered"]) }
+  };
+  const shape = (attributes = {}) => ({ attributes,
+    getAttribute: key => attributes[key] ?? null,
+    setAttribute(key, value) { attributes[key] = value; },
+    removeAttribute(key) { delete attributes[key]; }
+  });
+  const driver = shape(), path = shape(), arrow = shape();
+  const overlay = shape({ stroke: "purple", "stroke-width": "3.2", "stroke-dasharray": "5 4" });
+  const visits = [];
+  const elements = {
+    get(id) {
+      visits.push(id);
+      return {
+        hasAttribute: name => name === "data-aig-analysis-role" && id === "covered",
+        querySelectorAll(selector) {
+          if (id === "covered") {
+            assert.equal(selector, ".aig-edge-path");
+            return [overlay];
+          }
+          if (selector === ".aig-node-shape") return [id === "driver" ? driver : shape()];
+          return [selector === ".aig-edge-path" ? path : arrow];
+        }
+      };
+    }
+  };
+  const off = aigFeature.normalizePresentation({});
+  const on = aigFeature.normalizePresentation({ critical: true, fanout: true, fanoutThreshold: 3 });
+  applyAigShapeStyles(workspace, elements, off, on);
+  assert.deepEqual(visits.sort(), ["covered", "critical", "driver", "load", "normal"]);
+  assert.equal(driver.attributes.fill, "#fee2e2");
+  assert.equal(driver.attributes.stroke, "#ea580c");
+  assert.equal(arrow.attributes.fill, "#dc2626");
+  assert.equal(path.attributes["stroke-dasharray"], "5 4");
+  assert.deepEqual(overlay.attributes, { stroke: "purple", "stroke-width": "3.2", "stroke-dasharray": "5 4", "data-aig-critical": "" });
+  visits.length = 0;
+  applyAigShapeStyles(workspace, elements, on, { ...on, connectionHighlight: 2 });
+  assert.deepEqual(visits, []);
+  applyAigShapeStyles(workspace, elements, on, off);
+  assert.equal(overlay.getAttribute("data-aig-critical"), null);
+  assert.equal(path.attributes.stroke, "#64748b");
+  assert.equal(arrow.attributes.fill, "#64748b");
 });

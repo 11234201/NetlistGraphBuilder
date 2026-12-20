@@ -65,13 +65,16 @@ function renderDesign(workspace, options) {
   const { name, format, analysis, levelFile } = workspace.document;
   const threshold = thresholdOf(options);
   const context = getIndexes(workspace);
-  let highFanout = context.fanoutCounts.get(threshold);
-  if (highFanout === undefined) {
-    highFanout = Object.values(analysis.fanout).filter((count) => count >= threshold).length;
-    // A user may enter arbitrary thresholds; keep this presentation cache bounded.
-    if (context.fanoutCounts.size >= 8) context.fanoutCounts.clear();
-    context.fanoutCounts.set(threshold, highFanout);
+  if (!context.fanoutCounts) {
+    const counts = new Map();
+    for (const node of workspace.document.model.nodes) {
+      const count = analysis.fanout[node.id];
+      if (count) counts.set(count, (counts.get(count) || 0) + 1);
+    }
+    context.fanoutCounts = counts;
   }
+  let highFanout = 0;
+  for (const [count, size] of context.fanoutCounts) if (count >= threshold) highFanout += size;
   const counts = analysis.counts;
   return `<h3 title="${escapeAttr(name)}">${escapeHtml(name)}</h3><dl class="stats-list">${renderDefinitionRows([
     ["Format", ["dot", "abc-dot"].includes(format) ? "ABC AIG DOT" : "Two-input BLIF"], ["Inputs (PI)", counts.pi], ["AND", counts.and],

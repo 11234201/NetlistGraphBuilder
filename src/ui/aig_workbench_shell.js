@@ -3,6 +3,7 @@ import { createAigPanelInteractions } from "./aig_panel_interactions.js";
 import { createAigPanelDisplay } from "./aig_panel_display.js";
 import { createAigListViews } from "./aig_list_views.js";
 import { createAigHighlightPainter } from "./aig_selection_highlights.js";
+import { applyAigShapeStyles } from "./aig_shape_styles.js";
 import { bindAigCanvasFocus } from "./aig_canvas_focus.js";
 import { aigBindingFor } from "../contracts/aig_identity.js";
 
@@ -154,18 +155,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     document.body.classList.toggle("has-domain-workspace", active);
     clearSearch();
   }
-  function applyShapeStyles(ids = objectElements.keys()) {
-    const workspace = readWorkspace();
-    for (const id of ids) {
-      const element = objectElements.get(id);
-      if (!element) continue;
-      const node = workspace.displayQuery.nodeById.get(id);
-      const edge = workspace.displayQuery.edgeById.get(id);
-      const style = node ? workspace.feature.nodeStyle(workspace, node, policy()) : workspace.feature.edgeStyle(workspace, edge, policy());
-      const selector = node ? ".aig-node-shape" : ".aig-edge-path";
-      for (const shape of element.querySelectorAll(selector)) setAttributes(shape, style);
-      if (edge) for (const arrow of element.querySelectorAll(".aig-edge-arrow")) setAttributes(arrow, { fill: style.stroke, stroke: style.stroke });
-    }
+  function applyShapeStyles(before, next) {
+    applyAigShapeStyles(readWorkspace(), objectElements, before, next);
   }
   function syncPolicyControls() {
     get("cancelDomainImportButton").textContent = isSwitchingStyle() ? "Cancel AIG layout" : "Cancel AIG import";
@@ -243,13 +234,4 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     syncPolicyControls, refreshSelectionHighlights, selectionPolicy, inspectorHost,
     setPendingStyle: value => { toolbar.querySelector('[data-domain-policy="viewStyle"]').value = value; }
   };
-}
-
-function setAttributes(element, values) {
-  for (const [key, value] of Object.entries(values)) {
-    const previous = element.getAttribute(key);
-    if (value == null) {
-      if (previous !== null) element.removeAttribute(key);
-    } else if (previous !== String(value)) element.setAttribute(key, String(value));
-  }
 }

@@ -48,7 +48,7 @@ export function splitDelimitedHeader(line, { firstColumn, requiredColumns = [], 
 // values. Actual column semantics and numeric validation remain with callers.
 export function areNumericOrMissingFields(fields, { start = 0, end = fields.length } = {}) {
   const missing = /^(?:-|na|n\/a|null|\*|none|unconstrained|inf|-inf)?$/i;
-  const number = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+  const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
   return fields.slice(start, end).every(field => number.test(field.value.trim()) || missing.test(field.value.trim()));
 }
 

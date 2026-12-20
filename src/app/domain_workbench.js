@@ -164,14 +164,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     readClipboard: () => windowTarget.navigator?.clipboard, structureAction: data => structure.action(data),
     renderPanels, positionList: shell.positionList, persist, select, selectedId, setStatus, diagnostics
   });
-  function refreshPolicy() {
-    if (!workspace) return;
-    applyShapeStyles();
-    syncPolicyControls();
-    refreshSelectionHighlights();
-    structure.refresh();
-    renderPanels();
-  }
   const useCase = createDomainWorkspace({ documents, sessions, jobs, registry, layout: runtime,
     async onCommit(next, restore, isCurrent, progress) {
       const candidateMount = document.createElement("div");
@@ -296,21 +288,32 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     get("cancelDomainImportButton").hidden = true;
     try { storage.clear(); } catch (error) { diagnostics.failure(error, "persistence", "aig.workspace.clear", {}, "warning"); }
   }
-  function changePresentation(field, value) {
+  function changePresentation(field, value, reportToCommand = false) {
     const before = policy();
     const next = workspace.feature.normalizePresentation({ ...before, [field]: value });
+    if (field === "critical" || field === "fanout" || field === "fanoutThreshold") {
+      try {
+        applyShapeStyles(before, next);
+      } catch (error) {
+        // Leave the session and archive unchanged. Repaint only the affected
+        // IDs in case a DOM write failed partway through the update.
+        let rollbackError;
+        try { applyShapeStyles(next, before); } catch (cause) { rollbackError = cause; }
+        syncPolicyControls();
+        if (reportToCommand) throw error;
+        diagnostics.failure(error, "render", "aig.overlay.update", {
+          field, value: next[field], recovery: rollbackError ? "partial-repaint" : "restored-overlay", rollbackError
+        });
+        return;
+      }
+    }
     sessions.update(workspace.sessionId, () => ({ presentationPolicy: next }), { invalidateComputation: false });
-    if (field === "connectionHighlight") {
+    if (field === "structureLabels" || field === "structureDim") structure.refresh();
+    else {
       syncPolicyControls();
-      refreshSelectionHighlights();
+      if (field === "connectionHighlight") refreshSelectionHighlights();
+      if (before.fanoutThreshold !== next.fanoutThreshold) renderPanels();
     }
-    else if (field === "fanoutThreshold" || field === "fanout") {
-      applyShapeStyles(workspace.feature.changedFanoutNodes(workspace.displayModel, workspace.displayAnalysis, before, next));
-      syncPolicyControls();
-      renderPanels();
-    }
-    else if (field === "structureLabels" || field === "structureDim") structure.refresh();
-    else refreshPolicy();
     persist();
   }
 
@@ -371,7 +374,8 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     open, cancelImport,
     resourceUsage:() => registry.require("aig").resourceUsage(),
     runInspectionCommand:createAigInspectionCommands({read:() => workspace, readPanels:() => panels, readGraphId:collection.active, selectedId, policy, positionList: shell.positionList,
-      changePresentation, changeStyle:focused.changeStyle, panelEvent, structure, renderPanels, syncControls:syncPolicyControls, persist}),
+      changePresentation:(field, value) => changePresentation(field, value, true),
+      changeStyle:focused.changeStyle, panelEvent, structure, renderPanels, syncControls:syncPolicyControls, persist}),
     graphs: { add: addGraphs, list: collection.list, chooseDrop: graphManager.chooseDrop,
       select: (id) => collection.switchTo(id, importRequests.begin()) },
     navigation: {
@@ -380,7 +384,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
         sourceRevision:workspace.document.sourceRevision, graphId:collection.active(), viewport:canvas.viewport(), mount }),
       object: id => workspace?.query.getObject(id),
       named: (name, field) => aigNavigationNames(workspace.document.model.model, name, field),
-      connections: id => workspace?.query.connections(id),
+      connections: (id, options) => workspace?.query.connections(id, options),
       select: (id, focus, mapping) => select(id, focus, { reportToCommand: true, mapping }),
       zoom: id => focusSelection(id, true), roots:focused.rootsAction, canNavigate:focused.canNavigate,
       analysis: id => ({critical:workspace.query.criticalNodes.has(id) || workspace.query.criticalEdges.has(id)}),

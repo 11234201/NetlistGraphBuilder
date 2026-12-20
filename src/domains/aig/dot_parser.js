@@ -148,17 +148,26 @@ function tokenize(text, source) {
     } else if ("{}[]=;,:+".includes(character)) advance();
     else if (character === '"') {
       advance(); token.kind = "id"; token.quoted = true; token.value = "";
+      // Retain runs verbatim. Only a quoted quote or a continued physical
+      // line changes the spelling recorded by the structural parser.
+      let segment = index;
       let closed = false;
       while (index < text.length) {
         const current = advance();
-        if (current === '"') { closed = true; break; }
+        if (current === '"') {
+          token.value += text.slice(segment, index - 1);
+          closed = true;
+          break;
+        }
         if (current === "\\") {
           requireAig(index < text.length, "Unterminated DOT escape", source, token);
           const escaped = advance();
-          if (escaped === "\n") continue;
-          if (escaped === "\r" && text[index] === "\n") { advance(); continue; }
-          token.value += escaped === '"' ? escaped : `\\${escaped}`;
-        } else token.value += current;
+          if (escaped === '"' || escaped === "\n" || (escaped === "\r" && text[index] === "\n")) {
+            token.value += text.slice(segment, index - 2);
+            if (escaped === "\r") advance();
+            segment = escaped === '"' ? index - 1 : index;
+          }
+        }
       }
       requireAig(closed, "Unterminated DOT string", source, token);
     } else {

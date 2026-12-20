@@ -80,3 +80,40 @@ test("Names normalizes once per document, narrows candidates and preserves sourc
   const newer = workspace(2);
   assert.equal(reader(newer, "names", "data[3").count, 0);
 });
+
+test("Objects keeps original row numbers and ID lookup when switching sort with a narrow query", () => {
+  const w = workspace();
+  const orders = ["name", "depth", "fanout"];
+  const base = new Map();
+  for (const sort of orders) {
+    const list = reader(w, "objects", "", { sort, type: "all" });
+    base.set(sort, Array.from({ length: list.count }, (_, i) => list.keyAt(i)));
+  }
+  for (const sort of orders) {
+    const view = reader(w, "objects", "data_039", { sort, type: "all" });
+    assert.equal(view.work.sorted, 0);
+    assert.equal(view.count, 10);
+    for (let i = 0; i < view.count; i++) {
+      assert.equal(base.get(sort)[view.rowNumber(i) - 1], view.keyAt(i));
+      assert.equal(view.findKey(view.keyAt(i)), i);
+      assert.equal(view.findNumber(view.rowNumber(i)), i);
+    }
+    assert.equal(view.findKey("missing"), -1);
+  }
+});
+
+test("Design counts fanout thresholds from one histogram without rereading every node", () => {
+  const w = workspace();
+  let reads = 0;
+  const { analysis } = w.document;
+  const fanout = new Proxy(analysis.fanout, {
+    get(target, key) { reads++; return target[key]; }
+  });
+  w.document = { ...w.document, analysis: { ...analysis, fanout } };
+  for (let threshold = 1; threshold <= 12; threshold++) {
+    const html = renderAigNavigator(w, { fanoutThreshold: threshold });
+    const count = Object.values(analysis.fanout).filter(n => n >= threshold).length;
+    assert.ok(html.includes(`Fanout ≥ ${threshold}</dt><dd><code>${count}</code></dd>`));
+  }
+  assert.equal(reads, w.document.model.nodes.length);
+});
