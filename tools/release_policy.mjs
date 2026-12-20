@@ -14,7 +14,7 @@ export const workflowLanes = {
 export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
   test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 16,
-  test_snapshot_extension: 13, yosys_qa_helpers_e2e: 9
+  test_snapshot_extension: 14, yosys_qa_helpers_e2e: 9
 };
 export const browserSuites = {
   yosys_adapter: 2, yosys_qa_scenario: 2, yosys_workflow_regressions: Object.keys(workflowLanes).length,

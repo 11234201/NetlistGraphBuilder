@@ -142,6 +142,7 @@ class ProjectionTests(unittest.TestCase):
 class OwnerPassBudgetTests(unittest.TestCase):
     def test_only_integer_hold_within_two_seconds_is_allowed(self):
         provider = Provider.__new__(Provider)
+        provider.owner_lock = threading.Lock()
         provider.lock, provider.top = threading.Lock(), "top"
         with patch.object(yosys_provider.time, "sleep") as sleep, patch.object(provider, "session", create=True) as session:
             for value in (-1, 2001, True, 2.0):
@@ -155,6 +156,7 @@ class OwnerPassBudgetTests(unittest.TestCase):
             sleep.assert_called_once_with(2)
             session.run.assert_called_once_with("select -clear; opt")
             self.assertFalse(provider.lock.locked())
+            self.assertFalse(provider.owner_lock.locked())
 
 
 BINARY = os.environ.get("NGB_YOSYS_BINARY", "yosys")

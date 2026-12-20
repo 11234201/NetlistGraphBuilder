@@ -68,6 +68,9 @@ class Provider:
             raise ValueError("The reference adapter requires a plain top-module identifier")
         self.session, self.top = YosysSession(binary), top
         self.design_id = "yosys-reference"
+        # Serialize live session operations. Selection does not change published
+        # snapshots, so only a pass needs to block new snapshot readers.
+        self.owner_lock = threading.Lock()
         self.lock = threading.Lock()
         self.snapshots = collections.OrderedDict()
         self.revision = 0
@@ -106,7 +109,7 @@ class Provider:
     def run_pass(self, name, hold_ms=0):
         if name not in PASSES or type(hold_ms) is not int or not 0 <= hold_ms <= 2000:
             raise ValueError("Unsupported owner pass or hold budget")
-        with self.lock:
+        with self.owner_lock, self.lock:
             if hold_ms:
                 time.sleep(hold_ms / 1000)
             command = {"hierarchy": "hierarchy -top " + self.top, "abc_clean": "abc; clean"}.get(name, name)
@@ -469,7 +472,7 @@ class Provider:
         return result
 
     def select(self, module, key, provenance=None, gui=False):
-        with self.lock:
+        with self.owner_lock:
             valid_id = lambda value: isinstance(value, str) and 0 < len(value) <= 65536 and not any(char in value for char in "\r\n\0")
             if not valid_id(module) or not valid_id(key):
                 raise ValueError("Invalid Yosys selection identity")
@@ -553,7 +556,7 @@ class Provider:
                 event.set()
         with self.changed:
             self.changed.notify_all()
-        with self.lock:
+        with self.owner_lock, self.lock:
             self.session.close()
 
 

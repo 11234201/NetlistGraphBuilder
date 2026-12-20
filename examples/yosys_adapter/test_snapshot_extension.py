@@ -51,6 +51,42 @@ class SnapshotReadTests(unittest.TestCase):
     def test_compare_reads_overlap_and_finish_while_a_later_writer_holds_the_lock(self):
         self.check_read_overlap(module_dto)
 
+    def test_selection_allows_snapshot_reads_but_a_synthesis_pass_still_reports_busy(self):
+        entered, resume = threading.Event(), threading.Event()
+
+        def pause(*args, **kwargs):
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return {"selected": "top/new"}
+
+        params = dict(designId=self.provider.design_id, revision=2, moduleName="top", occurrencePath=[],
+                      queryKind="cone", requestId="focus", maxNodes=10, faninDepth=1, fanoutDepth=1,
+                      roots=[dict(kind="cell", canonicalId="new", moduleName="top", occurrencePath=[])])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.provider.session.select.side_effect = pause
+            selection = pool.submit(self.provider.select, "top", "new")
+            try:
+                self.assertTrue(entered.wait(5))
+                trace = pool.submit(self.provider.rpc, "design.traceSubgraph", params).result(timeout=5)
+                self.assertEqual(trace["sourceRevision"], 2)
+                self.assertEqual(self.graph(2)["cells"][0]["canonicalId"], "new")
+            finally:
+                resume.set()
+            self.assertEqual(selection.result(timeout=5)["selected"], "top/new")
+            entered.clear()
+            resume.clear()
+            self.provider.session.run.side_effect = pause
+            write = pool.submit(self.provider.run_pass, "opt")
+            try:
+                self.assertTrue(entered.wait(5))
+                with self.assertRaises(ProviderError) as busy:
+                    self.provider.rpc("design.traceSubgraph", params)
+                self.assertEqual(busy.exception.code, "PROVIDER_BUSY")
+            finally:
+                resume.set()
+            self.assertEqual(write.result(timeout=5)["sourceRevision"], 3)
+            self.assertEqual(self.graph(2)["sourceRevision"], 2)
+
     def test_occurrence_validation_does_not_block_another_read_or_publication(self):
         self.check_read_overlap(resolve_occurrence)
 
