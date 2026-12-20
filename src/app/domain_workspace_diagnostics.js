@@ -1,6 +1,6 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
-export function createDomainWorkspaceDiagnostics({ readWorkspace, readSession, setStatus, logProcess }) {
+export function createDomainWorkspaceDiagnostics({ readWorkspace, readSession, readGraphId, setStatus, logProcess }) {
   let lastSaveFailure = null;
   function emit(level, scope, message, details) {
     try { logProcess(level, scope, message, details); }
@@ -26,7 +26,8 @@ export function createDomainWorkspaceDiagnostics({ readWorkspace, readSession, s
       if (key === lastSaveFailure) return;
       lastSaveFailure = key;
       emit("warning", "persistence", `Workspace could not be saved: ${message}`, { ...context(),
-        operation: "aig.workspace.save", code: "aig.workspace.save.failed", error });
+        graphId: readGraphId?.(), operation: "aig.workspace.save", code: "aig.workspace.save.failed",
+        recovery: "keep-in-memory", error });
     },
     saved() { lastSaveFailure = null; }
   };

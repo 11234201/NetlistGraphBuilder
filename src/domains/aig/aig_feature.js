@@ -1,11 +1,11 @@
 import { aigPathIndex } from "./show_path.js";
 import { defineDomainFeature } from "../../contracts/domain_feature.js";
-import { importAigDocument, readAigSearchIndex, restoreImportedAigView, validateAigSource } from "./parse_runtime.js";
+import { aigGeometryOwner, importAigDocument, readAigSearchIndex, restoreImportedAigView, validateAigSource } from "./parse_runtime.js";
 import { queryAigView, restoreAigFocus } from "./aig_view_query.js";
 import { searchAigIndex, createAigQuery } from "./aig_query.js";
 import { projectAigDot, AIG_DISPLAY_VERSION, AIG_FONT } from "./aig_projection.js";
 import { createAigScene } from "./aig_scene.js";
-import { normalizeAigPresentation, aigNodeStyle, aigEdgeStyle } from "./aig_presentation.js";
+import { normalizeAigPresentation, aigNodeStyle, aigEdgeStyle, changedFanoutNodes } from "./aig_presentation.js";
 import { graphvizJsonToGeometry } from "../../layout/graphviz_geometry.js";
 import { describeAigSelection, AIG_NEIGHBOR_COLORS } from "./selection_highlights.js";
 import { createAigStructureRuntime } from "./structure_runtime.js";
@@ -14,6 +14,8 @@ import { createStructurePresentation } from "./structure_presentation.js";
 import { summarizeStructureWork } from "../../analysis/structure_diagnostics.js";
 
 const cache = new Map();
+const cacheIds = new WeakMap();
+let nextCacheId = 0;
 const MAX_CACHE_ENTRIES = 4;
 const MAX_CACHE_NODES = 20000;
 let cacheNodes = 0;
@@ -50,15 +52,20 @@ export const aigFeature = defineDomainFeature({
       async layout(diagram, { document, signal }) {
         if (signal?.aborted) throw Object.assign(new Error("AIG layout cancelled"), { name: "AbortError" });
         if (diagram.dot === null) return { kind: "curve-geometry.v1", bounds: { width: 1, height: 1 }, nodes: [], edges: [] };
-        const key = JSON.stringify([document.documentId, document.sourceRevision, document.model.model.normalizationVersion,
-          AIG_DISPLAY_VERSION, AIG_FONT, layout.version, diagram.dot]);
+        // New sessions and CI metadata revisions can share geometry only
+        // within this source and for exactly the same complete projection.
+        const owner = aigGeometryOwner(document);
+        if (!cacheIds.has(owner)) cacheIds.set(owner, ++nextCacheId);
+        const key = JSON.stringify([cacheIds.get(owner), document.model.model.normalizationVersion,
+          AIG_DISPLAY_VERSION, AIG_FONT, layout.version, diagram.style, diagram.scope, diagram.dot,
+          [...diagram.nodeLabels], diagram.levels]);
         if (cache.has(key)) {
           const value = cache.get(key); cache.delete(key); cache.set(key, value); return value;
         }
         const json = await layout.render(diagram.dot, { signal });
         const value = graphvizJsonToGeometry(json, { nodeLabels: diagram.nodeLabels });
         if (signal?.aborted) throw Object.assign(new Error("AIG layout cancelled"), { name: "AbortError" });
-        if (value.nodes.length <= MAX_CACHE_NODES) {
+        if (!cache.has(key) && value.nodes.length <= MAX_CACHE_NODES) {
           while (cache.size && (cache.size >= MAX_CACHE_ENTRIES || cacheNodes + value.nodes.length > MAX_CACHE_NODES)) {
             const oldest = cache.keys().next().value; cacheNodes -= cache.get(oldest).nodes.length; cache.delete(oldest);
           }
@@ -93,6 +100,7 @@ export const aigFeature = defineDomainFeature({
   scene: (workspace, policy, selectedId, structure) => createAigScene(workspace.displayModel || workspace.document.model.model,
     workspace.displayAnalysis || workspace.document.model.analysis, workspace.geometry, policy, selectedId, structure),
   nodeStyle: (workspace, node, policy) => aigNodeStyle(node, workspace.displayAnalysis, workspace.displayQuery, policy),
+  changedFanoutNodes,
   edgeStyle: (workspace, edge, policy) => aigEdgeStyle(edge, workspace.displayQuery, policy),
   selectionHighlights: (workspace, selectedId, policy) => describeAigSelection(workspace.displayQuery, selectedId, policy),
   selectionHighlightColors: AIG_NEIGHBOR_COLORS
@@ -101,5 +109,7 @@ export const aigFeature = defineDomainFeature({
 function projectAigDiagram(imported, { presentationPolicy } = {}) {
   if (!imported.model.nodes.length) return { dot: null };
   return { dot: projectAigDot(imported.model, presentationPolicy),
+    style: normalizeAigPresentation(presentationPolicy).viewStyle, scope: imported.analysisScopeLabel || "whole",
+    levels: imported.model.nodes.map(node => node.level),
     nodeLabels: new Map(imported.model.nodes.map((node) => [node.id, node.label])) };
 }

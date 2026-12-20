@@ -63,7 +63,7 @@ export function createAigPanelDisplay(commit) {
     const withLists = (panel, lists) => ({ ...panel, ...options, lists, structure: { ...options.structure, lists } });
     const list = project(navigator, [workspace, nav.tab, ...navigatorInputs(nav, options)],
       lists => presenter.navigator(workspace, withLists(nav, lists)));
-    const detail = project(inspector, [workspace, objectId, resultId, ...inspectorInputs(details, options)],
+    const detail = project(inspector, [workspace, objectId, resultId, options.mappingIndex, ...inspectorInputs(details, options)],
       lists => presenter.inspector(workspace, withLists(details, lists)));
     commit({
       navigator: changed(list, navigator) ? list.markup.html : undefined,

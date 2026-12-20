@@ -3,6 +3,7 @@ import { aigPanelCommand } from "./aig_panel_commands.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive } from "./aig_archive.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -311,7 +312,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator('[data-aig-inspected-id]').getAttribute('data-aig-inspected-id'), restoredIds.newId);
     await page.locator('[data-aig-inspector-tab="source"]').click();
     assert.match(await page.locator('[data-aig-inspector-content="source"]').textContent(), /node20/);
-    const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('ngb.domain-workspace.v1')));
+    const saved = await readAigArchive(page);
     assert.equal(saved.normalizationVersion, 2);
     assert.deepEqual(saved.focus.focusedRootNodeIds, [restoredIds.newId]);
     assert.deepEqual(saved.focus.showPath.starts, [restoredIds.newId]);

@@ -3,13 +3,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive } from "./aig_archive.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const artifacts = resolve(process.env.NGB_AIG_STORAGE_ARTIFACT_DIR || join(root, "dc_runs", `aig-storage-${Date.now()}`));
 const source = await readFile(join(root, "tests/fixtures/aig/shared_cone.blif"), "utf8");
 const report = { cases: [], errors: [], externalRequests: [] };
-const storageKey = "ngb.domain-workspace.v1";
+const storageKey = "ngb.aig-collection.v1";
 let currentCase;
 await mkdir(artifacts, { recursive: true });
 
@@ -37,10 +38,19 @@ try {
       await page.locator("#schematicMount svg").waitFor();
       currentCase = "quota-failure-clears-obsolete-archive";
       await loadAig(page, "old.blif");
-      assert.equal(await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)).source.name, storageKey), "old.blif");
+      assert.equal((await readAigArchive(page)).source.name, "old.blif");
+      await page.evaluate(() => {
+        const original = Storage.prototype.setItem;
+        window.sourceAttempts = 0;
+        Storage.prototype.setItem = function(key, value) {
+          if (key.startsWith("ngb.aig-source.")) window.sourceAttempts++;
+          return original.call(this, key, value);
+        };
+      });
       // This is a real valid source below the 16 MiB import limit. The browser's
       // native storage quota fails without replacing Storage or the parser.
       await loadAig(page, "large.blif", `#${"x".repeat(6 * 1024 * 1024)}\n${source}`);
+      await page.locator("#aigArchiveNotice").waitFor();
       assert.equal(await page.locator("#domainToolbar").isVisible(), true);
       assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), storageKey), null);
       const node = page.locator("#schematicMount [data-aig-node]").first();
@@ -50,6 +60,10 @@ try {
       await page.waitForFunction((nodeId) => document.querySelector("[data-aig-inspected-id]")?.dataset.aigInspectedId === nodeId, nodeId);
       assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), storageKey), null,
         "using the unsaved view must not revive the old archive");
+      assert.equal(await page.evaluate(() => window.sourceAttempts), 1);
+      await page.locator("[data-aig-retry-save]").click();
+      assert.equal(await page.evaluate(() => window.sourceAttempts), 2);
+      assert.ok(await page.locator("#aigArchiveNotice").isVisible());
       await page.locator("#toggleProcessLogButton").click();
       const quota = page.locator("#processLogList .level-warning").filter({ hasText: "Workspace could not be saved" });
       assert.equal(await quota.count(), 1, "repeated failed saves on one document share a warning");
@@ -61,6 +75,8 @@ try {
       const warnings = entries.filter((row) => row.details?.operation === "aig.workspace.save");
       assert.equal(warnings.length, 1);
       assert.equal(warnings[0].details.error.name, "QuotaExceededError");
+      assert.equal(warnings[0].details.recovery, "keep-in-memory");
+      assert.equal(warnings[0].details.graphId, await page.locator("#aigGraphSelect").inputValue());
       assert.ok(warnings[0].details.sessionId && warnings[0].details.viewScopeId && warnings[0].details.error.stack);
       assert.doesNotMatch(JSON.stringify(warnings), /x{50}/);
       await page.locator("#closeProcessLogButton").click();
@@ -79,7 +95,8 @@ try {
       await page.reload();
       await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded recovered.blif"));
       assert.equal(await page.locator("#domainToolbar").isVisible(), true);
-      assert.equal(await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)).source.name, storageKey), "recovered.blif");
+      assert.equal((await readAigArchive(page)).source.name, "recovered.blif");
+      assert.ok(await page.locator("#aigArchiveNotice").isHidden());
       report.cases.push({ name: currentCase, status: "passed" });
 
       currentCase = "painted-wheel-preview-survives-immediate-reload";
@@ -92,7 +109,7 @@ try {
           const matrix = content.getScreenCTM();
           return { transform: content.getAttribute("transform"), physicalScale: Math.hypot(matrix.a, matrix.b),
             canvas: { x: box.x, y: box.y, width: box.width, height: box.height },
-            storedViewport: JSON.parse(sessionStorage.getItem(storageKey)).viewport,
+            storedViewport: JSON.parse(sessionStorage.getItem(storageKey)).records[0].view.viewport,
             interacting: canvas.classList.contains("is-view-interacting") };
         };
         const record = { before: inspect() };
@@ -121,7 +138,7 @@ try {
         const matrix = content.getScreenCTM();
         return { ...record, restored: { transform: content.getAttribute("transform"), physicalScale: Math.hypot(matrix.a, matrix.b),
           canvas: { x: box.x, y: box.y, width: box.width, height: box.height },
-          storedViewport: JSON.parse(sessionStorage.getItem(storageKey)).viewport } };
+          storedViewport: JSON.parse(sessionStorage.getItem(storageKey)).records[0].view.viewport } };
       }, storageKey);
       assert.ok(observation.unload.elapsedMs < 140, "test must reload before the wheel settlement timer");
       assert.equal(observation.unload.interacting, true);

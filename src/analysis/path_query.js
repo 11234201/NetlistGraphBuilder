@@ -169,7 +169,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleRea
     function row(ref, levels) {
       const node = nodes.get(ref.id);
       const level = levels.get(ref.id);
-      return { ...ref, label: node.label, displayId: node.displayId, reachable: members.has(ref.id),
+      return { ...ref, label: node.label, ...(node.identity && { identity: node.identity }), displayId: node.displayId, reachable: members.has(ref.id),
         reachabilityUnknown: !members.has(ref.id) && (unprovenStarts.has(ref.id) || unprovenEnds.has(ref.id)),
         boundary: node.boundary, distanceLabel, toTarget: remaining.get(ref.id) ?? null, distanceUnknown: remaining.get(ref.id) === null,
         partial: members.has(ref.id) && !level, min: level?.min ?? null, max: level?.max ?? null };

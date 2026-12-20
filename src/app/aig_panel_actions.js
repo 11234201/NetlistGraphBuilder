@@ -6,24 +6,26 @@ import { selectAigInspectorTab } from "./aig_panel_state.js";
 export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThreshold, readClipboard,
   structureAction, renderPanels, positionList, persist, select, selectedId, setStatus, diagnostics }) {
   let latestCopy = 0;
-  async function copySourceText(workspace, text, fieldIndex) {
+  async function copySourceText(workspace, text, fieldIndex, kind) {
     const ticket = ++latestCopy;
     const field = fieldIndex !== undefined;
     const objectId = selectedId();
-    const current = () => ticket === latestCopy && readWorkspace() === workspace && (!field || selectedId() === objectId);
+    const current = () => ticket === latestCopy && readWorkspace() === workspace && (!(field || kind) || selectedId() === objectId);
     try {
       await copyBrowserText(text, readClipboard());
     } catch (error) {
       if (!current()) return;
       const message = field ? "Copy unavailable. Select the original field value to copy it manually."
+        : kind === "normalized" ? "Copy unavailable. Select the Object ID to copy it manually."
         : "Copy unavailable. Select the name or source ID to copy it manually.";
       setStatus(message);
       const operation = field ? "aig.ci.copy" : "aig.source.copy";
       diagnostics.emit("warning", "export", message, { ...diagnostics.context(), operation, code: operation + ".failed",
-        ...(field && { objectId, fieldIndex: Number(fieldIndex) }), recovery: "manual-copy", error });
+        ...(field && { objectId, fieldIndex: Number(fieldIndex) }), ...(kind && { objectId, copyKind: kind }), recovery: "manual-copy", error });
       return;
     }
-    if (current()) setStatus(field ? "Original CI field value copied." : "Full name or source ID copied.");
+    if (current()) setStatus(field ? "Original CI field value copied." : kind === "normalized" ? "Normalized ID copied."
+      : kind === "definition" ? "Definition name copied." : "Full name or source ID copied.");
   }
 
   return function panelEvent(data) {
@@ -33,7 +35,7 @@ export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThr
     if (data.aigAnalysisSelect) panels.navigator.tab = "analysis";
     if (structureAction(data)) return;
     if (data.aigSelect) return select(data.aigSelect);
-    if (data.aigCopy !== undefined) return copySourceText(workspace, data.aigCopy, data.aigCiField);
+    if (data.aigCopy !== undefined) return copySourceText(workspace, data.aigCopy, data.aigCiField, data.aigCopyKind);
     if (data.aigNavTab) {
       if (panels.navigator.tab !== data.aigNavTab) panels.navigator.page = 0;
       panels.navigator.tab = data.aigNavTab;

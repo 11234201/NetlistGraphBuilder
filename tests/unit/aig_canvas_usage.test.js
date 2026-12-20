@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { instance } from "../../vendor/graphviz/viz.js";
+import { createDefaultDomainRegistry } from "../../src/bootstrap/default_domains.js";
+import { createWorkspaceServices } from "../../src/app/workspace_services.js";
+import { createDomainWorkspace } from "../../src/application/domain_workspace.js";
+import { aigFeature } from "../../src/domains/aig/aig_feature.js";
+import { changedFanoutNodes } from "../../src/domains/aig/aig_presentation.js";
+import { nextAigFocus } from "../../src/ui/aig_canvas_focus.js";
+import { aigExample, openAigExample } from "../../src/app/aig_example.js";
+import { createDomainViewCommands } from "../../src/app/domain_view_commands.js";
+
+test("a failed Netlist replacement keeps the pending AIG recovery collection", () => {
+  let cleared = 0;
+  const controller = createDomainViewCommands({ readWorkspace: () => null,
+    collection: { list: () => [{ id: "g1" }] }, leave() { cleared++; } });
+  const load = fn => controller.routeCommand("loadQuickInputText", fn, ["module", { kind: "netlist" }]);
+  const error = new Error("bad design");
+  assert.throws(() => load(() => { throw error; }), value => value === error);
+  assert.equal(cleared, 0);
+  load((_, options) => options.onDesignParsed());
+  assert.equal(cleared, 1);
+});
+
+test("offline AIG example matches the distributed BLIF and logs an append failure once without navigating", async () => {
+  const original = readFileSync(new URL("../../examples/" + aigExample.name, import.meta.url), "utf8");
+  assert.equal(aigExample.text, original.replaceAll("\r\n", "\n"));
+  const error = new Error("Capacity reached"), calls = [];
+  const context = { documentId: "current" };
+  const request = { isCurrent: () => true };
+  const params = { active: true, request, addGraphs: async () => { throw error; },
+    collection: { switchTo: assert.fail }, diagnostics: { context: () => context, failure: (...args) => calls.push(args) } };
+  await openAigExample(params);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], error);
+  assert.equal(calls[0][2], "aig.example.open");
+  assert.equal(calls[0][5], context);
+  await openAigExample({ ...params, request: { isCurrent: () => false } });
+  assert.equal(calls.length, 1);
+});
+
+test("geometry is private to a graph and reused across reactivation and metadata-only changes in either style", async () => {
+  const services = createWorkspaceServices();
+  const viz = await instance();
+  let renders = 0;
+  const layout = { version: "usage-test", render: async dot => {
+    renders++;
+    return JSON.parse(viz.renderString(dot, { format: "json" }));
+  } };
+  const useCase = createDomainWorkspace({ documents: services.documents, sessions: services.viewSessions,
+    jobs: services.workspaceJobs, registry: createDefaultDomainRegistry(), layout, onCommit() {} });
+  const source = { text: readFileSync(new URL("../fixtures/aig/ci_metadata.blif", import.meta.url), "utf8"), name: "top.blif" };
+  const a = {}, b = {};
+  const open = (geometryIdentity, viewStyle = "abc", levelFile, previous) =>
+    useCase.open("aig", { ...source, levelFile }, { geometryIdentity, presentationPolicy: { viewStyle } }, null, previous);
+  const first = await open(a);
+  const second = await open(b);
+  assert.equal(renders, 2, "same-name source in another graph has a separate namespace");
+  assert.deepEqual((await open(a)).geometry, first.geometry);
+  assert.deepEqual((await open(b)).geometry, second.geometry);
+  assert.equal(renders, 2);
+  const csv = (note, level = 5) => ({ name: "ci.csv", text: "ci,newCiLv,note\nnode_30," + level + "," + note });
+  for (const style of ["abc", "standard"]) {
+    const before = await open(b, style, csv("one"));
+    const count = renders;
+    const after = await open(b, style, csv("two"), before.document);
+    assert.deepEqual(after.geometry, before.geometry);
+    assert.equal(after.document.sourceRevision, 2);
+    assert.match(JSON.stringify(after.query.nodeById.get("n7").ciInputData), /two/);
+    assert.equal(renders, count);
+    const changed = await open(b, style, csv("three", 7), after.document);
+    assert.equal(renders, count + 1);
+    assert.equal(changed.query.nodeById.get("n7").level, 7);
+  }
+  const usage = aigFeature.resourceUsage();
+  assert.ok(usage.cacheEntries <= usage.maxEntries && usage.cacheNodes <= usage.maxNodes);
+  const oldCount = renders;
+  await open(a);
+  assert.equal(renders, oldCount + 1, "evicted entries are recomputed");
+});
+
+test("threshold updates visit only crossing nodes and keyboard navigation preserves slots and direction", () => {
+  const model = { nodes: ["a", "b", "c"].map(id => ({ id })) }, analysis = { fanout: { a: 240, b: 240, c: 1 } };
+  const change = (a, b) => [...changedFanoutNodes(model, analysis,
+    { fanout: true, fanoutThreshold: a }, { fanout: true, fanoutThreshold: b })];
+  assert.deepEqual(change(3, 4), []);
+  assert.deepEqual(change(240, 241), ["a", "b"]);
+  assert.deepEqual(change(241, 240), ["a", "b"]);
+  const displayAnalysis = { incoming: { c: ["e0", "e1"] }, outgoing: { a: ["e0"], b: ["e1"] } };
+  const edgeById = new Map([["e0", { source: "a", target: "c" }], ["e1", { source: "b", target: "c" }]]);
+  const step = (...args) => nextAigFocus({ displayAnalysis, displayQuery: { edgeById } }, ...args);
+  assert.deepEqual(step("c", "ArrowDown"), { id: "e0", origin: "c" });
+  assert.equal(step("e0", "ArrowRight", "c").id, "e1");
+  assert.equal(step("e1", "ArrowDown").id, "b");
+  assert.equal(step("e1", "ArrowUp").id, "c");
+});

@@ -3,6 +3,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProcessLog } from "../src/app/processLog.js";
+import { aigBrowserFiles, selectAigBrowserSuites } from "./aig_browser_suites.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const uxSuites = Object.freeze([
@@ -36,7 +37,8 @@ function execute({ cwd, directory, suite, file, budget, signal }) {
     if (!env.NGB_CHROME && env.NGB_BROWSER_PATH) env.NGB_CHROME = env.NGB_BROWSER_PATH;
     let child;
     try {
-      child = spawn(process.execPath, [`tests/e2e/${suite}_e2e.mjs`], {
+      const script = aigBrowserFiles.get(suite) || suite + "_e2e.mjs";
+      child = spawn(process.execPath, [join("tests", "e2e", script)], {
         cwd, env, stdio: ["ignore", fd, fd, "ipc"], detached: process.platform !== "win32", windowsHide: true
       });
     } finally { closeSync(fd); }
@@ -65,8 +67,8 @@ function execute({ cwd, directory, suite, file, budget, signal }) {
 }
 
 export async function runUxTests({ cwd = root, suites = uxSuites, budget = 120000, signal, print = console.log } = {}) {
-  if (!suites.length || new Set(suites).size !== suites.length || suites.some(name => !uxSuites.includes(name))) {
-    throw new Error("Choose unique suite names from " + uxSuites.join(", "));
+  if (!suites.length || new Set(suites).size !== suites.length || suites.some(name => !uxSuites.includes(name) && !aigBrowserFiles.has(name))) {
+    throw new Error("Choose unique suite names from " + [...uxSuites, ...aigBrowserFiles.keys()].join(", "));
   }
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 2147483647 - 90000) {
     throw new Error("NGB_UX_TIMEOUT_MS must be a positive integer within the timer range");
@@ -108,7 +110,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   process.once("SIGINT", abort);
   process.once("SIGTERM", abort);
   try {
-    const names = process.argv.slice(2);
+    const args = process.argv.slice(2);
+    const names = args[0] === "--aig" ? selectAigBrowserSuites(args.slice(1)) : args;
     const report = await runUxTests({ suites: names.length ? names : uxSuites, signal: stop.signal,
       budget: Number(process.env.NGB_UX_TIMEOUT_MS ?? 120000) });
     if (stop.signal.aborted || report.passed !== report.total) process.exitCode = 1;

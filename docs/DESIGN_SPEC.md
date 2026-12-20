@@ -199,9 +199,13 @@ File 下方按 Netlist + Timing 和 AIG + Level 分组。AIG 可与一份可选 
 
 Paste AIG 与 Append pasted AIG 均可显式选择 Logic View、Search-first 或 Standard。追加时只将选择保存给新图，首次激活或恢复也使用该图自己的配置。Search-first 先建立索引，跳过整图布局。粘贴窗口内显示处理进度与失败信息；处理期间禁用重复提交和源文本编辑，Cancel、关闭及 Escape 取消待完成的导入。Standard 布局超时后保留文本并提示选择 Logic View 重试；不自动更换视图样式或延长布局超时。
 
+同页多图以稳定的 gN 区分同名文件。Graphs 展示容量、画法、路径和附件，允许确认移除单图，至少保留一张。每图独立维护视图历史，刷新仅恢复已保存的当前状态。存储失败时保留内存状态并持续提示可重试。恢复时可只打开完好条目，布局失败可改用 Search-first。移除 Level 只重算当前图，提交失败保留旧附件。AIGER 输入明确拒绝，禁止作为 Timing 导入。
+
 只带 `?debug=1` 的页面刷新时仍可恢复此前保存的 AIG 图、Level 附件与选区。Debug 能力始终由当前页面的 URL 决定。显式启动清单或 Live Provider 入口优先于 AIG 自动恢复。
 
 Navigator 提供 Design、Objects 和 Analysis，有 BLIF 映射时可从 Names 查看设计名、原始 ID、极性和用途。窄面板页签可换行。查看长列表时，Inspector 的对象摘要和页签保留在顶部。Inspector 的普通对象使用 Connections、Analysis 和 Source。Objects、Names、Analysis 分开保留浏览位置。Connections 可按 All、Fanin、Fanout 及端点或槽位查找。节点文字与 Slot 各自指向节点和边。Source 的引用、映射分区可分别定位，保存同一节点的多条映射。全局搜索可以按原始 ID 或映射名定位节点。AIG 导入可选择 Search-first 先建索引，在选定邻域或路径后才调用 Graphviz。AIG Single 支持 Whole 和多根 Focused，两种样式与 SVG 导出共用当前显示范围，重收敛只使用范围内的真实逻辑。新文件或新的 Focused 布局准备成功后替换画布，失败或取消保留原视图。Compare、Timing、Liberty、Cell Config、Adjust、Golden 仍属于 Netlist 工作区。
+
+节点标题复制唯一原始定义名。别名的映射行保留用途和相位，常量、边及没有唯一定义的辅助节点明确复制内部 ID。结构公式区分正相根及定义相位。搜索和 Path 优先精确源 ID，再匹配设计名和内部 ID。报告区分端点引用与规范化节点，级数行标明名称、类型和内部 ID。无可见节点时说明原因并禁用 SVG 导出。AIG 画布保留一个 Tab 入口，方向键沿连接和输入槽移动。
 
 Analysis 分为 Reconvergence 与 Blocks。前者列出拥有两条内部节点不相交路径的分叉/汇合对，点选后两条证明路径分别为蓝、橙，分叉与汇合外框为青色；详情按需计算相关路径并集。后者识别 XOR2/XNOR2/MUX2 的全部有限函数变体，列出根节点、边界输入、引脚映射、极性与外部用途；块成员及输入边界为紫色外框。保留原始 AIG，不折叠或替换节点。XOR/XNOR 按正相根函数命名；MUX 采用确定性的引脚/极性规范表示，出边取反不会重复计数。
 

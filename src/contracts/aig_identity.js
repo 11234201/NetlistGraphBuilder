@@ -1,3 +1,33 @@
 // Version 1 archives remain readable; version 2 stabilizes BLIF symmetry ties.
 // ABC DOT retains its version 1 identity policy.
 export const AIG_NORMALIZATION_VERSION = 2;
+
+// A folded alias can be earlier in source order and can have opposite polarity.
+// Constants and expanded helper gates do not have a unique defining signal.
+export function aigDefinitionRef(node) {
+  if (!node || !["pi", "po", "and"].includes(node.kind)) return null;
+  let definition = null;
+  for (const ref of node.sourceRefs || []) {
+    if (ref.alias || ref.generatedFor) continue;
+    if (definition) return null;
+    definition = ref;
+  }
+  return definition;
+}
+
+export function aigSignalText(node) {
+  return [node.id, node.label, ...(node.sourceRefs || []).flatMap(ref => [ref.id, ref.label]),
+    ...(node.nameMappings || []).map(row => row.name)].join(" ");
+}
+
+export function aigMatchRank(term, { sourceId, mappedName, internalId, label, kind }) {
+  const port = kind === "pi" || kind === "po";
+  if (sourceId?.toLowerCase() === term) return port ? 0 : 1;
+  if (mappedName?.toLowerCase() === term) return port ? 2 : 3;
+  if (internalId?.toLowerCase() === term) return 4;
+  if (label?.toLowerCase() === term) return 5;
+  return 6;
+}
+
+const matchLabels = ["Source ID", "Source ID", "Mapped name", "Mapped name", "Internal ID", "Label"];
+export function aigMatchLabel(rank) { return matchLabels[rank] || ""; }

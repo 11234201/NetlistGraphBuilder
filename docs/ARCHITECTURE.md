@@ -482,8 +482,9 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - `app/domain_workbench.js` 是领域装配与 legacy 工作台适配器，不传递完整全局 state。命令路由在活跃领域能力边界拦截旧操作；Netlist 控制器保留现有职责。异步 Cell Config 的全局配置保存与界面更新分离，后者通过窄 `present` 回调重新经过领域路由。`ui/domain_canvas_controller.js` 复用 viewport、pan、pointerSession 和帧调度，手势中仅变换 DOM，结束才保存会话；跨文档手势由代际保护隔离。领域通过 `viewport.read/preview/commit` 与共享 resize 边界交接当前可见视口，预览通知不持久化；未采用该接口的工作区保持原有行为。
 - 通用文件、拖放、全局粘贴及 Paste AIG 对话框通过 `quickInput` 分类，`workbench_input_bindings` 将 AIG 文本和当前 import request 交给 `domain_workbench.imports.openAigText`。该入口沿用同一个请求，不自行取消发起者；失败回传给对话框保留输入，旧 Scene 只在新工作区提交成功后替换。专用 Open AIG 按源内容/文件名推断 DOT 或 BLIF，不把 `.txt` 强制当作 DOT。
 - AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，`ui/aig_list_views.js` 按图、对象、结果和栏目管理位置。Source 的两组独立定位，兼容页数按较长组计算。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
-- 领域存档 `ngb.domain-workspace.v1` 包含格式/源文本、规范化版本、选区、视口、面板与分析策略；Worker、WASM、Scene 闭包和几何仅存在运行时。旧网表存档独立解码。存储访问失败不阻止网表或 AIG 浏览。
-- Graphviz 结果缓存最多四项/20000 节点，键含文档修订、规范化/显示版本、字体、引擎版本和完整布局请求；选区、高亮、视口不进入布局键。
+- `app/aig_collection_bindings.js` 连接文件入口、示例、图管理和 Level 移除。`app/aig_collection.js` 在确认激活后提交当前条目，按图保留视图。当前页面内的后退和前进历史由 Focused 控制器按图维护，移图时释放。图名可以重复，条目编号不重用。
+- `persistence/aig_collection_storage.js` 将单图和多图统一保存为 `ngb.aig-collection.v1` 清单（版本 3）和按图分开的 `ngb.aig-source.gN` 来源记录。视图变化复用未变的源码与 Level。旧的 `ngb.domain-workspace.v1` 单图存档仍可读，成功保存时迁移。先校验清单身份，再逐项核对来源和规范化版本。缺失条目单列提示，其他图可恢复。存储失败保留内存状态，提示重试，在来源集合变化或主动重试前停止重复写入。
+- Graphviz 几何缓存最多四项、合计 20000 节点。运行时按图分配身份，独立导入以文档隔离。缓存键还包括规范化和显示版本、字体、引擎版本、样式、范围、完整 DOT、标签与分层。相同条目切回或只改 Level 备注可复用相同投影的几何。源文档、分析、选区和视图修订按本次请求提交。Worker、WASM、场景和几何不落盘。
 - Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 9；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
 - AIG 邻接高亮通过 `selection_highlights.js` 查询缓存入边/出边索引。端口选择按广度优先遍历扇入或扇出，每条连接为一级，共享节点按最短有向距离到达且最多展开一次。展示策略 `connectionHighlight` 默认为 `all`，`off` 关闭高亮，正整数则限制遍历层数。旧存档的 `neighbors` 开关映射为 `all` 或 `off`。选中 AND 时分别沿入边和出边从该节点开始遍历，各自应用同一级数上限。画布与 SVG 导出共用追踪结果，灰显选区外的节点和边。调整深度只更新高亮图元属性。
 - `domain_workbench` 按 Document 身份区分导入与重新布局：同文档提交仅替换画布，保留工具栏和侧栏 DOM、搜索状态与侧栏滚动，并恢复画布对象焦点；不变的详情数据不重绘，以保留异步布局期间的 IME 组合输入。跨文档导入继续清理原搜索状态。连接高亮模式与级数的变更只更新受影响的图元。
@@ -509,7 +510,11 @@ AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 
 
 不支持的连接表达式没有可用的结构引用，查询不会重新解析原文或猜边。已知目标逆锥中的这类输入缺口、已知起点下游的这类输出缺口，可以使尚未证明的端点连接标为 `reachabilityUnknown`；已证明的路径成员和级数仍保留。UI 与 SVG 显示连接未知，日志定位真实连接 pin。实际起点不可达的反馈分量仍可属于终点逆锥，但从起点计算级数只使用实际起点可达的子图，与逐起点报告保持一致。
 
-`ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。Netlist Golden v5 保存路径状态和连接投影，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。
+`ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。Netlist Golden v5 保存路径状态和连接投影，AIG 按图保存已提交的查询。恢复路径时核对来源指纹。
+
+`domains/aig/path_endpoints.js` 在同一模型上复用端点表，查找独立于路径距离计算。节点与边合计超过 500 时，由 `app/aig_path_lookup.js` 分片构建和查找，切换图或输入可取消。路径、Focused 与画法竞争时，只允许当前请求提交。`domains/aig/empty_view.js` 同时提供画布说明和 SVG 导出限制。
+
+`application/object_navigation.js` 协调页面和远程命令的目标定位。`domains/aig/navigation.js` 判断目标归属、是否需要展开及可见性。仅在当前图完成提交并满足目标条件时确认定位成功，区分范围阻止、取消、被取代和原始异常。
 
 Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后、测量前合并连续通道，派生保留位序的抽头和汇合点，并将显示对象映射回源节点、边和信号区间。`netlist_bus_adapter_placement.js` 用同一套正交路由和几何校验尝试将汇合点贴近目标引脚，工作区在合法几何上绘制 Scene。Bits 使用同一份逻辑图的逐位端点，受连接细节预算约束。搜索、Inspector、Show Path 和时序查询使用源身份，通过投影映射定位画布。旧 Golden 的派生连接图元按当前测量重新参与布线。
 

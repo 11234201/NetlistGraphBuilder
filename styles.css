@@ -1870,6 +1870,14 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 }
 #remotePageLabel { font: 12px Consolas, monospace; }
 #aigGraphSelect { height: 32px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 0 6px; background: var(--ui-surface); color: var(--text); font-size: 12px; }
+#aigGraphsDialog .panel-title, #aigGraphsSummary { margin: 0; padding: 12px 16px; }
+#aigGraphsSummary { font-size: 13px; color: var(--ui-muted); }
+#aigGraphsList { list-style: none; overflow: auto; margin: 0; padding: 0 16px 12px; }
+#aigGraphsList li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 12px; border-top: 1px solid var(--ui-border); }
+#aigGraphsList li > div { flex: 1 1 220px; overflow-wrap: anywhere; font-size: 13px; }
+#aigGraphsList small { display: block; margin-top: 4px; font-size: 12px; color: var(--ui-muted); }
+#aigGraphsList [aria-current=true] strong { color: var(--ui-accent); }
+#aigGraphsList li[data-unavailable] { color: #92400e; }
 .topbar > .toolbar-menu, .topbar > button { flex-shrink: 0; }
 .topbar :is(select, input):focus-visible, .contextbar :focus-visible, .compare-config :focus-visible, .path-editor :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .search-shortcut { position: absolute; right: 10px; top: 7px; color: var(--ui-muted); font: 12px Consolas, monospace; }
@@ -2394,6 +2402,10 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #sessionSaveNotice { flex: 1 0 100%; min-width: 0; color: #92400e; background: #fffbeb; }
 #sessionSaveNotice button { color: inherit; text-decoration: underline; font-weight: 600; }
 #sessionSaveNotice, #sessionRecoveryDetails { overflow-wrap: anywhere; }
+.app-shell:has(#aigArchiveNotice:not([hidden])) { --status-row-height: minmax(24px, auto); }
+.status-bar:has(#aigArchiveNotice:not([hidden])) { flex-wrap: wrap; row-gap: 0; }
+#aigArchiveNotice { flex: 1 0 100%; min-width: 0; color: #92400e; background: #fffbeb; overflow-wrap: anywhere; }
+#aigArchiveNotice button { color: inherit; font-weight: 600; text-decoration: underline; }
 .live-provider-status { order: 1; flex: 1 0 100%; min-width: 0; padding-block: 4px; line-height: 18px; border-top: 1px solid var(--ui-border); }
 .live-provider-timing, .live-provider-error { color: #92400e; overflow-wrap: anywhere; }
 .provider-snapshot-panel { width: min(610px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); color: var(--text); box-shadow: 0 16px 60px #14233440; }

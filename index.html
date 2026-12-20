@@ -34,6 +34,7 @@
                 <label class="menu-action" tabindex="0"><input id="addAigInput" type="file" multiple accept=".dot,.blif,.txt,text/plain">Add AIG file(s)…</label>
                 <button id="pasteAigButton" class="menu-action" type="button">Paste AIG…</button>
                 <button id="addAigText" class="menu-action" type="button">Append pasted AIG…</button>
+                <button id="aigExampleButton" class="menu-action" type="button" aria-haspopup="dialog" aria-controls="aigExampleDialog">Try the AIG example…</button>
                 <label class="alias-toggle aig-import-mode"><input id="aigSearchFirstInput" type="checkbox">Open AIG in Search-first</label>
                 <button id="cancelDomainImportButton" class="menu-action" type="button" hidden>Cancel AIG import</button>
                 <div class="file-companion-actions">
@@ -116,6 +117,7 @@
         </div>
         <span id="sourceBadge" class="source-badge" title="Current source">No design</span>
         <select id="aigGraphSelect" aria-label="Active AIG graph" hidden></select>
+        <button id="aigManageGraphs" type="button" class="mini-button" aria-haspopup="dialog" aria-controls="aigGraphsDialog" hidden>Graphs</button>
         <span id="remotePageLabel" class="context-note" hidden></span>
         <button id="compareButton" class="icon-button mode-button" type="button" title="Compare two modules">Compare</button>
         <button id="helpButton" class="square-button" type="button" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
@@ -260,9 +262,34 @@
         <button id="toggleDiagnosticsButton" type="button" aria-controls="diagnosticsDrawer" aria-expanded="false">Diagnostics <span id="diagnosticsCount">0</span></button>
         <button id="toggleProcessLogButton" type="button" aria-controls="processLogDrawer" aria-expanded="false">Log <span id="processLogCount">0</span></button>
         <div id="sessionSaveNotice" hidden><span role="status"></span> <button type="button">Retry save</button></div>
+        <div id="aigArchiveNotice" hidden>
+          <span role="status"></span>
+          <button type="button" data-aig-retry-save hidden>Retry save</button>
+          <button type="button" data-aig-recover hidden>Review graphs</button>
+          <button type="button" data-aig-dismiss hidden>Dismiss</button>
+        </div>
       </footer>
     </main>
     <p id="narrowWindowNotice" hidden>Widen this window for the full workbench.</p>
+    <dialog id="aigExampleDialog" class="text-input-dialog help-dialog" aria-labelledby="aigExampleTitle">
+      <header class="panel-title"><h2 id="aigExampleTitle">Trace an AIG signal</h2></header>
+      <div class="help-content">
+        <p>Read the drawing from inputs at the bottom to outputs at the top. A dashed edge inverts its signal. Each AND adds one level.</p>
+        <ol>
+          <li>In Navigator, open Analysis → Blocks and select the XOR2 block rooted at <strong>x</strong>.</li>
+          <li>In Inspector, look at its uses. Follow the related MUX2 block at <strong>y</strong>.</li>
+          <li>Press <kbd>F</kbd> to center the selection.</li>
+        </ol>
+        <p>On the canvas, ↑ follows outputs and ↓ follows inputs. Use ← and → to switch connections. Enter or Space selects the focused object. Tab leaves the drawing.</p>
+        <p id="aigExampleDestination"></p>
+        <form method="dialog"><button value="cancel">Cancel</button> <button id="aigExampleStart" value="start" autofocus>Open example</button></form>
+      </div>
+    </dialog>
+    <dialog id="aigGraphsDialog" class="provider-snapshot-panel" aria-labelledby="aigGraphsTitle">
+      <header class="panel-title"><h2 id="aigGraphsTitle">AIG graphs</h2><button type="button" class="square-button" aria-label="Close graph list" autofocus>×</button></header>
+      <p id="aigGraphsSummary"></p>
+      <ul id="aigGraphsList"></ul>
+    </dialog>
     <dialog id="statusSourcesDialog" class="text-input-dialog help-dialog" aria-labelledby="statusSourcesTitle">
       <form method="dialog" class="text-input-form">
         <header><h2 id="statusSourcesTitle">Status &amp; sources</h2></header>

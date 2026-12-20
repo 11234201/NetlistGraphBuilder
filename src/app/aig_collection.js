@@ -3,12 +3,26 @@ import { createSourceIdentity } from "../persistence/source_identity.js";
 
 export function createAigCollection({ validate, activate, render }) {
   let entries = [], activeId = null, serial = 0, pendingBatch = null;
+  const pendingIdentities = new WeakMap();
+  const find = id => entries.find(entry => entry.id === id);
+  // This token belongs to the graph, never to its filename, session, or
+  // serialized data. The first open has no installed graph until commit.
+  function geometryIdentity(id, request) {
+    if (id) return find(id)?.geometryIdentity;
+    if (!request) return {};
+    if (!pendingIdentities.has(request)) pendingIdentities.set(request, {});
+    return pendingIdentities.get(request);
+  }
+  function capacity() {
+    return { graphs: collectionLimits.graphs - entries.length,
+      characters: entries.reduce((sum, entry) => sum - aigSourceCharacters(entry.source), collectionLimits.characters) };
+  }
   const list = () => entries.map(({ id, source, identity }) => ({
     id, name:source.name, format:source.format, fingerprint:identity.fingerprint, active:id === activeId,
     ...(source.levelFile ? { levelFileName: source.levelFile.name } : {})
   }));
   function make(source) {
-    return { id: "g" + ++serial, source, identity: createSourceIdentity(source.name, source.text), view: {} };
+    return { id: "g" + ++serial, source, identity: createSourceIdentity(source.name, source.text), view: {}, geometryIdentity: {} };
   }
   function changed() { render(list(), activeId); }
   function commit(source, id, request) {
@@ -21,16 +35,33 @@ export function createAigCollection({ validate, activate, render }) {
       const acceptingBatch = batch && (!request || batch.request === request) &&
         source.name === batch.first.name && source.text === batch.first.text && !batch.request.signal.aborted;
       entries = acceptingBatch ? batch.entries : [make(source)];
+      entries[0].geometryIdentity = geometryIdentity(null, request);
+      pendingIdentities.delete(request);
       activeId = entries[0].id;
       if (acceptingBatch) batch.result = { added:list(), activeGraphId:activeId, graphCount:entries.length };
     }
     changed();
   }
   function restore(saved) {
-    entries = saved.entries.map((entry) => ({ ...entry, identity: entry.identity || createSourceIdentity(entry.source.name, entry.source.text) }));
+    entries = saved.entries.map((entry) => ({ ...entry, geometryIdentity: {},
+      identity: entry.identity || createSourceIdentity(entry.source.name, entry.source.text) }));
     activeId = saved.activeId;
-    serial = Math.max(serial, ...entries.map(({ id }) => Number(id.slice(1))));
+    serial = Math.max(serial, saved.serial || 0, ...entries.map(({ id }) => Number(id.slice(1))));
     return entries.find((entry) => entry.id === activeId);
+  }
+  async function remove(id, request) {
+    request.signal.throwIfAborted();
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index < 0) throw Object.assign(new Error("Graph not found"), { code: "GRAPH_NOT_FOUND" });
+    if (entries.length < 2) throw Object.assign(new Error("Keep at least one AIG open"), { code: "LAST_GRAPH" });
+    if (id === activeId) {
+      const next = entries[index + 1] || entries[index - 1];
+      await switchTo(next.id, request);
+      request.signal.throwIfAborted();
+      if (activeId !== next.id || entries[index]?.id !== id) throw new DOMException("Graph changed", "AbortError");
+    }
+    entries.splice(index, 1);
+    changed();
   }
   async function switchTo(key, request) {
     const exact = entries.find((entry) => entry.id === key);
@@ -41,16 +72,23 @@ export function createAigCollection({ validate, activate, render }) {
     if (entry.id !== activeId) await activate(entry.source, { ...entry.view, graphId: entry.id }, request);
     return list().find((item) => item.id === entry.id);
   }
+  async function recover(id, request, searchFirst) {
+    const entry = find(id);
+    if (!entry) throw Object.assign(new Error("Graph not found"), { code: "GRAPH_NOT_FOUND" });
+    const view = searchFirst ? { presentationPolicy: entry.view?.presentationPolicy, focus: { viewMode: "search-first" } } : entry.view;
+    await activate(entry.source, { ...view, graphId: id, source: entry.source }, request);
+  }
   async function add(inputs, request, initialView) {
     request.signal.throwIfAborted();
     if (!inputs.length) throw new Error("Choose at least one AIG");
     const fileResults = failedIndex => inputs.map((source, index) => ({
       name:source.name, status:index === failedIndex ? "failed" : "uncommitted"
     }));
-    let characters = entries.reduce((sum, entry) => sum + aigSourceCharacters(entry.source), 0);
+    const available = capacity();
+    let characters = 0;
     for (const [index, input] of inputs.entries()) {
       characters += aigSourceCharacters(input);
-      if (entries.length + index + 1 > collectionLimits.graphs || characters > collectionLimits.characters)
+      if (index >= available.graphs || characters > available.characters)
         throw Object.assign(new Error("AIG collection capacity exceeded"), { code:"COLLECTION_LIMIT", files:fileResults(index) });
     }
     const validated = [];
@@ -92,13 +130,28 @@ export function createAigCollection({ validate, activate, render }) {
     const characters = entries.reduce((sum, entry) => sum + aigSourceCharacters(entry.id === activeId ? source : entry.source), 0);
     if (characters > collectionLimits.characters) throw Object.assign(new Error("AIG collection capacity exceeded"), { code: "COLLECTION_LIMIT" });
   }
-  return { add, commit, restore, list, switchTo, checkReplacement, active: () => activeId,
+  function remember(view) {
+    const active = find(activeId);
+    if (!active) return false;
+    active.view = view;
+    return true;
+  }
+  return { add, commit, restore, list, switchTo, recover, remove, capacity, geometryIdentity, checkReplacement, active: () => activeId,
+    summary() {
+      const remaining = capacity();
+      return { limit: collectionLimits.graphs, characterLimit: collectionLimits.characters,
+        characters: collectionLimits.characters - remaining.characters,
+        graphs: list().map((graph, index) => {
+          const { focus, presentationPolicy } = entries[index].view;
+          return { ...graph, viewMode: focus?.viewMode || "whole", path: Boolean(focus?.showPath?.enabled),
+            viewStyle: presentationPolicy?.viewStyle };
+        }) };
+    },
     clear() { entries = []; activeId = null; changed(); },
-    save(view, storage) {
-      const active = entries.find((entry) => entry.id === activeId);
-      if (!active) return;
-      active.view = view;
-      storage.save(entries, activeId);
+    remember,
+    save(view, storage, options) {
+      if (!remember(view)) return;
+      return storage.save(entries, activeId, { ...options, serial });
     }
   };
 }

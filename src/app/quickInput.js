@@ -1,4 +1,4 @@
-import { AIG_IMPORT_LIMITS } from "../contracts/aig_import_limits.js";
+import { AIG_IMPORT_LIMITS, isAigerSource } from "../contracts/aig_import_limits.js";
 import { jsonAttachmentKind } from "../contracts/json_attachment.js";
 import { parseJsonAttachmentText } from "../foundation/json_error_location.js";
 import { areNumericOrMissingFields, splitDelimitedHeader } from "../foundation/delimited_fields.js";
@@ -31,7 +31,7 @@ export function detectQuickInputKind(text, options = {}) {
   const extension = getExtension(options.name);
   if (extension === ".lib" || /\.lib\.gz$/i.test(options.name || "")) return "liberty";
   if (NETLIST_EXTENSIONS.has(extension)) return "netlist";
-  if (extension === ".blif" || extension === ".dot") return "aig";
+  if (extension === ".blif" || extension === ".dot" || isAigerSource(source, options.name)) return "aig";
   if (extension === ".level") return "level";
   if (extension === ".csv" || extension === ".tsv") {
     // Batch classification asks first with just a filename. The header decides

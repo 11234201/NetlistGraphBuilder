@@ -126,6 +126,22 @@ await runBrowserTest(async ({ browser, url }) => {
     await loaded("gates.blif", "arrival.csv");
     await switchGraph("another.blif");
     assert.equal((await designStats())["Maximum output level"], "7");
+    await outputStats();
+    await designStats();
+    const beforeRemoval = await page.locator("[data-aig-inspected-id]").getAttribute("data-aig-inspected-id");
+    await page.locator("[data-aig-remove-level]").click();
+    await page.locator("[data-aig-remove-level]").waitFor({ state: "detached" });
+    assert.equal(await page.locator("[data-aig-inspected-id]").getAttribute("data-aig-inspected-id"), beforeRemoval);
+    assert.deepEqual(await designStats(), original, "removing Level restores the original depth and critical counts");
+    const unannotated = await outputStats();
+    assert.equal(unannotated["AND depth"], "2");
+    assert.equal(unannotated["Reported AT level"], undefined);
+    await switchGraph("gates.blif");
+    await checkReport();
+    await page.reload();
+    await loaded("gates.blif", "arrival.csv");
+    await switchGraph("another.blif");
+    assert.deepEqual(await designStats(), original);
     assert.deepEqual(errors, []);
     console.log("Passed main-file selection, reverse Netlist/Timing and AIG/Level pairs, report display, error details/JSONL, paste, graph switching and reload.");
   } finally { await page.close(); }

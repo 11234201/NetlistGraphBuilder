@@ -437,8 +437,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.addInitScript(() => {
       const injected = "ngb.test.obsolete-path-injected";
       if (sessionStorage.getItem(injected)) return;
-      const key = "ngb.domain-workspace.v1", value = JSON.parse(sessionStorage.getItem(key));
-      value.focus.showPath.starts = ["obsolete-pi"]; sessionStorage.setItem(key, JSON.stringify(value));
+      const key = "ngb.aig-collection.v1", value = JSON.parse(sessionStorage.getItem(key));
+      value.records[0].view.focus.showPath.starts = ["obsolete-pi"]; sessionStorage.setItem(key, JSON.stringify(value));
       sessionStorage.setItem(injected, "true");
     });
     await page.reload();

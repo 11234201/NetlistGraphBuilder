@@ -1,8 +1,10 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
+import { aigDefinitionRef } from "../contracts/aig_identity.js";
 import { AIG_PANEL_PAGE_SIZE, aigFilter, aigList, aigTabs } from "./aig_panel_display.js";
 import { analysisRange } from "./analysis_display.js";
 import { matchedPosition } from "./list_window.js";
+import { nameRows, objectRows } from "./aig_navigator_rows.js";
 import { renderAigStructureNavigator, renderAigStructureInspector, renderAigStructureMembership } from "./aig_structure_panels.js";
 
 export { AIG_PANEL_PAGE_SIZE };
@@ -33,13 +35,20 @@ export function renderAigInspector(workspace, options = {}) {
   const isEdge = workspace.query.edgeById.has(selected.id);
   const name = isEdge ? edgeLabel(selected, workspace.query) : selected.label;
   const type = isEdge ? "Logical edge" : kindLabel(selected.kind);
-  const mapping = selected.primaryNameMapping || selected.nameMappings?.[0];
+  const definition = aigDefinitionRef(selected);
+  const copyId = definition?.id ?? selected.id;
+  const copyKind = definition ? "definition" : "normalized";
+  const chosen = workspace.document.model.nameMappings?.[options.mappingIndex];
+  const mapping = chosen?.nodeId === selected.id ? chosen : options.mappingIndex == null
+    ? selected.primaryNameMapping || selected.nameMappings?.[0] : null;
   const generatedFor = selected.sourceRefs?.find(ref => ref.generatedFor)?.generatedFor;
   const header = `<header class="inspector-object-header" data-aig-inspected-id="${escapeAttr(selected.id)}">
-    <div class="inspector-object-name"><strong title="${escapeAttr(name)}">${escapeHtml(name)}</strong>${copyButton(name)}</div>
+    <div class="inspector-object-name"><strong title="${escapeAttr(name)}">${escapeHtml(name)}</strong>${copyButton(copyId, null, copyKind)}</div>
     <dl class="stats-list">${renderDefinitionRows([["Type", type], ["File", workspace.document.name], ["Object ID", selected.id],
-      ...(mapping ? [[mapping.conflict ? "Conflicting mapped name" : selected.primaryNameMapping ? "Mapped name" : "Mapped alias", mapping.name],
-        ["BLIF signal", mapping.signalId], ["Mapping polarity", mapping.inverted ? "Inverted" : "Positive"]] : []),
+      ...(definition && definition.id !== name ? [["Definition", definition.id]] : []),
+      ...(mapping ? [[mapping.conflict ? "Conflicting mapped name" : selected.primaryNameMapping?.signalId === mapping.signalId ? "Mapped name" : "Mapped alias", mapping.name],
+        ["BLIF signal", mapping.signalId], ["Use", mapping.usage === "output" ? "Output port" : "Driver"],
+        ["Mapping polarity", mapping.inverted ? "Inverted" : "Positive"]] : []),
       ...(generatedFor ? [["Generated for .names", generatedFor]] : [])])}</dl>
   </header>`;
   const content = tab === "analysis" ? renderAnalysis(workspace, selected, isEdge, options)
@@ -57,20 +66,20 @@ export function revealAigNavigatorSelection(workspace, options, selectedId, fano
   let next = { ...options, tab: "objects" };
   let { context, type, analysisFilter, threshold } = getObjectView(workspace, { ...next, fanoutThreshold });
   if (!context.query.nodeById.has(selectedId)) return next;
-  if (!context.objectPositions.has(selectedId)) {
+  if (context.objects.findKey(selectedId) < 0) {
     const node = context.query.nodeById.get(selectedId);
     if (!matchesType(type, node.kind)) next.type = "all";
     if (!matchesAnalysis(workspace, analysisFilter, threshold, node)) next.analysisFilter = "all";
-    if (next.query && !context.matchingIds.has(selectedId)) next.query = "";
+    if (next.query && !context.objects.matches(node)) next.query = "";
     ({ context } = getObjectView(workspace, { ...next, fanoutThreshold }));
   }
-  return { ...next, page: Math.floor(context.objectPositions.get(selectedId) / AIG_PANEL_PAGE_SIZE) };
+  return { ...next, page: Math.floor(context.objects.findKey(selectedId) / AIG_PANEL_PAGE_SIZE) };
 }
 
 function getIndexes(workspace) {
   let context = panelIndexes.get(workspace.query);
   if (!context) {
-    context = { query: workspace.query, objectsKey: null, objects: [], fanoutCounts: new Map() };
+    context = { query: workspace.query, fanoutCounts: new Map() };
     panelIndexes.set(workspace.query, context);
   }
   return context;
@@ -100,7 +109,7 @@ function renderDesign(workspace, options) {
     ...(levelFile ? [["Level file", levelFile.name], ["Reported points", levelFile.pointCount]] : []),
     ["Critical nodes", analysis.criticalNodes.length], ["Critical edges", analysis.criticalEdges.length],
     [`Fanout ≥ ${threshold}`, highFanout]
-  ])}</dl>`;
+  ])}</dl>${levelFile ? '<button type="button" class="mini-button" data-aig-remove-level>Remove levels</button>' : ""}`;
 }
 
 const matchesType = (type, kind) => type === "all" || type === kind || type === "ports" && ["pi", "po"].includes(kind);
@@ -110,47 +119,27 @@ const matchesAnalysis = (workspace, filter, threshold, entry) =>
 
 function getObjectView(workspace, options) {
   const context = getIndexes(workspace);
-  const { analysis } = workspace.document;
   const type = ["all", "pi", "po", "and", "constant"].includes(options.type) ? options.type : "ports";
   const query = String(options.query || "");
   const analysisFilter = ["critical", "fanout"].includes(options.analysisFilter) ? options.analysisFilter : "all";
   const sort = ["depth", "fanout"].includes(options.sort) ? options.sort : "name";
   const threshold = thresholdOf(options);
-  const baseKey = JSON.stringify([type, analysisFilter, sort, threshold]);
-  const key = JSON.stringify([baseKey, query]);
-  if (key !== context.objectsKey) {
-    const compare = (left, right) => {
-      const difference = sort === "depth" ? context.query.nodeById.get(right.id).level - context.query.nodeById.get(left.id).level
-        : sort === "fanout" ? (analysis.fanout[right.id] || 0) - (analysis.fanout[left.id] || 0) : 0;
-      return difference || compareText(left.label, right.label) || compareText(left.id, right.id);
-    };
-    const positions = rows => new Map(rows.map(({ id }, index) => [id, index]));
-    // The existing search can change a display label to a matched alias. Keep
-    // its sort order and use the unfiltered identity index for the # column.
-    if (baseKey !== context.baseKey) {
-      context.base = workspace.search("", Number.MAX_SAFE_INTEGER).filter(entry =>
-        matchesType(type, entry.kind) && matchesAnalysis(workspace, analysisFilter, threshold, entry)).sort(compare);
-      context.basePositions = positions(context.base);
-      context.baseKey = baseKey;
-    }
-    const matches = query ? workspace.search(query, Number.MAX_SAFE_INTEGER) : null;
-    context.matchingIds = matches && new Set(matches.map(entry => entry.id));
-    context.objects = matches ? matches.filter(entry => context.basePositions.has(entry.id)).sort(compare) : context.base;
-    context.objectPositions = matches ? positions(context.objects) : context.basePositions;
-    context.objectsKey = key;
-  }
+  const baseKey = JSON.stringify([type, analysisFilter, sort, analysisFilter === "fanout" && threshold]);
+  objectRows(workspace, context, { baseKey, query, sort, eligible: entry =>
+    matchesType(type, entry.kind) && matchesAnalysis(workspace, analysisFilter, threshold, entry) });
   return { context, type, query, analysisFilter, sort, threshold };
 }
 
 function renderObjects(workspace, options) {
   const { context, type, query, analysisFilter, sort, threshold } = getObjectView(workspace, options);
   const { analysis, levelFile } = workspace.document;
-  const { objects, base, objectPositions, basePositions } = context;
+  const { objects } = context;
+  const { base } = objects;
   const selected = context.query.nodeById.get(options.selectedId);
-  const selectedPosition = objectPositions.get(selected?.id);
-  const excluded = selected && selectedPosition === undefined;
+  const selectedPosition = objects.findKey(selected?.id);
+  const excluded = selected && selectedPosition < 0;
   function renderObject(index) {
-    const entry = objects[index];
+    const entry = objects.at(index);
     const node = context.query.nodeById.get(entry.id);
     const current = entry.id === options.selectedId;
     return `<li><button type="button" class="module-hierarchy-link${current ? " is-current" : ""}" data-aig-select="${escapeAttr(entry.id)}" title="${escapeAttr(entry.label)}"${current ? ' aria-current="true"' : ""}>
@@ -160,12 +149,10 @@ function renderObjects(workspace, options) {
   const rows = aigList(options, {
     id: "objects", ref: "navigator", label: "Objects", page: options.page,
     tag: "ul", className: "module-hierarchy-tree aig-object-list", estimate: 44,
-    count: objects.length, keyAt: i => objects[i].id, renderRow: renderObject,
-    findKey: id => objectPositions.get(id) ?? -1,
-    selectedIndex: selectedPosition ?? -1, revealLabel: "Show selection",
+    count: objects.count, work: objects.work, keyAt: objects.keyAt, renderRow: renderObject,
+    findKey: objects.findKey, selectedIndex: selectedPosition, revealLabel: "Show selection",
     criteria: context.baseKey, filter: query, filterField: "query",
-    maxNumber: base.length, rowNumber: i => basePositions.get(objects[i].id) + 1,
-    findNumber: n => objectPositions.get(base[n - 1]?.id) ?? -1
+    maxNumber: base.length, rowNumber: objects.rowNumber, findNumber: objects.findNumber
   });
   return `<div class="aig-object-filters">
     <label>Name or source ID <input type="search" data-aig-filter="query" value="${escapeAttr(query)}" autocomplete="off"></label>
@@ -173,8 +160,8 @@ function renderObjects(workspace, options) {
     ${aigFilter("analysisFilter", "Analysis", [["all", "All"], ["critical", "Critical path"], ["fanout", `Fanout ≥ ${threshold}`]], analysisFilter)}
     ${aigFilter("sort", "Sort", [["name", "Name"], ["depth", levelFile ? "Topology level (highest first)" : "Depth (highest first)"], ["fanout", "Fanout (highest first)"]], sort)}
     ${excluded ? `<p class="details-empty">Current selection is outside the filter. <button type="button" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
-    <p>${objects.length} objects${query ? ' of ' + base.length + ' <button type="button" class="selection-link" data-aig-clear="query">Clear filter</button>' : ""}</p>
-  </div><div class="aig-nav-scroll">${objects.length ? "" : '<p class="details-empty">No matching objects.</p>'}${rows}</div>`;
+    <p>${objects.count} objects${query ? ' of ' + base.length + ' <button type="button" class="selection-link" data-aig-clear="query">Clear filter</button>' : ""}</p>
+  </div><div class="aig-nav-scroll">${objects.count ? "" : '<p class="details-empty">No matching objects.</p>'}${rows}</div>`;
 }
 
 function outsideScope(visible, id, path) {
@@ -182,42 +169,22 @@ function outsideScope(visible, id, path) {
   return visible && !visible.has(id) ? " · outside Focused" : "";
 }
 
-function nameRecords(workspace, options) {
-  const query = String(options.nameQuery || "").trim().toLowerCase();
-  const context = getIndexes(workspace);
-  if (context.nameQuery !== query) {
-    const words = query.split(/\s+/).filter(Boolean);
-    const all = workspace.document.model.nameMappings;
-    const indices = [];
-    context.names = words.length ? all.filter((row, i) => {
-      const text = `${row.signalId} ${row.name} ${row.nodeId || ""}`.toLowerCase();
-      if (!words.every((word) => text.includes(word))) return false;
-      indices.push(i);
-      return true;
-    }) : all;
-    context.nameIndices = words.length ? indices : null;
-    context.nameQuery = query;
-  }
-  return context.names;
-}
-
 export function readAigNavigatorPage(workspace, options) {
-  const entries = options.tab === "names" ? nameRecords(workspace, options) : getObjectView(workspace, options).context.objects;
-  const { page, start, end } = analysisRange(entries.length, options.page, AIG_PANEL_PAGE_SIZE);
-  return {page:page + 1, total:entries.length, entries:entries.slice(start,end)};
+  const entries = options.tab === "names" ? nameRows(workspace, getIndexes(workspace), options.nameQuery)
+    : getObjectView(workspace, options).context.objects;
+  const { page, start, end } = analysisRange(entries.count, options.page, AIG_PANEL_PAGE_SIZE);
+  return { page: page + 1, total: entries.count, entries: Array.from({ length: end - start }, (_, i) => entries.at(start + i)) };
 }
 
 function renderNames(workspace, options) {
-  const names = nameRecords(workspace, options);
-  const { nameIndices } = getIndexes(workspace);
+  const names = nameRows(workspace, getIndexes(workspace), options.nameQuery);
+  const { order: nameIndices, original } = names;
   const all = workspace.document.model.nameMappings;
-  const original = index => nameIndices ? nameIndices[index] : index;
-  const current = options.selectedId ? all[options.mappingIndex]?.nodeId === options.selectedId
-    ? options.mappingIndex : all.findIndex(row => row.nodeId === options.selectedId) : -1;
+  const current = options.mappingIndex ?? workspace.query.mappingIndex?.(options.selectedId) ?? -1;
   const selectedIndex = matchedPosition(nameIndices, current);
   const filter = String(options.nameQuery || "");
   function renderName(index) {
-    const row = names[index];
+    const row = names.at(index);
     const node = workspace.query.nodeById.get(row.nodeId);
     const target = node ? `<button type="button" class="selection-link" data-aig-mapping-index="${original(index)}" data-aig-select="${escapeAttr(node.id)}"${index === selectedIndex ? ' aria-current="true"' : ""}>${escapeHtml(node.id)}</button>${outsideScope(workspace.visibleNodeIds, node.id, workspace.path?.nodeIds)}`
       : "No corresponding node";
@@ -227,16 +194,16 @@ function renderNames(workspace, options) {
       <small>${usage}${row.inverted ? " · inverted" : ""}${row.conflict ? " · conflicting names" : ""} · line ${escapeHtml(row.line)}</small></td></tr>`;
   }
   const rows = aigList(options, {
-    id: "names", ref: "navigator", label: "Names", page: options.page, count: names.length, estimate: 76,
+    id: "names", ref: "navigator", label: "Names", page: options.page, count: names.count, work: names.work, estimate: 76,
     filter, filterField: "nameQuery", selectedIndex, renderRow: renderName,
     tag: "table", className: "aig-name-records", header: "<thead><tr><th>BLIF ID → Canvas ID · Mapped name</th></tr></thead>",
     keyAt: original, maxNumber: all.length, rowNumber: i => original(i) + 1,
     findNumber: n => matchedPosition(nameIndices, n - 1)
   });
   return `<div class="aig-object-filters"><label>Filter names <input type="search" data-aig-filter="nameQuery" value="${escapeAttr(filter)}"></label>
-    <p>${names.length} mappings${filter ? ' of ' + all.length + ' <button type="button" class="selection-link" data-aig-clear="nameQuery">Clear filter</button>' : ""}</p>
+    <p>${names.count} mappings${filter ? ' of ' + all.length + ' <button type="button" class="selection-link" data-aig-clear="nameQuery">Clear filter</button>' : ""}</p>
     ${current >= 0 && selectedIndex < 0 ? `<p>Current mapping outside the filter. <button type="button" data-aig-show-mapping="${current}">Show selection</button></p>` : ""}</div>
-    <div class="aig-nav-scroll">${names.length ? "" : '<p class="details-empty">No matching names.</p>'}${rows}</div>`;
+    <div class="aig-nav-scroll">${names.count ? "" : '<p class="details-empty">No matching names.</p>'}${rows}</div>`;
 }
 
 const directionOf = options => ["fanin", "fanout"].includes(options.connectionDirection) ? options.connectionDirection : "all";
@@ -382,9 +349,11 @@ function nodeButton(node, query, primary = false) {
   return `<button type="button" class="selection-link"${primary ? " data-list-primary" : ""} data-aig-select="${escapeAttr(node.id)}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
 }
 
-function copyButton(text, field) {
-  const label = field ? `Copy original value for ${field.name}` : "Copy full name or source ID";
-  return `<button type="button" class="mini-button" data-aig-copy="${escapeAttr(text)}"${field ? ` data-aig-ci-field="${field.index}"` : ""} aria-label="${escapeAttr(label)}">Copy</button>`;
+function copyButton(text, field, kind) {
+  const label = field ? `Copy original value for ${field.name}` : kind === "normalized" ? "Copy normalized ID"
+    : kind === "definition" ? "Copy definition name" : "Copy full name or source ID";
+  const metadata = field ? ` data-aig-ci-field="${field.index}"` : kind ? ` data-aig-copy-kind="${kind}" title="${label}"` : "";
+  return `<button type="button" class="mini-button" data-aig-copy="${escapeAttr(text)}"${metadata} aria-label="${escapeAttr(label)}">${kind === "normalized" ? "Copy ID" : "Copy"}</button>`;
 }
 
 function kindLabel(kind) {
@@ -393,8 +362,4 @@ function kindLabel(kind) {
 
 function edgeLabel(edge, query) {
   return `${query.nodeById.get(edge.source).label} → ${query.nodeById.get(edge.target).label} [${edge.slot}]`;
-}
-
-function compareText(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

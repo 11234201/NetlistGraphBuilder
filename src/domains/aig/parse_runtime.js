@@ -5,6 +5,13 @@ import { restoreAigView } from "./aig_restore_view.js";
 
 const indexes = new WeakMap();
 const migrations = new WeakMap();
+const geometryOwners = new WeakMap();
+
+// Tokens never cross the Worker or storage boundary. Standalone imports
+// keep a private cache namespace for the document.
+export function aigGeometryOwner(document) {
+  return geometryOwners.get(document) || document;
+}
 
 export function readAigSearchIndex(document) {
   return indexes.get(document) || buildAigSearchIndex(document.model.model);
@@ -49,6 +56,8 @@ function parse(input, context, validateOnly) {
       if (validateOnly) return value;
       const { searchIndex, migrated, ...document } = value;
       if (migrated) migrations.set(document, { original: context.restore, migrated });
+      const owner = context.restore?.geometryIdentity;
+      if (owner && typeof owner === "object") geometryOwners.set(document, owner);
       indexes.set(document, searchIndex);
       return Object.freeze(document);
     }

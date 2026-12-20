@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive as archive } from "./aig_archive.mjs";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -40,7 +41,6 @@ const appearance = (page) => page.locator("#schematicMount").evaluate((mount) =>
   .map((shape) => [shape.parentElement.dataset.aigObject, shape.tagName, shape.getAttribute("class"),
     ...["fill", "stroke", "stroke-width", "stroke-dasharray", "font-family", "font-size"].map((key) => shape.getAttribute(key))])
   .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-const archive = (page) => page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1")));
 const greyObjects = (page) => page.locator("[data-aig-object]").evaluateAll((groups) => groups.filter((group) => {
   const { filter, opacity } = getComputedStyle(group);
   if (filter === "none" && Number(opacity) === 1) return false;

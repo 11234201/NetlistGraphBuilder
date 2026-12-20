@@ -12,12 +12,22 @@
 
 ### 打开、粘贴与追加多份 AIG
 
+第一次使用可选 `File → AIG + Level → Try the AIG example…`，按提示打开离线示例，跟随 [练习 1](#78-动手练习与最小示例) 查找一条信号。已有 AIG 时，确认后会追加示例并切过去。
+
 - **打开主图**：通过 `File → Open design…`、`File → AIG + Level → Open AIG…`、拖放或全局粘贴导入 **ABC `write_dot` 生成的 AIG `.dot`** 或 **平坦两输入组合 `.blif`**；也可使用 `File → AIG + Level → Paste AIG…` 粘贴文本并直接选择 `Logic View`、`Search-first` 或 `Standard` 视图提交（失败时保留输入与上一张图）。
 - **同页多份 AIG**：通过 `File → AIG + Level → Add AIG file(s)…`、`Append pasted AIG…`、一次拖入多份 AIG 或远程命令 `aig add` 可在同一浏览器页面保留多份独立的 AIG（上限 **64 张图、总源码 32 MiB 字符**）。
   - 通过全局栏的图选择器（`Active AIG graph`）或远程命令 `module open <gN>` 即时切换。
   - `Append pasted AIG…` 中的视图选择只作用于本次追加的图。选 `Search-first` 后，首次切到该图可直接搜索，打开 `Whole` 后才执行整图布局。已有图保持原来的显示方式。
   - 每张图各自独立保存其 **Level 附件、视图模式、Focused roots、选中对象与视口**。
+  - 文件追加时会记住此次的 `Open AIG in Search-first` 选项。切换图时，每张图有独立的后退和前进记录。刷新恢复最后保存的画面，历史只在当前页面内保留。
+  - 点击 `Graphs` 可核对每个 `gN` 编号、文件名、画法、路径、Level 与剩余容量。选择 `Remove → Confirm removal` 可关闭一张图，其他图的编号不变。保留最后一张图。
 - **取消导入**：导入或布局进行期间可点击 `File → AIG + Level → Cancel AIG import` 安全中止并保留原视图。
+- **不支持的格式**　遇到 AIGER（包括 `.aig` 和 `.aag`）时，请先转换为支持的 DOT 或 BLIF。此类输入会被拒绝，已有 Timing 保持不变。
+
+### 刷新前与恢复失败时
+
+出现只在本页可用的警告时，请保留原文件和 Level。可在 `Graphs` 中移除不需要的图，或在浏览器允许存储后重试保存。警告消失前刷新可能丢失工作。
+恢复中遇到布局失败，可重试、先以 `Search-first` 打开，或换另一张图。个别来源记录缺失时，可继续使用完好的图。请按缺失的编号重新导入相应原文件。
 
 ### 在布局前筛选大型 AIG（Search-first）
 
@@ -51,6 +61,7 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
 - `Inspector → Analysis`：并列展示 `Topology level` 与 `Reported AT level`、`Reported RT level`、`Reported Slack level`（或 `Slack level (RT − AT)`）。
 - `Standard` 视图按已占用拓扑层级的先后顺序分层排布（含带非零初始层级的独立支路）；`Logic View` 允许端口靠近相连逻辑。
 - 再次加载新 Level 会校验通过后替换旧 Level；每张 AIG 的 Level 附件随图独立保存，在多图切换与标签页刷新后自动恢复。
+- 在 `Navigator → Design` 点击 `Remove levels` 可卸下当前附件，恢复默认输入层级并重算关键路径。其他图的附件不变。
 
 ---
 
@@ -62,10 +73,15 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
   - `Objects` 默认列出输入和输出。可按类型、名称或来源 ID、关键路径和扇出筛选，也可按名称、深度、拓扑层级或扇出排序。筛选只改变列表内容，画布保留原范围。
   - 有 BLIF 名称映射时可打开 `Names`。使用独立注释行 `# <BLIF信号ID> <设计名称>` 定义映射，保留层次分隔符和方括号。画布与导出 SVG 显示原始信号名。顶部 `Search` 与 `Names` 可按设计名、原始 ID 或画布节点 ID 检索。同名或一对多映射在 `Names` 中逐条列出，冲突和未声明信号汇总在 `Log` 中。
   - 两个列表都可连续滚动。点 `Show selection` 找回选中对象或当前映射，核对行号后可用 `Go to` 再次定位。
+  - 点击映射行后，Inspector 会标明该行的源信号、映射名、用途和极性。同一节点可有多个别名，点另一行即可切换核对。
 - **`Inspector` 三页签**：
   - 选中节点后，在 `Connections` 中选 `All` 会先列输入边，再列输出边。用 `Fanin` 或 `Fanout` 限定方向，再按端点名、ID 或输入槽筛选。点节点名选中相邻节点，点 `Slot` 选中对应的边。即使两条边的端点相同，也可按输入槽和极性区分。
   - `Analysis`：逻辑深度/拓扑层级、Reported AT/RT/Slack、扇出引用统计，以及当前对象的相关逻辑块/重收敛列表。
   - `Source` 列出原始来源 ID、归一化折叠的 BUF/NOT 别名链、极性、映射设计名与源文件行列位置。来源与设计名同时存在时，点 `Sources` 或 `Mapped names` 直达对应分区。两区可分别筛选、复制和回看。
+
+选中有唯一原始定义的节点，点 Inspector 标题旁的复制按钮会得到完整定义名。填写 CI 表时请先确认选中的是 PI。边、常量和没有唯一原始定义的辅助节点复制内部 ID。脚本可在 `inspect copy` 的 JSON 对象中指定 `"field":"definition"`，没有定义时返回 `FIELD_NOT_FOUND`。要读取来源列表中的某一行，使用 `"field":"source","index":0` 等从零开始的索引。
+
+画布在 Tab 顺序中只占一站。按 ↑ 沿信号向下游、↓ 向上游，经过边时用 ← / → 轮换槽位或分支。按 Enter 或空格选中，按 F 定位选区，再按 Tab 离开画布。
 
 ---
 
@@ -99,6 +115,12 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 - 跨越当前范围的边界以带 `In` / `Out` 的半透明虚线框标出（虚线边表示反相，下游相同信号与极性会列出负载数）。单次抽取上限为 **512 个真实节点**，达上限时状态栏与 `Log` 提示截断。
 - 搜索始终覆盖完整源图；直接激活标记为 `Outside Focused` 的搜索结果或 Inspector 连接会将其追加为 root 并定位。切换视图保留范围，支持视图历史撤销/重做、刷新恢复与导出当前子图 SVG。
 
+### 与 Show Path 组合使用
+
+全局搜索和 Path 的精确命中都优先显示原始信号名，其次是映射名和内部 ID。使用 [Show Path](06-show-path.md) 时，多个别名可以落在同一节点，面板会分别列出引用数和实际节点数。级数表通过全名、类型和内部 ID 区分同名行。
+
+出现 `Path outside Focused roots` 时，路径存在，但当前根不在路径上。点 `Show full path` 可解除 Focused 限制并保留路径，后退可恢复原范围。出现 `No path` 时，请点 `Edit endpoints` 修改端点。没有可见图元时不能导出 SVG。路径计算期间切换画法、根或深度会取消未提交的查询，保留草稿供再次应用。
+
 ---
 
 ## 7.6 结构分析：重收敛、逻辑块识别与点相关查询
@@ -115,6 +137,7 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 
 - 自动识别 **XOR2**、**XNOR2** 与二选一 **MUX2**，覆盖典型 AND/反相边及有界 cut 内等价变体。先按 `Root type` 限定类型，再按根节点 ID 或名称筛选。
 - `Function at the positive root` 展示根节点出边取反前的函数。`Root output uses` 逐条列出接收端、输入槽、边极性与实际函数。例如 XNOR 根驱动正相边得到 XNOR，驱动反相边得到 XOR。`External uses of internal signals` 列出内部节点引出的支路。
+- 当定义本身反相时，请先读根与源信号的等式。例如练习 1 的 `n13 = ¬y` 表示正相根与输出 `y` 极性相反。关联项会区分同根、内部成员和边界输入，避免把下游使用者当成同一个根。
 - 两类用途同时存在时，可选 `All uses`、`Root` 或 `Internal`，再按接收端或输入槽筛选。
 - `candidates` 为合法边界候选数，`distinct roots overall` 为不同根总数；同一根的正反相用途不重复计作两个物理块。
 

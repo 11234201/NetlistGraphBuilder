@@ -3,10 +3,12 @@ import { createAigPanelInteractions } from "./aig_panel_interactions.js";
 import { createAigPanelDisplay } from "./aig_panel_display.js";
 import { createAigListViews } from "./aig_list_views.js";
 import { updateAigSelectionHighlights } from "./aig_selection_highlights.js";
+import { bindAigCanvasFocus } from "./aig_canvas_focus.js";
 
 export function createAigWorkbenchShell({ document, get, mount, readWorkspace, readPanels, present,
   readStructure, policy, selectedId, isSwitchingStyle, changePresentation, changeStyle, syncFocus,
-  panelEvent, select, persist, clearSearch, reportListFailure, setStatus }) {
+  panelEvent, select, persist, clearSearch, reportListFailure, setStatus, centerObject, reportFocusFailure }) {
+  const canvasFocus = bindAigCanvasFocus(mount, readWorkspace, centerObject, reportFocusFailure);
   const navigatorHost = document.createElement("div");
   const inspectorHost = document.createElement("div");
   const toolbar = document.createElement("div");
@@ -28,7 +30,16 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
   let highlightedSelectionId = null;
   let highlightedDepth = null;
   let connectionControl = null;
-  let connectionDirection = "all", directionOwner = null, mapping = null;
+  let connectionDirection = "all", directionOwner = null, mappingIndex = -1;
+  function selectMapping(id, binding, restoring) {
+    const { inspector } = readPanels();
+    const ws = readWorkspace();
+    const requested = binding ?? (restoring ? inspector.mapping : undefined);
+    mappingIndex = ws.query.mappingIndex(id, requested);
+    const row = ws.presentation.document.model.nameMappings?.[mappingIndex];
+    if (row) inspector.mapping = row;
+    else delete inspector.mapping;
+  }
   function onFilter(field, value) {
     if (!readWorkspace()) return;
     const panels = readPanels();
@@ -51,7 +62,11 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       onFilter("nameQuery", "");
       return listViews.position("names", { index: Number(data.aigShowMapping), focus: true });
     }
-    if (data.aigMappingIndex !== undefined) mapping = { index: Number(data.aigMappingIndex), owner: data.aigSelect };
+    if (data.aigMappingIndex !== undefined) {
+      const mapping = readWorkspace().presentation.document.model.nameMappings?.[Number(data.aigMappingIndex)];
+      if (mapping?.nodeId === data.aigSelect) return select(data.aigSelect, true, { mapping });
+      return;
+    }
     return panelEvent(data);
   }
   const panelInteractions = createAigPanelInteractions({ document, navigatorHost, navigatorPanel: get("navigatorPanel"),
@@ -63,9 +78,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     const panels = readPanels();
     const id = selectedId();
     if (directionOwner !== id) { connectionDirection = "all"; directionOwner = id; }
-    if (mapping?.owner !== id) mapping = null;
     const options = { selectedId: id, fanoutThreshold: policy().fanoutThreshold, structure: readStructure(),
-      connectionDirection, mappingIndex: mapping?.index };
+      connectionDirection, mappingIndex };
     display(workspace.presentation, panels, options, present());
     const pathSection = get("pathPanel");
     if (pathSection) pathSection.hidden = panels.navigator.tab !== "path";
@@ -81,6 +95,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     syncFocus();
   }
   function selectObject(id) {
+    canvasFocus.select(id);
+    if (id && id === oldSelectedId) return;
     for (const [target, visible] of [[oldSelectedId, false], [id, true]]) {
       objectElements.get(target)?.classList.toggle("is-selected", visible);
       for (const halo of objectElements.get(target)?.querySelectorAll(".aig-selection-halo") || []) halo.setAttribute("visibility", visible ? "visible" : "hidden");
@@ -111,7 +127,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       get("focusedViewButton").classList.remove("is-active");
     } else {
       panelInteractions.reset();
-      mapping = null;
+      mappingIndex = -1;
       directionOwner = null;
       display = createAigPanelDisplay(panelInteractions.render);
       delete inspectorHost.dataset.analysisResult;
@@ -126,9 +142,11 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     document.body.classList.toggle("has-domain-workspace", active);
     clearSearch();
   }
-  function applyShapeStyles() {
+  function applyShapeStyles(ids = objectElements.keys()) {
     const workspace = readWorkspace();
-    for (const [id, element] of objectElements) {
+    for (const id of ids) {
+      const element = objectElements.get(id);
+      if (!element) continue;
       const node = workspace.displayQuery.nodeById.get(id);
       const edge = workspace.displayQuery.edgeById.get(id);
       const style = node ? workspace.feature.nodeStyle(workspace, node, policy()) : workspace.feature.edgeStyle(workspace, edge, policy());
@@ -177,6 +195,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
   });
   function indexObjects() {
     objectElements = new Map([...mount.querySelectorAll("[data-domain-object]")].map(element => [element.dataset.domainObject, element]));
+    canvasFocus.attach(objectElements);
     oldSelectedId = null;
     highlightedSelectionId = null;
     highlightedDepth = null;
@@ -184,6 +203,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     return objectElements;
   }
   function clearObjects() {
+    canvasFocus.clear();
     objectElements.clear();
     neighborHighlights.clear();
   }
@@ -207,7 +227,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (event.detail?.focusSearch) get("pathFind")?.focus?.();
   });
   return { renderPanels, positionList: listViews.position, resetCi: listViews.resetCi,
-    selectObject, indexObjects, clearObjects, switchShell, applyShapeStyles,
+    selectObject, selectMapping, indexObjects, clearObjects, switchShell, applyShapeStyles,
     syncPolicyControls, refreshSelectionHighlights, selectionPolicy, inspectorHost,
     setPendingStyle: value => { toolbar.querySelector('[data-domain-policy="viewStyle"]').value = value; }
   };
@@ -215,6 +235,9 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
 
 function setAttributes(element, values) {
   for (const [key, value] of Object.entries(values)) {
-    if (value === null || value === undefined) element.removeAttribute(key); else element.setAttribute(key, String(value));
+    const previous = element.getAttribute(key);
+    if (value == null) {
+      if (previous !== null) element.removeAttribute(key);
+    } else if (previous !== String(value)) element.setAttribute(key, String(value));
   }
 }

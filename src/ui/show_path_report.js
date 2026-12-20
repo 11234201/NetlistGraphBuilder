@@ -1,4 +1,5 @@
-import { PATH_LEVELS_UNAVAILABLE, pathBoundaryReportLines, pathConnectionText } from "../contracts/show_path.js";
+import { PATH_LEVELS_UNAVAILABLE, pathBoundaryReportLines, pathConnectionText, pathDisplayExplanation,
+  pathReferenceSummary, pathReportName } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
 import { defaultPathReportSort, pathRowDistances } from "./show_path_report_model.js";
 
@@ -56,7 +57,7 @@ export function renderPathReportRows({ current, section, rows, sourceLevels, off
     return `<div class="path-row path-report-row" id="path-report-row-${offset + i}" role="option"` +
       ` aria-selected="${String(key === selectedId)}" aria-posinset="${offset + i + 1}" aria-setsize="${total}"` +
       ` data-path-action="select-row" data-index="${offset + i}" data-path-section="${escapeHtml(section)}" data-distance-status="${escapeHtml(state)}">` +
-      `<div class="path-row-content"><strong class="path-object-name" title="${escapeHtml(name)}">${escapeHtml(name)}</strong>${metric}` +
+      `<div class="path-row-content"><strong class="path-object-name" title="${escapeHtml(pathReportName(row))}">${escapeHtml(row.identity && (section === "levels" || row.label !== row.name && row.name) ? pathReportName(row) : name)}</strong>${metric}` +
       `<div class="path-row-meta" title="${escapeHtml([reachability || (primary.status === "unknown" && section !== "boundaries" ? "unknown distance" : ""), visibility(current, row)].filter(Boolean).join(" · "))}">${reachability ? `<span class="path-reachability" data-connected="${distances.reachable}">${reachability}</span>` :
         section !== "boundaries" && primary.status === "unknown" ? '<span class="path-reachability">unknown distance</span>' : ""}` +
       `<span class="path-visibility">${visibility(current, row)}</span></div></div></div>`;
@@ -74,7 +75,7 @@ export function renderPathReportDetail({ current, section, row, sourceLevels, bu
     `${current.visible(row.displayId) ? button("Locate", "locate", index) : ""}` +
     `${section === "starts" && row.reachable && row.distancesAvailable !== false ? button("From this start", "from", index) : ""}</div></div>` +
     `<div class="path-detail-facts">${detail}` +
-    `<div class="path-detail-meta">${row.boundary ? `<span>${escapeHtml(row.boundary)}</span> · ` : ""}` +
+    `<div class="path-detail-meta">${row.identity ? escapeHtml(row.identity) + " · " : ""}${row.boundary ? `<span>${escapeHtml(row.boundary)}</span> · ` : ""}` +
     `${!distances.reachable || row.distancesAvailable === false ? pathConnectionText(distances) + " · " : ""}` +
     `${visibility(current, row)}</div></div>`;
 }
@@ -107,6 +108,12 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
     through + querySide(query?.ends, labelFor, "Auto ends", path.endCount);
   const status = path.status === "no-path" ? "No path" : path.status === "complete" ? "Complete" : "Partial";
   const notes = [...path.reasons, path.endpointsTruncated ? "Endpoint list truncated; sorting covers reported objects only." : "", ...(current.notes || [])].filter(Boolean);
+  for (const [side, refs] of [["Starts", path.starts], ["Ends", path.ends]]) {
+    if (!refs?.[0]?.identity || path.endpointsTruncated) continue;
+    const summary = pathReferenceSummary(refs.map(row => row.displayId));
+    if (summary) notes.push(side + " · " + summary);
+  }
+  if (current.exportBlocked) notes.push(current.exportBlocked);
   if (path.distancesAvailable === false) notes.unshift(PATH_LEVELS_UNAVAILABLE);
   const boundaryReport = pathBoundaryReportLines(path);
   const tabs = [
@@ -136,7 +143,7 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
     (notes.length ? `<p class="path-report-notes">${escapeHtml(notes.join(" · "))}</p>` : "") +
     (boundaryReport.length ? `<details class="path-logic-boundaries"><summary>${escapeHtml(boundaryReport[0])}</summary>` +
       boundaryReport.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`).join("") + "</details>" : "") +
-    (section === "boundaries" ? `<p class="path-query-hint">Display boundaries mark Focused view cuts, not unresolved logic.</p>` : "") + '</div>';
+    (section === "boundaries" ? `<p class="path-query-hint">${escapeHtml(pathDisplayExplanation(current.boundaries))}</p>` : "") + '</div>';
   return `<div class="path-report-controls"><p class="path-report-summary"><strong class="path-status" data-status="${escapeHtml(path.status)}">${status}</strong>` +
     ` · ${path.nodeIds.size} nodes · ${path.edgeIds.size} wires</p>` +
     `<p class="path-query-summary" title="${escapeHtml(queryText)}">Applied query: ${escapeHtml(queryText)}</p>` +
@@ -152,5 +159,6 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
     `<div class="path-report-items" role="listbox" tabindex="0" aria-label="Reported path objects">` +
     `${reportRows || `<p class="path-report-empty">${empty}</p>`}</div></div>` +
     `<div class="path-report-detail">${detail}</div><div class="path-report-footer">${button("Copy list", "copy-report", 0)}` +
-    `${button("Export SVG", "export", 0)}${button("Edit query", "edit-query", 0)}</div>`;
+    (current.exportBlocked ? `<button type="button" disabled data-path-action="export" title="${escapeHtml(current.exportBlocked)}">Export SVG</button>` :
+      button("Export SVG", "export", 0)) + button("Edit query", "edit-query", 0) + "</div>";
 }

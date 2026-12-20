@@ -1,6 +1,7 @@
 import { checkScope, invalid, number, pageRows, reference } from "./remote_object_queries.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { parseFocusDepths } from "../contracts/remote_navigation.js";
+import { aigDefinitionRef } from "../contracts/aig_identity.js";
 
 export function createRemoteAigNavigation(domain) {
   function resolve(key,view) {
@@ -8,11 +9,13 @@ export function createRemoteAigNavigation(domain) {
     checkScope(outer,view);
     const ref = outer?.objectRef || outer;
     checkScope(ref,view);
-    const id = typeof ref === "string" ? ref : ref?.sourceId || ref?.mappedName || ref?.localId || ref?.id;
-    let object = ref?.slot !== undefined && ref.nodeId ? domain.navigation.connections(ref.nodeId).incoming.find(e => String(e.slot) === String(ref.slot)) :
-      ref?.sourceId || ref?.mappedName ? null : domain.navigation.object(id);
-    if (!object && id) {
-      const ids = domain.navigation.named(id);
+    const field = ref?.sourceId !== undefined ? "sourceId" : ref?.mappedName !== undefined ? "mappedName" : null;
+    const id = typeof ref === "string" ? ref : field ? ref[field] : ref?.localId ?? ref?.id;
+    const slot = ref?.slot !== undefined && ref.nodeId;
+    let object = slot ? domain.navigation.connections(ref.nodeId).incoming.find(e => String(e.slot) === String(ref.slot)) :
+      field ? null : domain.navigation.object(id);
+    if (!object && !slot && id && (field || typeof ref === "string")) {
+      const ids = domain.navigation.named(id,field);
       if (ids.length > 1) throw invalid("AMBIGUOUS_OBJECT","Choose a canonical AIG object ID",{candidates:ids});
       if (ids.length) object = domain.navigation.object(ids[0]);
     }
@@ -21,17 +24,30 @@ export function createRemoteAigNavigation(domain) {
   }
   function record(object,view) {
     return object && {id:object.id,kind:object.kind || "edge",name:object.label || object.id,
-      documentId:view.documentId,graphId:view.graphId};
+      documentId:view.documentId,sourceRevision:view.sourceRevision,graphId:view.graphId};
   }
   const dispatch = (name,...args) => domain.routeCommand(name,() => {},args);
   return async (job,view) => {
     const {name,args,opts} = job, [group,action] = name.split(" ");
     const nav = domain.navigation, fresh = nav.read;
+    const options = { reportToCommand: true };
+    async function confirmed(operation) {
+      const result = await operation;
+      if (result === null || result?.status === "cancelled" || result?.status === "superseded") {
+        throw new DOMException("Navigation cancelled or superseded","AbortError");
+      }
+      const next = fresh();
+      if (!next) throw invalid("STALE_REFERENCE","The AIG workspace changed");
+      checkScope(view,next);
+      if (result?.status === "blocked") throw invalid(result.code, result.code === "OUTSIDE_PATH"
+        ? "Object is outside Show Path" : "Object could not be displayed in the current view");
+      return next;
+    }
     if (group === "selection" || name === "search open") {
       if (action === "set" || name === "search open") {
         const object = resolve(args[0],view);
-        await nav.select(object.id,name === "search open");
-        if (fresh().selectedId !== object.id) throw invalid("OBJECT_NOT_VISIBLE","Object is outside the active view");
+        const current = await confirmed(nav.select(object.id,name === "search open"));
+        if (current.selectedId !== object.id) throw invalid("OBJECT_NOT_VISIBLE","Object is outside the active view");
       } else if (action === "clear") nav.select(null,false);
       else if (action === "zoom") {
         if (view.analysisResultId) {
@@ -39,7 +55,7 @@ export function createRemoteAigNavigation(domain) {
           return {selection:null,tabs:["analysis"]};
         }
         if (!view.selectedId) throw invalid("NO_SELECTION","Select an AIG object first");
-        nav.zoom(view.selectedId);
+        await confirmed(nav.zoom(view.selectedId));
       }
       const selection = record(nav.object(fresh().selectedId),fresh()) || null;
       return {selection,tabs:selection ? ["summary","connections","source","analysis"] : []};
@@ -48,12 +64,13 @@ export function createRemoteAigNavigation(domain) {
       if (group === "view") {
         if (action === "focused" && !view.focusedRootNodeIds.length && (view.analysisResultId || !nav.object(view.selectedId)?.kind))
           throw invalid("NO_SELECTION","Select an AIG node to focus");
-        await dispatch("setViewMode",action);
+        const current = await confirmed(dispatch("setViewMode",action,options));
+        if (current.viewMode !== action) throw invalid("FOCUS_REJECTED","Requested view could not be applied");
       } else if (action === "depth") {
         const fanin = number(opts.fanin ?? view.faninDepth,"fanin"), fanout = number(opts.fanout ?? view.fanoutDepth,"fanout");
         if (![fanin,fanout].every(n => Number.isInteger(n) && n >= 0)) throw invalid("INVALID_ARGUMENT","Depth must be unsigned");
-        if (opts.fanin !== undefined || opts.fanout !== undefined) await nav.depth(fanin,fanout);
-      } else if (action === "clear") await dispatch("clearFocusedRoots");
+        if (opts.fanin !== undefined || opts.fanout !== undefined) await confirmed(nav.depth(fanin,fanout));
+      } else if (action === "clear") await confirmed(dispatch("clearFocusedRoots",options));
       else if (action !== "list") {
         const ids = args.map(value => {
           const item = resolve(value,view);
@@ -61,8 +78,8 @@ export function createRemoteAigNavigation(domain) {
           if (["activate","remove"].includes(action) && !view.focusedRootNodeIds.includes(item.id)) throw invalid("ROOT_NOT_FOUND","Unknown Focused root");
           return item.id;
         });
-          if (opts.occurrence !== undefined) throw invalid("DOMAIN_MISMATCH","AIG objects have no hierarchy occurrence");
-          await nav.roots(action,ids,action === "remove" ? undefined : ids.at(-1),false,parseFocusDepths(opts));
+        if (opts.occurrence !== undefined) throw invalid("DOMAIN_MISMATCH","AIG objects have no hierarchy occurrence");
+        await confirmed(nav.roots(action,ids,action === "remove" ? undefined : ids.at(-1),false,parseFocusDepths(opts),options));
         const after = fresh().focusedRootNodeIds;
         if (ids.some(id => after.includes(id) === (action === "remove"))) throw invalid("FOCUS_REJECTED","Focused roots could not be applied");
       }
@@ -75,8 +92,7 @@ export function createRemoteAigNavigation(domain) {
     if (group === "history") {
       const delta = action === "back" ? -1 : 1;
       if (!nav.canNavigate(delta)) throw invalid("HISTORY_BOUNDARY","No view in that direction");
-      await dispatch("navigateViewHistory",delta);
-      const current = fresh();
+      const current = await confirmed(dispatch("navigateViewHistory",delta,options));
       return {graphId:current.graphId,roots:current.focusedRootNodeIds,viewport:current.viewport};
     }
     if (group !== "inspect") throw invalid("DOMAIN_MISMATCH","This command requires a Netlist workspace");
@@ -84,12 +100,18 @@ export function createRemoteAigNavigation(domain) {
     const item = resolve(args[0] || view.selectedId,view);
     const info = record(item,view);
     if (action === "follow") {
-      await nav.select(item.id,true);
-      return {selection:record(nav.object(fresh().selectedId),fresh()) || null};
+      const current = await confirmed(nav.select(item.id,true));
+      if (current.selectedId !== item.id) throw invalid("OBJECT_NOT_VISIBLE","Object is outside the active view");
+      return {selection:record(item,current)};
     }
     if (action === "copy") {
       const ref = reference(args[0]), field = ref?.field || "id";
       if (field === "id") return item.id;
+      if (field === "definition") {
+        const definition = aigDefinitionRef(item);
+        if (!definition) throw invalid("FIELD_NOT_FOUND","No unique defining signal for this AIG object");
+        return definition.id;
+      }
       const index = Number(ref.index ?? 0);
       if (!Number.isSafeInteger(index) || index < 0) throw invalid("INVALID_ARGUMENT","Invalid source field index");
       const value = {name:item.primaryNameMapping?.name || item.label,source:item.sourceRefs?.[index]?.id,

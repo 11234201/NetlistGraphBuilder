@@ -10,7 +10,9 @@ function *matchingEndpoints({ index, hierarchy }, { term, acrossHierarchy, root 
       return;
     }
   }
-  const entries = acrossHierarchy && hierarchy ? hierarchy.entries(root, { term, coverage }) : index().endpoints.values();
+  const local = !(acrossHierarchy && hierarchy) && index();
+  if (local?.matches) { yield* local.matches(term); return; }
+  const entries = local ? local.endpoints.values() : hierarchy.entries(root, { term, coverage });
   for (const entry of entries) {
     const { key, label, kind, displayId } = entry;
     const text = (label + " " + kind + " " + key).toLowerCase();
@@ -85,7 +87,7 @@ export function resolvePathEndpoint({ index, hierarchy }, name, root) {
   if (endpoints.has(name)) return name;
   const matches = [];
   for (const entry of endpoints.values()) {
-    if (entry.label === name) matches.push(entry.key);
+    if (entry.label === name || entry.key === entry.displayId && entry.shortLabel === name) matches.push(entry.key);
   }
   if (matches.length > 1) throw Object.assign(new Error("Ambiguous path endpoint"), {
     code: "AMBIGUOUS_ENDPOINT", candidates: matches

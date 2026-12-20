@@ -70,8 +70,9 @@ async function aigTopology() {
   })`);
 }
 async function selectAigAnalysis(kind, label) {
-  const selector = `#schematicMount [data-aig-kind="${kind}"][aria-label=${JSON.stringify(`${kind}: ${label}`)}]`;
-  await evaluate(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  const selector = `#schematicMount [data-aig-kind="${kind}"]`;
+  await evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(node =>
+    node.querySelector(".aig-node-label").textContent === ${JSON.stringify(label)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
     document.querySelector('[data-aig-inspector-tab="analysis"]').click()`);
   return evaluate(`Object.fromEntries([...document.querySelectorAll('[data-aig-inspector-content="analysis"] dt')].map(item=>[item.textContent,item.nextElementSibling.textContent]))`);
 }
@@ -236,7 +237,7 @@ try {
   await evaluate('document.querySelector("#searchResults .search-result-main").click(); document.getElementById("focusedViewButton").click()');
   await waitFor('!document.getElementById("focusedToolbar").hidden && document.getElementById("cancelDomainImportButton").hidden');
   await evaluate('document.getElementById("faninDepthInput").value = "0"; const field = document.getElementById("fanoutDepthInput"); field.value = "0"; field.dispatchEvent(new Event("change",{bubbles:true}))');
-  await waitFor('JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1")).focus.fanoutDepth === 0');
+  await waitFor('JSON.parse(sessionStorage.getItem("ngb.aig-collection.v1")).records[0].view.focus.fanoutDepth === 0');
   await evaluate('document.querySelector("[data-aig-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("[data-aig-analysis-status=complete]") && document.querySelector("[data-aig-analysis-category=reconvergence]")?.textContent === "Reconvergence (0)"');
   assert.ok(await evaluate('[...document.querySelectorAll("[data-aig-node]")].some(n => n.dataset.aigNode.startsWith("cut:"))'));

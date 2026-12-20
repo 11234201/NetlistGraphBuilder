@@ -3,6 +3,7 @@ import { exportSvg } from "../application/export_tasks.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
 import { designSearchWindow, searchDesignIndex } from "../search/designSearch.js";
 import { aigSearchWindow } from "../domains/aig/aig_query.js";
+import { aigEmptyView } from "../domains/aig/empty_view.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
 import { isSearchTargetInPath } from "./searchLocatePolicy.js";
 
@@ -57,7 +58,9 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
     routeCommand(name, action, args) {
       const workspace = readWorkspace();
       if (name === "loadDesign" || name === "loadQuickInputText" && args[1]?.kind === "netlist") {
-        if (!workspace) { leave(); return action(...args); }
+        // A failed startup layout can leave a recoverable collection with
+        // no canvas. Keep that collection until the replacement parses.
+        if (!workspace && !collection?.list?.().length) { leave(); return action(...args); }
         // The importer calls this after validating the candidate and before mounting its canvas.
         const optionsIndex = name === "loadDesign" ? 3 : 1;
         const routed = [...args];
@@ -81,17 +84,21 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
           return result.finally(() => signal.removeEventListener("abort", cancel));
         }),
         handleWheel: canvas.wheel, handlePointerDown: canvas.pointerDown, fitToView: canvas.fit,
-        focusSelectedCell: focusSelection, activateSearchResult: (result) => select(result.id),
+        focusSelectedCell: focusSelection, activateSearchResult: result => select(result.id, true, { mapping: result.bindings?.[0] }),
         persistSession: persist,
         exportCurrentSvg(side, capture = false, { signal } = {}) {
           const fileName = `${sanitizeDownloadFileName(workspace.document.source.name)}.svg`;
           return exportSvg({ activity, capture, signal, context: diagnostics.context(),
-            prepare: () => ({
-              scene: workspace.feature.scene(workspace, selectionPolicy(), selectedId(), structure.view()),
-              path: workspace.path, scope: workspace.analysisScopeLabel,
-              display: workspace.path ? { boundaries: pathDisplayBoundaries(workspace.displayModel),
-                visible: workspace.positionedNodes, truncated: workspace.truncated } : {}
-            }),
+            prepare() {
+              const empty = aigEmptyView(workspace);
+              if (empty) throw Object.assign(new Error(empty.title + ". " + empty.message), { code: "AIG_EMPTY_VIEW" });
+              return {
+                scene: workspace.feature.scene(workspace, selectionPolicy(), selectedId(), structure.view()),
+                path: workspace.path, scope: workspace.analysisScopeLabel,
+                display: workspace.path ? { boundaries: pathDisplayBoundaries(workspace.displayModel),
+                  visible: workspace.positionedNodes, truncated: workspace.truncated } : {}
+              };
+            },
             commit(text) {
               if (capture) return { name: fileName, text };
               download.text(text, fileName, "image/svg+xml");

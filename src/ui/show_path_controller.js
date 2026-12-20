@@ -216,7 +216,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       timingPaths.map((path, i) => `<div class="path-row"><span>${escapeHtml(path.label || path.id)}${Number.isFinite(path.slack) ?
         " · Slack " + escapeHtml(path.slack) : ""}</span>${button("Open path schematic", "timing-path", i)}</div>`).join("") + "</details>";
     }
-    draftHost.innerHTML = formatPathDraft(draft, key => lookup.label(key));
+    draftHost.innerHTML = formatPathDraft(draft, key => lookup.label(key), current?.endpointId);
     const dirty = hasPathDraftChanges(draft, current?.query);
     const status = pathDraftStatus;
     panel.toggleAttribute("data-draft-dirty", dirty);

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive } from "./aig_archive.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url)), artifacts = join(root, "dc_runs/aig_structure_browser");
@@ -62,7 +63,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator("#domainNavigator [data-aig-analysis-select]").click();
     const rootFormula = await page.locator(".aig-analysis-formula").textContent();
     const d1 = "x", d0 = "q";
-    assert.equal(rootFormula, "y = s ? ¬x : ¬q");
+    assert.equal(rootFormula, "n13 = s ? ¬x : ¬q");
+    assert.match(await page.locator("#domainInspector").textContent(), /Source polarity · n13 = ¬y/);
     assert.equal(await page.locator(".aig-source-list code").textContent(), `MUX2 · s ? ${d1} : ${d0}`);
     assert.match(await page.locator(".aig-source-list li").textContent(), /y · output port · inverted edge/);
     assert.equal(await page.locator('.aig-pin-list li').count(), 3);
@@ -101,7 +103,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.waitForFunction(() => document.querySelector('#statusBar').textContent.includes('AIG view: Standard'));
     assert.equal(await page.locator('[data-aig-analysis-inspected]').getAttribute('data-aig-analysis-inspected'), muxId);
     assert.equal(await page.evaluate(() => window.__structureTest.analyses), calls.analyses);
-    const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('ngb.domain-workspace.v1')));
+    const saved = await readAigArchive(page);
     assert.equal(saved.panels.analysis.selectedId, muxId); assert.doesNotMatch(JSON.stringify(saved.panels), /truthTable|edgeIds|nodeIds/);
     await page.reload(); await page.locator('[data-aig-analysis-status="complete"]').waitFor();
     assert.equal(await page.locator('[data-aig-analysis-inspected]').getAttribute('data-aig-analysis-inspected'), muxId);

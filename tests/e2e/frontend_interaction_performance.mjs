@@ -394,7 +394,7 @@ async function load(page, input) {
     const style = page.locator('[data-domain-policy="viewStyle"]');
     if (await style.inputValue() !== input.style) {
       await style.selectOption(input.style);
-      await page.waitForFunction((id) => JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1"))?.presentationPolicy?.viewStyle === id, input.style, { timeout: 30000 });
+      await page.waitForFunction((id) => JSON.parse(sessionStorage.getItem("ngb.aig-collection.v1"))?.records[0].view.presentationPolicy?.viewStyle === id, input.style, { timeout: 30000 });
     }
   } else {
     await selectLayoutProvider(page);

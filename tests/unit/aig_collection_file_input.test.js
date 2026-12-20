@@ -110,8 +110,11 @@ test("current Add AIG read failures retain the original error, request, actual f
   const original = Object.assign(new Error("read failed", { cause: new Error("device unavailable") }), { code: "READ_FAILED" });
   let reject;
   const files = Array.from({ length: 12 }, (_, index) => ({ name: `input-${index}.blif`, text: async () => "source" }));
-  files[9].text = () => new Promise((_resolve, fail) => { reject = fail; });
+  let started;
+  const reading = new Promise(resolve => { started = resolve; });
+  files[9].text = () => new Promise((_resolve, fail) => { reject = fail; started(); });
   const pending = app.handle(event(files));
+  await reading;
   app.replaceWorkspace("later-document");
   reject(original);
   await pending;

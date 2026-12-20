@@ -268,7 +268,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const content = document.querySelector(".schematic-content"), rect = content.ownerSVGElement.getBoundingClientRect();
     const before = content.getScreenCTM().a;
-    const pending = JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1")).viewport.scale !== content.transform.baseVal.getItem(0).matrix.a;
+    const pending = JSON.parse(sessionStorage.getItem("ngb.aig-collection.v1")).records[0].view.viewport.scale !== content.transform.baseVal.getItem(0).matrix.a;
     document.querySelector("#canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -100,
       clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2, bubbles: true, cancelable: true }));
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

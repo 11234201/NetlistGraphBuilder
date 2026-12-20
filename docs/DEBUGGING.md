@@ -32,6 +32,8 @@
 
 运行 `npm run test:ux` 串行检查 20 组工作流。使用本机可导入的 Playwright 和 Chromium，也可以指定 `NGB_PLAYWRIGHT_MODULE` 为 Playwright 入口、`NGB_CHROME` 为浏览器可执行文件。命令沿用各脚本的浏览器会话和服务清理。它是开发检查，发布验收仍见[发布门禁](release_acceptance.md)。
 
+AIG 运行 `npm run test:aig` 和 `npm run test:aig-ux`。专项浏览器套件支持 `import`、`paths`、`analysis`、`graphs`、`export` 分组，例如 `npm run test:aig-ux -- paths export`。清单在 `tools/aig_browser_suites.mjs`，沿用下文的独立日志与失败报告。核对命令回执时，设 `NGB_CHROME_BINARY` 为浏览器路径，`NGB_TEST_GROUPS=navigation` 后执行 `npm run test:remote-full`。
+
 | 套件名 | 核对范围 |
 | --- | --- |
 | `workbench_activity` | 任务取消、保留旧画布 |

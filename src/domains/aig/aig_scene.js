@@ -3,6 +3,7 @@ import { normalizeAigPresentation, aigNodeStyle, aigEdgeStyle } from "./aig_pres
 import { createAigQuery } from "./aig_query.js";
 import { describeAigSelection, AIG_NEIGHBOR_COLORS } from "./selection_highlights.js";
 import { createStructurePresentation } from "./structure_presentation.js";
+import { aigDefinitionRef } from "../../contracts/aig_identity.js";
 
 export function createAigScene(model, analysis, geometry, presentation = {}, selectedId = null, structureView = {}) {
   const policy = normalizeAigPresentation(presentation);
@@ -15,12 +16,18 @@ export function createAigScene(model, analysis, geometry, presentation = {}, sel
     stroke: AIG_NEIGHBOR_COLORS[neighbors.get(id)] || AIG_NEIGHBOR_COLORS.input,
     visibility: neighbors.has(id) ? "visible" : "hidden" });
   const title = (text) => el("title", {}, [svgText(text)]);
+  const tabStop = query.nodeById.has(selectedId) || query.edgeById.has(selectedId) ? selectedId : geometry.nodes[0]?.id;
+  function accessibleName(node) {
+    const ref = aigDefinitionRef(node);
+    const name = ref?.id || node.label;
+    return node.kind + ": " + [name, ref?.inverted && "inverted", node.primaryNameMapping?.name, node.id].filter(Boolean).join(" · ");
+  }
   function nodePrimitive(positioned) {
     const node = query.nodeById.get(positioned.id);
     const style = aigNodeStyle(node, analysis, query, policy);
     const tooltip = query.objectTitle(node.id);
-    return el("g", { "data-aig-node": node.id, "data-aig-kind": node.kind, "data-aig-object": node.id, "data-domain-object": node.id, class: `aig-node${selectedId === node.id ? " is-selected" : ""}`, tabindex: 0,
-      role: "button", "aria-label": `${node.kind}: ${node.label}`, "data-neighbor-role": neighbors.get(node.id),
+    return el("g", { "data-aig-node": node.id, "data-aig-kind": node.kind, "data-aig-object": node.id, "data-domain-object": node.id, class: `aig-node${selectedId === node.id ? " is-selected" : ""}`, tabindex: tabStop === node.id ? 0 : -1,
+      role: "button", "aria-label": accessibleName(node), "data-neighbor-role": neighbors.get(node.id),
       "data-aig-analysis-role": structure.nodeRoles.get(node.id), style: traceStyle(node.id),
       opacity: structure.active && structure.dim && !structure.nodeRoles.has(node.id) ? 0.22 : 1 }, [title(tooltip),
       el("rect", { x: positioned.x - 4, y: positioned.y - 4, width: positioned.width + 8, height: positioned.height + 8,
@@ -36,8 +43,9 @@ export function createAigScene(model, analysis, geometry, presentation = {}, sel
   function edgePrimitive(positioned) {
     const edge = query.edgeById.get(positioned.id);
     const style = { ...aigEdgeStyle(edge, query, policy), ...structure.edgeStyle(edge.id) };
-    return el("g", { "data-aig-edge": edge.id, "data-aig-object": edge.id, "data-domain-object": edge.id, class: "aig-edge", tabindex: 0,
+    return el("g", { "data-aig-edge": edge.id, "data-aig-object": edge.id, "data-domain-object": edge.id, class: "aig-edge", tabindex: tabStop === edge.id ? 0 : -1,
       role: "button", "aria-label": `${edge.source} to ${edge.target}, slot ${edge.slot}, ${edge.inverted ? "inverted" : "positive"}`,
+      "aria-description": `${accessibleName(query.nodeById.get(edge.source))} to ${accessibleName(query.nodeById.get(edge.target))}`,
       "data-neighbor-role": neighbors.get(edge.id), "data-aig-analysis-role": structure.edgeRoles.get(edge.id), style: traceStyle(edge.id),
       opacity: structure.active && structure.dim && !structure.edgeRoles.has(edge.id) ? 0.22 : 1 }, [
       title(edge.description || `${edge.id}: ${edge.inverted ? "inverted" : "positive"}, input ${edge.slot}`),

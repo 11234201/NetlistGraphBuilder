@@ -1,5 +1,5 @@
 import { svgElement, svgText, serializeSvgPrimitive } from "./svg_scene_renderer.js";
-import { PATH_LEVELS_UNAVAILABLE, levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
+import { PATH_LEVELS_UNAVAILABLE, levelText, pathBoundaryReportLines, pathDisplayExplanation, pathReportName } from "../contracts/show_path.js";
 import { normalizeWorldBounds } from "../foundation/world_bounds.js";
 
 const EXPORT_CSS = `
@@ -92,14 +92,14 @@ function appendPathReport(markup, path, scope, display) {
   const lines = ["Show Path · " + scope, [path.status, ...path.reasons,
     path.nodeIds.size + " nodes", path.edgeIds.size + " wires"].join(" · ")];
   if (display.boundaries) lines.push("Display boundaries: " + display.boundaries.length);
+  if (display.boundaries?.some(row => row.cutReason)) lines.push(pathDisplayExplanation(display.boundaries));
   if (display.truncated) lines.push("Focused budget reached");
   if (path.distancesAvailable === false) lines.push(PATH_LEVELS_UNAVAILABLE);
   lines.push(...pathBoundaryReportLines(path));
   for (const [title, rows, count, automatic] of [["Starts", path.starts, path.startCount, path.automaticStarts],
     ["Ends", path.ends, path.endCount, path.automaticEnds]]) {
     lines.push(title + " (" + count + (automatic ? ", automatic)" : ")"));
-    for (const row of rows) lines.push((row.name && row.name !== row.label ? row.name + " → " : "") +
-      row.label + " · " + levelText(row) + (row.distancesAvailable === false ? "" :
+    for (const row of rows) lines.push(pathReportName(row) + " · " + levelText(row) + (row.distancesAvailable === false ? "" :
         !row.reachable && !row.reachabilityUnknown ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
     if (rows.length < count) lines.push("Endpoint list truncated at " + rows.length);
   }

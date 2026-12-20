@@ -1,3 +1,5 @@
+import { aigDefinitionRef, aigMatchLabel, aigMatchRank, aigSignalText } from "../../contracts/aig_identity.js";
+
 const queryCache = new WeakMap();
 
 export function createAigQuery(model, analysis) {
@@ -6,13 +8,32 @@ export function createAigQuery(model, analysis) {
   const nodeById = new Map(model.nodes.map((node) => [node.id, node]));
   const edgeById = new Map(model.edges.map((edge) => [edge.id, edge]));
   const titleDetails = new Map();
+  let mappingPositions;
   const incomingEdges = (id) => (analysis.incoming[id] || []).map((edgeId) => edgeById.get(edgeId));
   const outgoingEdges = (id) => (analysis.outgoing[id] || []).map((edgeId) => edgeById.get(edgeId));
   const query = Object.freeze({
     nodeById, edgeById,
     criticalNodes: new Set(analysis.criticalNodes),
     criticalEdges: new Set(analysis.criticalEdges),
+    objectFilter: createAigObjectFilter,
     getObject(id) { return nodeById.get(id) || edgeById.get(id) || null; },
+    mappingIndex(id, binding) {
+      if (!id || binding && binding.nodeId !== id) return -1;
+      const node = nodeById.get(id);
+      if (!node?.nameMappings?.length) return -1;
+      // A restored row is a hint. Require the same evidence in this document,
+      // including the signal's use (driver or PO) and its polarity.
+      const row = binding ? node.nameMappings.find(item => item.signalId === binding.signalId &&
+        item.name === binding.name && item.usage === binding.usage && item.inverted === binding.inverted &&
+        item.conflict === binding.conflict && item.line === binding.line)
+        : node.primaryNameMapping || (node.nameMappings.length === 1 ? node.nameMappings[0] : null);
+      if (!row) return -1;
+      if (!mappingPositions) {
+        mappingPositions = new Map();
+        model.nameMappings.forEach((item, i) => mappingPositions.set(item, i));
+      }
+      return mappingPositions.get(row) ?? -1;
+    },
     objectTitle(id, label) {
       const node = nodeById.get(id);
       if (!node) return label || id;
@@ -29,7 +50,7 @@ export function createAigQuery(model, analysis) {
 }
 
 function aigSourceTitleDetails(node) {
-  const definition = node.kind === "constant" ? null : node.sourceRefs?.find((ref) => !ref.alias && !ref.generatedFor);
+  const definition = aigDefinitionRef(node);
   const source = definition && (definition.id !== node.label || definition.inverted)
     ? [`Source: ${definition.id}${definition.inverted ? " (inverted)" : ""}`] : [];
   const names = node.nameMappings?.slice(0, 8).map((row) => `${row.signalId}: ${row.name}${row.inverted ? " (inverted)" : ""}`) || [];
@@ -48,7 +69,7 @@ export function getAigObject(model, id) {
 
 export function buildAigSearchIndex(model) {
   return Object.freeze(model.nodes.map((node) => {
-    const definition = node.sourceRefs.find((ref) => !ref.alias && !ref.generatedFor);
+    const definition = aigDefinitionRef(node);
     return Object.freeze({
       id: node.id, kind: node.kind, label: node.label, canFocus: true,
       ...(definition && definition.id !== node.label ? { detail: `${definition.id} → ${node.id}` } : {}),
@@ -70,50 +91,103 @@ export function searchAigIndex(index, query = "", limit = 100) {
 export function aigSearchWindow(index, query = "", limit = index.length) {
   const term = String(query).trim().toLowerCase();
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : index.length;
-  if (!term || !count) return { length: Math.min(count, index.length), at(i) {
-    const entry = index[i];
-    if (!entry?.primaryNameMapping) return entry;
-    const named = describeBindings(entry, [entry.primaryNameMapping]);
-    return { ...named, label: entry.label, detail: `${entry.primaryNameMapping.name} · ${named.detail}` };
-  } };
+  if (!term || !count) return { length: Math.min(count, index.length), at: i => browseEntry(index[i]) };
   const words = term.split(/\s+/);
-  const ports = [], exact = [], partial = [];
+  const groups = Array.from({ length: 7 }, () => []);
+  let total = 0;
   const field = "\n" + term + "\n";
   for (const entry of index) {
-    if (entry.text.includes(field)) {
-      const namedPort = (entry.kind === "pi" || entry.kind === "po") &&
-        (entry.label.toLowerCase() === term || entry.primaryNameMapping?.name.toLowerCase() === term || entry.sourceRefs.some((ref) =>
-          !ref.alias && (ref.id.toLowerCase() === term || ref.label?.toLowerCase() === term)));
-      if (namedPort) {
-        ports.push(entry);
-        if (ports.length === count) break;
-      } else if (exact.length < count) exact.push(entry);
-    } else if (partial.length < count && words.every((word) => entry.text.includes(word))) partial.push(entry);
+    const rank = entry.text.includes(field) ? exactHitRank(entry, term) : 6;
+    if (groups[rank].length === count || (rank === 6 && !words.every(word => entry.text.includes(word)))) continue;
+    groups[rank].push(entry);
+    total++;
+    if (groups[0].length === count) break;
   }
-  const length = Math.min(count, ports.length + exact.length + partial.length);
+  const length = Math.min(count, total);
   return { length, at(i) {
     if (i < 0 || i >= length) return;
-    const entry = i < ports.length ? ports[i] : i < ports.length + exact.length
-      ? exact[i - ports.length] : partial[i - ports.length - exact.length];
-    return describeHit(entry, term, words);
+    for (const [rank, group] of groups.entries()) {
+      if (i >= group.length) { i -= group.length; continue; }
+      return describeHit(group[i], term, words, rank);
+    }
   } };
 }
 
-function describeHit(entry, term, words) {
+function browseEntry(entry) {
+  if (!entry?.primaryNameMapping) return entry;
+  const named = describeBindings(entry, [entry.primaryNameMapping]);
+  return { ...named, label: entry.label, detail: `${entry.primaryNameMapping.name} · ${named.detail}` };
+}
+
+// Objects is sorted by the matched label. Only the visible rows need the
+// complete alias evidence, polarity text and canonical identity description.
+function createAigObjectFilter(term) {
+  const field = "\n" + term + "\n";
+  const words = term.split(/\s+/);
+  return {
+    matches(entry) {
+      const text = entry.text ?? aigSignalText(entry).toLowerCase();
+      for (const word of words) if (!text.includes(word)) return false;
+      return true;
+    },
+    sortLabel(entry) {
+      const ref = entry.text.includes(field) ? hitBindings(entry, term, words)[0] : partialBinding(entry, words);
+      return ref?.name || ref?.label || ref?.id || entry.label;
+    },
+    describe(entry) {
+      if (!term) return browseEntry(entry);
+      return describeHit(entry, term, words, entry.text.includes(field) ? exactHitRank(entry, term) : 6);
+    }
+  };
+}
+
+function exactHitRank(entry, term) {
+  const source = entry.sourceRefs.find(ref => ref.id.toLowerCase() === term || ref.label?.toLowerCase() === term);
+  const mapping = entry.nameMappings?.find(row => row.name.toLowerCase() === term);
+  const alias = source ? source.alias : mapping && mapping !== entry.primaryNameMapping;
+  return aigMatchRank(term, { kind: alias ? null : entry.kind, sourceId: source?.id ?? source?.label,
+    mappedName: mapping?.name, internalId: entry.id, label: entry.label });
+}
+
+function describeHit(entry, term, words, rank) {
+  const hit = describeBindings(entry, hitBindings(entry, term, words));
+  const match = aigMatchLabel(rank);
+  return match ? { ...hit, detail: [match, hit.detail || hit.id].join(" · ") } : hit;
+}
+
+function hitBindings(entry, term, words) {
   const mappings = entry.nameMappings || [];
   const exact = (text) => typeof text === "string" && text.toLowerCase() === term;
-  const contains = (text) => words.every((word) => text.toLowerCase().includes(word));
   const matches = mappings.filter((row) => exact(row.signalId) || exact(row.name));
   const sources = entry.sourceRefs.filter((ref) => exact(ref.id) || exact(ref.label));
   if (sources.length) {
     const mappedIds = new Set(matches.map((row) => row.signalId));
     for (const ref of sources) if (!mappedIds.has(ref.id)) matches.push(ref);
   }
-  if (matches.length) return describeBindings(entry, matches);
-  if (exact(entry.id) || exact(entry.label)) return describeBindings(entry, entry.primaryNameMapping ? [entry.primaryNameMapping] : []);
-  const mapping = mappings.find((row) => contains(`${row.signalId} ${row.name}`));
-  const ref = mapping || entry.sourceRefs.find((ref) => contains(`${ref.id} ${ref.label}`));
-  return describeBindings(entry, ref ? [ref] : []);
+  if (matches.length) return matches;
+  if (exact(entry.id) || exact(entry.label)) return entry.primaryNameMapping ? [entry.primaryNameMapping] : [];
+  const ref = partialBinding(entry, words);
+  return ref ? [ref] : [];
+}
+
+function partialBinding(entry, words) {
+  for (const mapping of entry.nameMappings || []) {
+    if (matchesWords(mapping.signalId, mapping.name, words)) return mapping;
+  }
+  for (const ref of entry.sourceRefs) {
+    if (matchesWords(ref.id, ref.label, words)) return ref;
+  }
+}
+
+function matchesWords(signal, name, words) {
+  let title;
+  const source = signal.toLowerCase();
+  for (const word of words) {
+    if (source.includes(word)) continue;
+    title ??= name?.toLowerCase() || "";
+    if (!title.includes(word)) return false;
+  }
+  return true;
 }
 
 // Different source names, including inverted aliases, may designate one

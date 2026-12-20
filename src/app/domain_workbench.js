@@ -1,11 +1,15 @@
 import { defaultPanels, normalizePanels, resetAigInspectorPages } from "./aig_panel_state.js";
 import { createAigPanelActions } from "./aig_panel_actions.js";
 import { createDomainViewCommands } from "./domain_view_commands.js";
-import { createAigSourceActions, createAigFileInput, createAigCollectionFileInput, forwardInputFailure } from "./aig_source_actions.js";
+import { aigEmptyView } from "../domains/aig/empty_view.js";
+import { renderAigEmptyView } from "../ui/aig_empty_view.js";
+import { bindAigCollection } from "./aig_collection_bindings.js";
+import { createAigSourceActions, forwardInputFailure } from "./aig_source_actions.js";
 import { createAigWorkbenchShell } from "../ui/aig_workbench_shell.js";
 import { createDomainWorkspace } from "../application/domain_workspace.js";
+import { createObjectNavigation } from "../application/object_navigation.js";
+import { aigNavigationNames, aigNavigationTarget } from "../domains/aig/navigation.js";
 import { createAigCollectionStorage } from "../persistence/aig_collection_storage.js";
-import { createAigCollection } from "./aig_collection.js";
 import { aigLevelFailureDetails } from "./aig_level_input.js";
 import { createGraphvizRuntime } from "../platform/graphviz_runtime.js";
 import { renderSvgSceneIntoMount, cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
@@ -30,22 +34,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const mount = get("schematicMount");
   const runtime = createGraphvizRuntime();
   const storage = createAigCollectionStorage(() => windowTarget.sessionStorage);
-  const graphSelect = get("aigGraphSelect");
-  const collection = createAigCollection({
-    validate: (input, request) => registry.require("aig").validateSource(input, {
-      signal: request.signal, onProgress: task?.update
-    }),
-    activate: async (input, restore, request) => {
-      const result = await open("aig", input, restore, beginImport(request), () => {});
-      if (!result) throw new DOMException("AIG import superseded", "AbortError");
-    },
-    render(list, active) {
-      graphSelect.replaceChildren(...list.map((item) => new Option(item.name + " (" + item.id + ")", item.id)));
-      graphSelect.hidden = list.length < 2;
-      graphSelect.value = active || "";
-      graphSelect.title = graphSelect.selectedOptions[0]?.textContent || "";
-    }
-  });
   let workspace = null;
   let source = null;
   let panels = defaultPanels();
@@ -58,11 +46,25 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const policy = () => session()?.presentationPolicy || {};
   const selectedId = () => session()?.selectedObjectRef?.localId || null;
   const present = () => presentations.get(workspace?.document.domainId);
-  const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session, setStatus, logProcess });
+  const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session,
+    readGraphId: () => collection.active(), setStatus, logProcess });
+  const { collection, graphManager, addGraphs } = bindAigCollection({
+    document, registry, get, diagnostics, setStatus, importRequests, isActive: () => Boolean(workspace),
+    canStartAigCollection, readSource: () => source, currentView, persist, beginImport, finishImport, readTask: () => task,
+    open, retainGraphs: (list, active) => focused.retainGraphs(list, active)
+  });
   const shell = createAigWorkbenchShell({ document, get, mount, readWorkspace: () => workspace,
     readPanels: () => panels, present, readStructure: () => structure.view(), policy, selectedId,
     isSwitchingStyle: () => switchingStyle, changePresentation, changeStyle: value => focused.changeStyle(value),
     syncFocus: () => focused.sync(), panelEvent: data => panelEvent(data), select, persist, clearSearch, setStatus,
+    centerObject(id) {
+      const edge = workspace.displayQuery.edgeById.get(id);
+      const target = workspace.positionedNodes.get(id) || (edge && workspace.positionedNodes.get(edge.target));
+      if (target) canvas.focus(target);
+    },
+    reportFocusFailure(error, nodeId) {
+      diagnostics.failure(error, "navigation", "aig.canvas.keyboard", { nodeId, recovery: "keep-workspace" }, "warning");
+    },
     reportListFailure(error, context) {
       const operation = context.group?.startsWith("analysis-") ? "aig.analysis.list" : "aig.panel.list";
       diagnostics.emit("warning", "navigation", "Could not display the AIG list.", {
@@ -75,6 +77,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     refreshSelectionHighlights, selectionPolicy, inspectorHost } = shell;
   const focused = createAigFocusedController({ get, readWorkspace: () => workspace, readSession: session, select, resolveFocusedRootAction,
     readAnalysisResult: () => structure.resultId(),
+    readMapping: () => panels.inspector.mapping,
     readSelectionRevision: () => selectionRevision,
     relayout: (focus, options, operation) => replaceView({ ...options, focus }, operation), setStatus,
     cancelPending() { importRequest?.cancel(); setStatus(`AIG view: ${aigScopeLabel(session())}`); },
@@ -84,20 +87,42 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       viewport: canvas.viewport(), selectedId: selectedId(), presentationPolicy: policy(),
       focus: focused.snapshot(), panels: structuredClone(panels) };
   }
-  function persist() {
+  function persist(retry = false) {
     if (!workspace || !source) return;
-    try { collection.save(currentView(), storage); diagnostics.saved(); }
-    catch (error) { diagnostics.saveFailed(error); }
+    try {
+      if (collection.save(currentView(), storage, { retry: retry === true }) === false) return;
+      graphManager.saveState(true);
+      diagnostics.saved();
+    } catch (error) {
+      graphManager.saveState(false);
+      diagnostics.saveFailed(error);
+    }
   }
-  function select(id, focus = true, { refreshDetails = true, preserveAnalysis = false, previousId = selectedId() } = {}) {
+  const locate = createObjectNavigation({
+    readWorkspace: () => workspace, selectedId, describe: aigNavigationTarget,
+    activate(id, bounds, options) {
+      if (!options.zoomOnly) commitSelection(workspace.query.getObject(id), options);
+      canvas.focus(bounds);
+    },
+    expand: (ids, id, { mapping, reportToCommand }) =>
+      focused.rootsAction("add", ids, id, false, {}, { mapping, reportToCommand })
+  });
+  function locateObject(id, options) {
+    const result = locate(id, options);
+    if (result.code === "OUTSIDE_PATH") setStatus("Outside Show Path · Add as start or end to edit the query.");
+    return result;
+  }
+  function select(id, focus = true, options = {}) {
     if (!workspace) return;
     const object = workspace.query.getObject(id);
     const boundary = !object && workspace.displayQuery.getObject(id);
-    if (boundary) { if (focus) focusSelection(id); setStatus(boundary.description); return; }
-    if (focus && object) {
-      const reveal = focused.reveal(id);
-      if (reveal) return reveal;
-    }
+    if (boundary) { if (focus) canvas.focus(workspace.positionedNodes.get(id)); setStatus(boundary.description); return; }
+    if (focus && object) return locateObject(id, options);
+    commitSelection(object, options);
+    persist();
+  }
+  function commitSelection(object, { mapping, refreshDetails = true, preserveAnalysis = false, previousId = selectedId() }) {
+    const id = object?.id;
     if (!preserveAnalysis) { selectionRevision++; structure.clearSelection(); }
     if ((object?.id ?? null) !== previousId) {
       panels.inspector = resetAigInspectorPages(panels.inspector);
@@ -106,27 +131,16 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     const selection = object ? createObjectRef({ documentId: workspace.document.documentId,
       unitId: session().unitId, kind: workspace.query.edgeById.has(id) ? "edge" : object.kind, localId: id }) : null;
     sessions.update(workspace.sessionId, () => ({ selectedObjectRef: selection }), { invalidateComputation: false });
+    shell.selectMapping(selection?.localId, mapping, preserveAnalysis);
     shell.selectObject(selection?.localId);
     refreshSelectionHighlights();
     if (refreshDetails) renderPanels();
-    if (focus && object) focusSelection(id);
-    persist();
   }
-  function focusSelection(id) {
+  function focusSelection(id, reportToCommand = false) {
     if (!workspace) return;
     if (id === undefined && structure.resultId()) return structure.locate();
     id ??= selectedId();
-    if (id && !workspace.positionedNodes.has(id) && workspace.query.getObject(id) && focused.reveal(id)) return;
-    const node = workspace.positionedNodes.get(id);
-    const edge = workspace.query.edgeById.get(id);
-    if (node) canvas.focus(node);
-    else if (edge) {
-      const start = workspace.positionedNodes.get(edge.source);
-      const end = workspace.positionedNodes.get(edge.target);
-      if (start && end) canvas.focus({ x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
-        width: Math.max(start.x + start.width, end.x + end.width) - Math.min(start.x, end.x),
-        height: Math.max(start.y + start.height, end.y + end.height) - Math.min(start.y, end.y) });
-    }
+    if (id) return locateObject(id, { zoomOnly: true, reportToCommand, mapping: panels.inspector.mapping });
   }
   const canvas = createDomainCanvas({ canvas: get("canvas"), mount,
     readViewport: () => session()?.viewport || { x: 0, y: 0, scale: 1 },
@@ -153,8 +167,13 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const useCase = createDomainWorkspace({ documents, sessions, jobs, registry, layout: runtime,
     async onCommit(next, restore, isCurrent, progress) {
       const candidateMount = document.createElement("div");
-      if (next.searchFirst) {
-        candidateMount.innerHTML = '<div class="search-first-empty"><strong>Search-first</strong><span>Search for a signal to open its Focused neighborhood, or use Show Path to choose endpoints. Choose Whole to lay out the full graph.</span></div>';
+      const empty = aigEmptyView(next);
+      if (empty) {
+        renderAigEmptyView(candidateMount, empty, {
+          showPath: () => focused.commands.clearFocusedRoots(),
+          edit: () => get("showPathButton").click(),
+          roots: () => get("searchInput").focus()
+        });
       } else {
         const result = await renderSvgSceneIntoMount(candidateMount, next.scene, { isCurrent, signal: progress.signal,
           onProgress: ({ rendered, total }) => progress.update?.({ phase: "render.svg", detail: "Rendering SVG", completed: rendered, total }) });
@@ -177,6 +196,9 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const navigatorScroll = sameGraph ? get("navigatorPanel").scrollTop : 0;
       if (updatingLevels) sessions.updateViewport(next.sessionId, canvas.viewport());
       if (policyChanged) sessions.update(next.sessionId, () => ({ presentationPolicy: livePolicy }), { invalidateComputation: false });
+      // Preserve an already painted wheel/pan preview if the next graph
+      // commits before the gesture's delayed save.
+      if (!sameGraph && workspace && restore?.graphId) collection.remember(currentView());
       suspendLegacy();
       for (const id of ["schematicMount", "leftSchematicMount", "rightSchematicMount"]) cancelSchematicRender(get(id));
       canvas.stop();
@@ -187,14 +209,14 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       workspace.positionedNodes = new Map(next.geometry.nodes.map((node) => [node.id, node]));
       panels = normalizePanels(nextPanels, { resetCi: updatingLevels });
       if (updatingLevels) shell.resetCi();
-      if (!sameGraph) { switchShell(true); focused.reset(); }
+      if (!sameGraph) { switchShell(true); focused.reset(restore?.graphId); }
       else if (scopeChanged || (!keepCurrentSelection && restore?.restoreSelection)) panels.analysis.selectedId = null;
       if (sameGraph && scopeChanged) {
         panels.analysis.objectRelatedPages = {};
         panels.analysis.page = 0;
         panels.analysis.otherPage = 0;
       }
-      get("exportSvgButton").disabled = next.searchFirst;
+      get("exportSvgButton").disabled = Boolean(empty);
       mount.replaceChildren(...candidateMount.childNodes);
       const objectElements = shell.indexObjects();
       canvas.apply();
@@ -206,7 +228,8 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const selectionQuery = restore?.graphId || (keepCurrentSelection && !scopeChanged) ? next.query : next.displayQuery;
       const restoredId = selectionQuery.getObject(nextSelectedId) ? nextSelectedId : null;
       const refreshDetails = !sameDocument || scopeChanged || scopeLabelChanged || restore?.restoreSelection || restoredId !== nextSelectedId;
-      select(restoredId, false, { refreshDetails, preserveAnalysis: true, previousId });
+      select(restoredId, false, { refreshDetails, preserveAnalysis: true, previousId,
+        mapping: keepCurrentSelection ? undefined : restore?.mapping });
       focused.sync();
       syncPolicyControls();
       if (focusedObjectId) objectElements.get(focusedObjectId)?.focus({ preventScroll: true });
@@ -248,15 +271,17 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     let candidateContext = { domainId };
     setStatus(`Opening ${input.name}…`);
     try {
-      if (!restore?.source && !restore?.focus && get("aigSearchFirstInput").checked) {
+      if (!restore?.source && !restore?.focus && !restore?.graphId && get("aigSearchFirstInput").checked) {
         restore = { ...restore, focus: { viewMode: "search-first" } };
       }
       if (restore?.levelUpdate) collection.checkReplacement(input);
+      restore = { ...restore, geometryIdentity: collection.geometryIdentity(restore?.graphId, request) };
       const result = await useCase.open(domainId, input, restore, (value) => { candidateContext = value; },
         restore?.levelUpdate ? workspace.document : null, task);
       if (!result || ticket !== inputGeneration) return null;
       source = { ...input, format:result.document.model.format };
       collection.commit(source, restore?.graphId, request);
+      if (!restore?.graphId) graphManager.recovery([], false);
       persist();
       const restoredSelectionMissing = restore?.selectedId && !result.query.getObject(restore.selectedId);
       const partial = budgetNotice(result, "aig.focused.restore");
@@ -280,10 +305,13 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       }
       return result;
     } catch (error) {
-      const details = { fileName: input.name, retainedPreviousView: Boolean(workspace),
+      const details = { fileName: input.name, graphId: restore?.graphId, retainedPreviousView: Boolean(workspace),
         previousDocumentId: workspace?.document.documentId };
+      if (restore?.removedLevel) Object.assign(details, { operation: "aig.level.remove", levelFileName: restore.removedLevel,
+        recovery: "retained-previous-levels" });
       if (input.levelFile) Object.assign(details, aigLevelFailureDetails(input, error, candidateContext), { graphId: restore?.graphId });
-      if (ticket === inputGeneration && request.isCurrent() && restore?.source && restore.focus?.showPath && error?.code?.startsWith("show-path.")) {
+      if (ticket === inputGeneration && request.isCurrent() && restore?.graphId && !restore.levelUpdate &&
+          restore.focus?.showPath && error?.code?.startsWith("show-path.")) {
         diagnostics.failure(error, "persistence", "show-path.restore", { ...details, code: error.code }, "warning", candidateContext);
         return open(domainId, input, { ...restore, focus: { ...restore.focus, showPath: null } }, request);
       }
@@ -312,11 +340,17 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     try { storage.clear(); } catch (error) { diagnostics.failure(error, "persistence", "aig.workspace.clear", {}, "warning"); }
   }
   function changePresentation(field, value) {
-    const next = workspace.feature.normalizePresentation({ ...policy(), [field]: value });
+    const before = policy();
+    const next = workspace.feature.normalizePresentation({ ...before, [field]: value });
     sessions.update(workspace.sessionId, () => ({ presentationPolicy: next }), { invalidateComputation: false });
     if (field === "connectionHighlight") {
       syncPolicyControls();
       refreshSelectionHighlights();
+    }
+    else if (field === "fanoutThreshold" || field === "fanout") {
+      applyShapeStyles(workspace.feature.changedFanoutNodes(workspace.displayModel, workspace.displayAnalysis, before, next));
+      syncPolicyControls();
+      renderPanels();
     }
     else if (field === "structureLabels" || field === "structureDim") structure.refresh();
     else refreshPolicy();
@@ -342,7 +376,10 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const result = await useCase.relayout(restore, (value) => { candidateContext = value; }, task);
       if (!result || !request.isCurrent() || ticket !== inputGeneration) return null;
       source = savedSource;
-      if (!restore.viewport) { canvas.fit(); if (restore.selectedId && selectedId()) focusSelection(); }
+      if (!restore.viewport) {
+        canvas.fit();
+        if (restore.selectedId && selectedId()) canvas.focus(aigNavigationTarget(workspace, selectedId()).bounds);
+      }
       persist();
       setStatus(`AIG view: ${label}${budgetNotice(result, operation, previousPartialScope)}`);
       return result;
@@ -364,39 +401,9 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       }
     }
   }
-  get("aigFileInput").addEventListener("change", createAigFileInput({
-    beginImport, finishImport, open, diagnostics, hasWorkspace: () => Boolean(workspace)
-  }));
-  async function addGraphs(inputs, request = importRequests.begin(), initialView) {
-    if (!workspace && canStartAigCollection && !canStartAigCollection()) throw Object.assign(new Error("Open an AIG before appending to this netlist page"),{code:"DOMAIN_MISMATCH"});
-    beginImport(request, { operation: "aig.collection.add", title: "Adding AIG graphs" });
-    try {
-      request.signal.throwIfAborted();
-      task.update?.({ phase: "parse", detail: "Validating AIG graphs" });
-      const result = await collection.add(inputs, request, initialView);
-      if (request.isCurrent()) {
-        persist();
-        setStatus("AIG graphs: " + result.graphCount);
-      }
-      return result;
-    } finally { finishImport(request); }
-  }
-  graphSelect.addEventListener("change", async () => {
-    const graphId = graphSelect.value;
-    graphSelect.value = collection.active() || "";
-    const request = importRequests.begin();
-    try { await collection.switchTo(graphId, request); }
-    catch (error) {
-      if (!request.isLatest()) return;
-      if (error.name !== "AbortError") diagnostics.failure(error, "navigation", "aig.collection.select");
-    }
-  });
-  get("addAigInput").addEventListener("change", createAigCollectionFileInput({
-    beginImport: () => beginImport(undefined, { operation: "aig.collection.add", title: "Adding AIG graphs" }),
-    finishImport, addGraphs, diagnostics, hasWorkspace: () => Boolean(workspace)
-  }));
   function cancelImport() {
-    const active = !get("cancelDomainImportButton").hidden;
+    const active = Boolean(importRequest?.isCurrent());
+    if (!active) return { cancelled: false };
     const operation = switchingStyle ? "Layout" : "Import";
     importRequest?.cancel(); setStatus(`${operation} cancelled; previous view retained.`);
     return {cancelled:active};
@@ -411,21 +418,21 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     graphs: { add: addGraphs, list: collection.list, select: (id) => collection.switchTo(id, importRequests.begin()) },
     navigation: {
       read: () => workspace && ({ ...focused.snapshot(), selectedId:selectedId(), analysisResultId:structure.resultId(), documentId:workspace.document.documentId,
-        graphId:collection.active(), viewport:canvas.viewport(), mount }),
+        sourceRevision:workspace.document.sourceRevision, graphId:collection.active(), viewport:canvas.viewport(), mount }),
       object: id => workspace?.query.getObject(id),
-      named: name => (workspace?.search(name, 100) || []).filter(hit => hit.label === name ||
-        hit.sourceRefs?.some(ref => ref.id === name || ref.label === name) ||
-        hit.nameMappings?.some(row => row.name === name || row.signalId === name)).map(hit => hit.id),
+      named: (name, field) => aigNavigationNames(workspace.document.model.model, name, field),
       connections: id => workspace?.query.connections(id),
-      select, zoom:focusSelection, roots:focused.rootsAction, canNavigate:focused.canNavigate,
+      select: (id, focus) => select(id, focus, { reportToCommand: true }),
+      zoom: id => focusSelection(id, true), roots:focused.rootsAction, canNavigate:focused.canNavigate,
       analysis: id => ({critical:workspace.query.criticalNodes.has(id) || workspace.query.criticalEdges.has(id)}),
       depth(fanin, fanout) {
         get("faninDepthInput").value = String(fanin);
         get("fanoutDepthInput").value = String(fanout);
-        return focused.commands.scheduleFocusedDepthChange();
+        return focused.commands.scheduleFocusedDepthChange({ reportToCommand: true });
       }
     },
     ...createAigSourceActions({ windowTarget, storage, collection, open, beginImport, diagnostics,
+      showRecovery: graphManager.recovery,
       isActive: () => Boolean(workspace), readSource: () => source, currentView, addGraphs, setStatus }),
     ...createDomainViewCommands({ readWorkspace: () => workspace, readRequest: () => importRequest,
       readAnalysisSelection: structure.resultId, netlistSearchGraph, canvas, mount, sessions,

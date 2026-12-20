@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive as storage } from "./aig_archive.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -72,10 +73,6 @@ async function topology(page) {
 
 async function jobCount(page) {
   return page.evaluate(() => window.__aigObservations.requests.length);
-}
-
-async function storage(page) {
-  return page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1")));
 }
 
 function withoutViewport(snapshot) {
@@ -594,6 +591,8 @@ try {
         await deniedPage.locator("#schematicMount svg").waitFor({ timeout: 30000 });
         await loadAig(deniedPage, "storage-denied.blif", blif);
         assert.equal(await deniedPage.locator("#schematicMount [data-aig-node]").count(), 15);
+        assert.equal(await deniedPage.locator("#aigArchiveNotice").isVisible(), true);
+        assert.equal(await deniedPage.locator("[data-aig-retry-save]").isVisible(), true);
         assert.deepEqual(report.errors, []);
         return { storageOptional: true };
       } finally { await deniedContext.close(); }

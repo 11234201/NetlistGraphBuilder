@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive } from "./aig_archive.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const example = await readFile(new URL("../../examples/aig_mapped_names.blif", import.meta.url), "utf8");
 const text = example.replace(".inputs n0 n1", ".inputs n0 n1 island_input").replace(".outputs n3 n4", ".outputs n3 n4 island_output")
   .replace(".end", ".names island_input island_output\n1 1\n.end");
-const key = "ngb.domain-workspace.v1";
+const key = "ngb.aig-collection.v1";
 
 await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1080 }, acceptDownloads: true });
@@ -29,9 +30,9 @@ await runBrowserTest(async ({ browser, url }) => {
       return worker;
     } });
   });
-  const archive = () => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)), key);
+  const archive = () => readAigArchive(page);
   const waitRoots = async (count) => {
-    await page.waitForFunction(({ key, count }) => JSON.parse(sessionStorage.getItem(key))?.focus?.focusedRootNodeIds.length === count &&
+    await page.waitForFunction(({ key, count }) => JSON.parse(sessionStorage.getItem(key))?.records[0].view.focus?.focusedRootNodeIds.length === count &&
       document.querySelector("#cancelDomainImportButton").hidden, { key, count });
   };
   async function addResult(term) {
@@ -83,11 +84,11 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.equal(await field.isEnabled(), true);
       await field.fill("0");
       await field.press("Tab");
-      await page.waitForFunction(([key, depth]) => JSON.parse(sessionStorage.getItem(key)).focus[depth] === 0,
+      await page.waitForFunction(([key, depth]) => JSON.parse(sessionStorage.getItem(key)).records[0].view.focus[depth] === 0,
         [key, direction + "Depth"]);
       assert.equal((await archive()).focus.focusedRootNodeIds.length, 2);
     }
-    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).focus.fanoutDepth === 0, key);
+    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).records[0].view.focus.fanoutDepth === 0, key);
     const zeros = await nodeIds();
     assert.deepEqual(zeros.filter((id) => !id.startsWith("cut:")), (await archive()).focus.focusedRootNodeIds);
     assert.ok(zeros.some((id) => id.startsWith("cut:")));
@@ -104,7 +105,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator("#moduleForwardButton").click(); await waitRoots(3);
     assert.deepEqual(await nodeIds(), three);
     await page.locator('[data-domain-policy="viewStyle"]').selectOption("standard");
-    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).presentationPolicy.viewStyle === "standard", key);
+    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).records[0].view.presentationPolicy.viewStyle === "standard", key);
     assert.deepEqual(await nodeIds(), three);
     await page.reload();
     await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded focus.blif"));
@@ -164,7 +165,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await fresh("focus_then_style.blif");
     await holdNextLayout(() => page.locator("#focusedViewButton").click());
     await style.selectOption("standard");
-    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).presentationPolicy.viewStyle === "standard", key);
+    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).records[0].view.presentationPolicy.viewStyle === "standard", key);
     const focusThenStyle = await archive();
 
     await fresh("style_then_focus.blif");
@@ -201,19 +202,21 @@ await runBrowserTest(async ({ browser, url }) => {
     // Restore a real, valid 520-load fanout directly into its bounded view.
     // A second init script runs before the application opens the saved document.
     await page.addInitScript((key) => {
-      const local = JSON.parse(sessionStorage.getItem(key));
+      const local = { ...JSON.parse(sessionStorage.getItem(key)).records[0].view,
+        kind: "domain-workspace", version: 1, domainId: "aig" };
       const names = Array.from({ length: 520 }, (_, index) => "out" + index);
       local.source = { name: "budget.blif", text: ".model budget\n.inputs a\n.outputs " + names.join(" ") + "\n" +
         names.map((name) => ".names a " + name + "\n1 1").join("\n") + "\n.end" };
       local.focus = { viewMode: "focused", focusedRootNodeIds: ["n1", "stale"], activeFocusedRootNodeId: "stale", faninDepth: 0, fanoutDepth: 1 };
       local.selectedId = "stale";
-      sessionStorage.setItem(key, JSON.stringify(local));
+      sessionStorage.removeItem(key);
+      sessionStorage.setItem("ngb.domain-workspace.v1", JSON.stringify(local));
     }, key);
     await page.reload();
     await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded budget.blif"));
     const budgetStatus = await page.locator("#statusBar").textContent();
     await style.selectOption("standard");
-    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).presentationPolicy.viewStyle === "standard", key);
+    await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).records[0].view.presentationPolicy.viewStyle === "standard", key);
     const budgetLog = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map((line) => JSON.parse(line));
     const partialOnRestore = budgetLog.filter((row) => row.details?.code === "aig.focused.partial");
     assert.deepEqual({ selectedAfterLayout, partialWarnings: partialOnRestore.length, budgetStatus: /budget reached/.test(budgetStatus) },

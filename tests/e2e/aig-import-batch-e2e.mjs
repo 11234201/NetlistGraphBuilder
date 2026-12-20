@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { readAigArchive } from "./aig_archive.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -33,13 +34,12 @@ async function dropBatch(page, source = netlist, name = "mixed.v") {
 }
 
 async function snapshot(page) {
-  return page.evaluate(() => {
-    const saved = JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1"));
+  return page.evaluate(saved => {
     // Viewport can change while the shell settles; document and policy cannot.
     const { viewport, ...documentState } = saved || {};
     return { documentState, library: document.querySelector("#libertySummary").textContent,
       objects: [...document.querySelectorAll("#schematicMount [data-aig-object]")].map((node) => node.dataset.aigObject) };
-  });
+  }, await readAigArchive(page));
 }
 
 try {
@@ -95,12 +95,12 @@ try {
         ["top [middle.v]", "top [final.v]"]);
       await page.locator('#schematicMount [data-node-id="cell:u"]').waitFor();
       assert.equal(await page.locator("#domainToolbar").isVisible(), false);
-      assert.equal(await page.evaluate(() => sessionStorage.getItem("ngb.domain-workspace.v1")), null);
+      assert.equal(await readAigArchive(page), null);
       await page.evaluate(() => window.resumeRead.resolve());
       await page.locator("#statusBar").filter({ hasText: /Imported 3\/3.*Loaded intermediate\.blif/ }).waitFor();
       await page.locator("#schematicMount [data-aig-node]").first().waitFor();
       assert.equal(await page.locator("#domainToolbar").isVisible(), true);
-      assert.ok(await page.evaluate(() => sessionStorage.getItem("ngb.domain-workspace.v1")));
+      assert.ok(await readAigArchive(page));
     }, { startInAig: false });
 
     await check("completed-aig-import-does-not-cancel-remaining-batch-designs", async (page) => {
@@ -117,7 +117,7 @@ try {
       await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded Liberty mixed.lib"));
       assert.equal(await page.locator("#domainToolbar").isVisible(), false);
       assert.match(await page.locator("#libertySummary").textContent(), /mixed\.lib.*1 cells/);
-      assert.equal(await page.evaluate(() => sessionStorage.getItem("ngb.domain-workspace.v1")), null);
+      assert.equal(await readAigArchive(page), null);
       await page.locator('#schematicMount [data-node-id="cell:u"] .node-shape').first().click();
       assert.match(await page.locator("#selectionDetails").innerText(), /mixed\.lib/,
         "the loaded library must actually refresh the new Netlist's cell inference");

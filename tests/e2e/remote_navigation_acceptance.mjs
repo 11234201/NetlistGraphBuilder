@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {join} from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
 
 // Shared by host acceptance runs. The command function addresses one already
 // paired page and returns the public workbench receipt.
@@ -313,5 +314,132 @@ endmodule`;
   await ok("focus","clear");
   await ok("aig","open",project + "/examples/aig_mapped_names.blif");
   await fails("STALE_REFERENCE","selection","set",JSON.stringify(oldAig));
+  await verifyAigNavigation({page,project,ok,fails,scratch,command});
   return {commands:[...verified].sort(),occurrences:choices.map(x => x.occurrencePath),restoredViewport:zoom};
+}
+
+async function verifyAigNavigation({page, project, ok, fails, scratch, command}) {
+  const file = project + "/examples/aig_mapped_names.blif";
+  const ref = JSON.stringify;
+  const selected = value => ok("selection","set",ref(value)).then(result => result.selection);
+  for (const invalid of [{sourceId:"demo/input_a"}, {mappedName:"n0"}, {localId:"n0"}]) {
+    await fails("OBJECT_NOT_FOUND","selection","set",ref(invalid));
+  }
+  await fails("AMBIGUOUS_OBJECT","selection","set",ref({mappedName:"demo/parity"}));
+  await ok("aig","open","--text","# n0 n1\n.model both\n.inputs n0 n1\n.outputs y\n.names n0 n1 y\n11 1\n.end","--name","both.blif");
+  assert.equal((await selected({sourceId:"n1"})).id,"n2");
+  assert.equal((await selected({mappedName:"n1"})).id,"n1");
+  await ok("aig","open",project + "/tests/fixtures/aig/ci_metadata.blif");
+  const definition = await selected({sourceId:"node_30"});
+  assert.equal(await ok("inspect","copy",ref({...definition,field:"definition"})),"node_30");
+  assert.equal(await ok("inspect","copy",ref({...definition,field:"source",index:0})),"alias30");
+  const opened = await ok("aig","open",file);
+  const first = await selected({localId:"n1",sourceRevision:opened.sourceRevision,documentId:opened.documentId,graphId:opened.graphId});
+  assert.equal(first.sourceRevision,opened.sourceRevision);
+  await ok("level","open",project + "/examples/aig_mapped_names.level");
+  await fails("STALE_REFERENCE","selection","set",ref(first));
+  await fails("STALE_REFERENCE","selection","set",ref({localId:"n1",sourceRevision:opened.sourceRevision}));
+  await ok("path","apply","--from","n1","--to","po0");
+  await selected({localId:"n1"});
+  await fails("OUTSIDE_PATH","inspect","follow","po1");
+  assert.equal((await ok("selection","get")).selection.id,"n1");
+  await selected({localId:"po1"});
+  await fails("OUTSIDE_PATH","selection","zoom");
+  await ok("search","find","demo/parity");
+  await fails("OUTSIDE_PATH","search","open","po1");
+  assert.equal((await ok("inspect","follow","po0")).selection.id,"po0");
+  const edge = (await ok("inspect","follow",ref({nodeId:"po0",slot:0}))).selection;
+  assert.equal(edge.kind,"edge");
+  await fails("FIELD_NOT_FOUND","inspect","copy",ref({...edge,field:"definition"}));
+  await ok("path","clear");
+  await ok("aig","open",file,"--view","search-first");
+  const beforeCancel = await page.locator("#statusBar").innerText();
+  assert.equal((await ok("aig","cancel-import")).cancelled,false);
+  assert.equal(await page.locator("#statusBar").innerText(),beforeCancel);
+  if (scratch) {
+    const output = join(scratch,"unavailable-aig.svg");
+    await fails("AIG_EMPTY_VIEW","svg","export","--out",output);
+    await assert.rejects(readFile(output), {code:"ENOENT"});
+    await writeFile(output,"preserve this drawing");
+    await fails("AIG_EMPTY_VIEW","svg","export","--out",output);
+    assert.equal(await readFile(output,"utf8"),"preserve this drawing");
+  }
+  await selected({localId:"n1"});
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(...args) {
+      if (!args[0]?.dot) return send.apply(this,args);
+      Worker.prototype.postMessage = send;
+      window.zoomHeld = true;
+    };
+  });
+  const zoom = await command("--async","selection","zoom");
+  await page.waitForFunction(() => window.zoomHeld);
+  assert.equal((await ok("activity","cancel",zoom.requestId)).cancelled,true);
+  const cancelled = await command("job","wait",zoom.requestId);
+  assert.equal(cancelled.status,"cancelled");
+  assert.equal((await ok("focus","list")).mode,"search-first");
+  assert.ok(await page.locator("#moduleBackButton").isDisabled());
+  assert.ok(!(await ok("log","list","--level","error")).some(row => row.details?.requestId === zoom.requestId));
+  await ok("selection","zoom");
+  assert.equal((await ok("focus","list")).mode,"focused");
+  assert.equal(await page.locator('[data-aig-node="n1"]').count(),1);
+  const inject = () => page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(...args) {
+      if (!args[0]?.dot) return send.apply(this,args);
+      Worker.prototype.postMessage = send;
+      throw new Error("Injected navigation error",{cause:new Error("layout worker")});
+    };
+  });
+  await inject();
+  const failed = await fails(null,"view","whole");
+  assert.equal((await ok("focus","list")).mode,"focused");
+  const log = (await ok("log","list","--level","error")).filter(row => row.message.includes("Injected navigation error"));
+  assert.equal(log.length,1);
+  const [entry] = log;
+  assert.equal(entry.details.requestId,failed.requestId);
+  assert.ok(entry.details.error.stack && entry.details.documentId && entry.details.operation && entry.details.code);
+  assert.equal(entry.details.error.cause.message,"layout worker");
+  await ok("log","detail",String(entry.sequence));
+  assert.match(await page.locator(`[data-log-sequence="${entry.sequence}"] details`).innerText(),/Injected navigation error/);
+  assert.deepEqual((await ok("log","copy")).text.split("\n").filter(Boolean).map(JSON.parse)
+    .find(row => row.sequence === entry.sequence).details,entry.details);
+  await inject();
+  await fails(null,"focus","depth","--fanout","0");
+  assert.notEqual((await ok("focus","list")).fanout,0);
+  await ok("history","back");
+  assert.equal((await ok("focus","list")).mode,"search-first");
+  // Cached geometry should still surface an error in the candidate SVG mount.
+  await page.evaluate(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML");
+    Object.defineProperty(Element.prototype,"innerHTML",{...descriptor,set(value) {
+      if (typeof value === "string" && value.includes("data-aig-node=") && this.localName === "div") {
+        Object.defineProperty(Element.prototype,"innerHTML",descriptor);
+        throw new Error("Injected navigation render error");
+      }
+      descriptor.set.call(this,value);
+    }});
+  });
+  const rejected = await fails(null,"history","forward");
+  assert.match(rejected.error.message,/Injected navigation render error/);
+  assert.equal((await ok("focus","list")).mode,"search-first");
+  assert.ok(await page.locator("#moduleForwardButton").isEnabled());
+  await ok("history","forward");
+  assert.equal((await ok("focus","list")).mode,"focused");
+
+  // A dormant graph must retain the mode in force when it was appended.
+  const layouts = () => page.evaluate(() => window.workbenchWorkerCounts?.["graphviz_worker.js"]?.created);
+  const before = await layouts();
+  await ok("aig","import-mode","search-first");
+  await ok("aig","add",file);
+  const graphs = await ok("module","list");
+  assert.equal(graphs.length,2);
+  await ok("aig","import-mode","normal");
+  await ok("module","open",graphs[1].id);
+  assert.equal((await ok("focus","list")).mode,"search-first");
+  assert.equal(await page.locator("#schematicMount [data-aig-node]").count(),0);
+  assert.equal(await layouts(),before);
+  await ok("module","open",graphs[0].id);
+  assert.equal((await ok("focus","list")).mode,"focused");
 }

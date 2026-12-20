@@ -93,7 +93,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator('[data-domain-policy="viewStyle"]').inputValue(), "abc");
     assert.equal(await page.locator("#schematicMount [data-aig-node]").count(), model.nodes.length);
     assert.equal(await page.locator("#schematicMount [data-aig-edge]").count(), model.edges.length);
-    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1"))?.presentationPolicy?.viewStyle === "abc");
+    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("ngb.aig-collection.v1"))?.records[0].view.presentationPolicy?.viewStyle === "abc");
     await page.screenshot({ path: join(artifacts, "abc.png") });
     cases.push("Logic View retry completes through real Graphviz, preserves every object and saves the selected view");
 

@@ -19,6 +19,7 @@ export function selectAigInspectorTab(inspector, tab) {
 
 function restoreInspector(saved, resetCi) {
   const inspector = resetAigInspectorPages(saved);
+  if (saved?.mapping) inspector.mapping = saved.mapping;
   if (!resetCi || inspector.tab !== "analysis") inspector.page = validPage(saved?.page);
   for (const tab of inspectorTabs) {
     if (tab === inspector.tab || (resetCi && tab === "analysis")) continue;

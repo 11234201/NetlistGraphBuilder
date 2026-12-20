@@ -85,7 +85,7 @@ function projectCut(focus, visible, query, pathInput = false) {
     const id = `cut:${key}`;
     const label = outgoing ? `Out · ${name} ×${count}` : `In · ${name}`;
     const description = `${outgoing ? "Downstream" : "Upstream"} · ${label} · ${edge.inverted ? "inverted" : "positive"} · ${pathInput ? "Show Path input" : "Focused " + reason} boundary`;
-    nodes.push({ id, kind: "boundary", label, description, level: driver.level,
+    nodes.push({ id, kind: "boundary", label, description, level: driver.level, cutReason: reason,
       boundaryDirection: outgoing ? "out" : "in", sourceRefs: [] });
     edges.push({ id: `cut-edge:${key}`, source: outgoing ? edge.source : id, target: outgoing ? id : edge.target,
       slot: outgoing ? 0 : edge.slot, inverted: edge.inverted, description, sourceRefs: [] });

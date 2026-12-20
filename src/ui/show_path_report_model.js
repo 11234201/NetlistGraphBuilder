@@ -1,4 +1,4 @@
-import { PATH_LEVELS_UNAVAILABLE, pathConnectionText } from "../contracts/show_path.js";
+import { PATH_LEVELS_UNAVAILABLE, pathConnectionText, pathDisplayExplanation, pathReportName } from "../contracts/show_path.js";
 
 const nameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const sorts = new Set(["longest-desc", "longest-asc", "shortest-desc", "shortest-asc", "name-asc", "name-desc"]);
@@ -57,7 +57,7 @@ export function projectPathReport({ entries, section, sourceLevels = null, sort 
     total++;
     const name = rowName(row);
     if (terms.length) {
-      const searchable = [name, row.label, row.copyName, row.id, row.key, row.displayId, row.boundary, row.description]
+      const searchable = [name, row.label, row.copyName, row.id, row.identity || row.key, row.displayId, row.boundary, row.description]
         .filter((value) => value != null).join(" ").toLowerCase();
       if (!terms.every((term) => searchable.includes(term))) continue;
     }
@@ -93,13 +93,14 @@ export function copyPathReport({ rows, section, sourceLevels = null, truncated =
   if (truncated) lines.push("# Endpoint list truncated. Sorting and filtering cover reported objects only.");
   if (rows[0]?.distancesAvailable === false) lines.push("# " + PATH_LEVELS_UNAVAILABLE);
   if (section === "boundaries") {
+    if (rows.some(row => row.cutReason)) lines.push("# " + pathDisplayExplanation(rows));
     lines.push("Object\tCanonical ID\tDescription");
     for (const row of rows) lines.push([rowName(row), row.id || row.key || row.displayId, row.description].map(tsvCell).join("\t"));
   } else {
     lines.push("Object\tCanonical ID\tTo end shortest (levels)\tTo end longest (levels)\tFrom start shortest (levels)\tFrom start longest (levels)\tConnection");
     for (const row of rows) {
       const { from, to, reachable, reachabilityUnknown } = pathRowDistances(row, sourceLevels, section);
-      lines.push([rowName(row), row.id || row.key || row.displayId, distanceCell(to, "min"), distanceCell(to, "max"),
+      lines.push([row.identity ? pathReportName(row) : rowName(row), row.id || row.key || row.displayId, distanceCell(to, "min"), distanceCell(to, "max"),
         distanceCell(from, "min", true), distanceCell(from, "max", true),
         pathConnectionText({ reachable, reachabilityUnknown })].map(tsvCell).join("\t"));
     }

@@ -156,7 +156,10 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
         const group = category(opts.kind || (subject.category === "reconvergence" ? "blocks" : "reconvergence"));
         const detail = view().selectedId === subject.id ? view().detail : null;
         const page = resultPage(query().relatedTo(subject,group,detail),requested);
-        return {...page,entries:page.entries.map(resultSummary)};
+        return {...page,entries:page.entries.map(item => {
+          const relation = query().blockRelation(subject, item);
+          return { ...resultSummary(item), ...(relation && { relation }) };
+        })};
       }
       case "analysis locate": demand(structure.locate(),"OUTSIDE_VIEW","No visible structure selection"); return status();
       case "analysis clear": structure.action({aigAnalysisAction:"clear"}); return status();

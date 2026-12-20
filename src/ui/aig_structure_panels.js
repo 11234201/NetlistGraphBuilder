@@ -1,5 +1,6 @@
 import { escapeAttr as attr, escapeHtml as html, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
+import { aigDefinitionRef, aigSignalText } from "../contracts/aig_identity.js";
 import { analysisPageOf, analysisStatusText, hasAnalysisResults } from "./analysis_display.js";
 import { AIG_PANEL_PAGE_SIZE, aigFilter, aigList, aigTabs } from "./aig_panel_display.js";
 
@@ -9,15 +10,20 @@ const reasonNames = { "work-limit": "work budget", "cut-limit": "cuts per node",
   "result-limit": "result count", "reach-node-limit": "downstream search size", "witness-limit": "stored paths", "detail-node-limit": "path union size", "block-node-limit": "block size" };
 function label(workspace, id) {
   const object = workspace.query.nodeById.get(id);
-  return object ? aigObjectLabel(object) : id;
+  if (!object) return id;
+  const source = aigDefinitionRef(object);
+  const text = aigObjectLabel(object);
+  return source && object.label !== source.id ? `${text} · ${source.id} (${id})` : text;
 }
 const node = (workspace, id, text = label(workspace, id)) => `<button type="button" class="selection-link" data-aig-select="${attr(id)}">${html(text)}</button>`;
 function formulaName(workspace, id) {
   const signal = workspace.query.nodeById.get(id);
+  if (aigDefinitionRef(signal)?.inverted) return id;
   const name = (signal?.kind === "pi" && signal.primaryNameMapping?.name) || signal?.label || id;
   if (signal?.kind !== "pi" && /^\d+$/.test(name)) return name;
-  return /^[\p{L}_$][\p{L}\p{N}_$./\[\]-]*$/u.test(name) ? name : JSON.stringify(name);
+  return literalName(name);
 }
+const literalName = name => /^[\p{L}_$][\p{L}\p{N}_$./\[\]-]*$/u.test(name) ? name : JSON.stringify(name);
 const action = (id, text) => `<button type="button" class="mini-button" data-aig-analysis-action="${id}">${text}</button>`;
 const heading = (workspace, result) => result.category === "block" ? `${names[result.kind]} · ${label(workspace, result.rootId)}`
   : `${label(workspace, result.stemId)} → ${label(workspace, result.mergeId)}`;
@@ -59,13 +65,14 @@ function limits(data, subject = "Path union") {
 }
 function signalText(workspace, id) {
   const signal = workspace.query.nodeById.get(id);
-  return [id, signal?.label, signal?.primaryNameMapping?.name, ...(signal?.nameMappings || []).map(mapping => mapping.name)].join(" ");
+  return signal ? aigSignalText(signal) : id;
 }
-function resultRow(workspace, result, selectedId, related) {
+const relationNames = { "same-root": "Same root", "boundary-input": "Boundary input", "internal-member": "Internal member" };
+function resultRow(workspace, result, selectedId, related, relation) {
   return `<li>
     <button type="button" class="aig-analysis-result${result.id === selectedId ? " is-current" : ""}" data-aig-analysis-select="${attr(result.id)}"${related ? " data-aig-related" : ""}${result.id === selectedId ? ' aria-current="true"' : ""}>
     <strong>${html(heading(workspace, result))}</strong><small>${result.category === "block"
-      ? `${result.nodeIds.length} AND nodes`
+      ? `${result.nodeIds.length} AND nodes${relation ? " · " + relationNames[relation] : ""}`
       : `Path A: ${result.paths[0].edgeIds.length} edges · Path B: ${result.paths[1].edgeIds.length} edges`}</small></button></li>`;
 }
 function resultList(workspace, view, results, list) {
@@ -79,7 +86,7 @@ function resultList(workspace, view, results, list) {
       return block ? names[result.kind] + " " + signalText(workspace, result.rootId)
         : signalText(workspace, result.stemId) + " " + signalText(workspace, result.mergeId);
     },
-    renderRow: index => resultRow(workspace, results[index], view.selectedId, list.related),
+    renderRow: index => resultRow(workspace, results[index], view.selectedId, list.related, list.relation?.(results[index])),
     ...list });
 }
 
@@ -141,9 +148,15 @@ function blockDetails(workspace, result, view) {
   const signalLabel = (id) => ambiguous ? id : formulaName(workspace, id);
   const pinLabel = (id) => ambiguous ? id + " · " + formulaName(workspace, id) : signalLabel(id);
   const root = signalLabel(result.rootId);
+  const definitions = [];
+  for (const id of signalIds) {
+    const definition = aigDefinitionRef(workspace.query.nodeById.get(id));
+    if (definition?.inverted) definitions.push(`${id} = ¬${literalName(definition.id)}`);
+  }
   const positive = view.query.functionAtUse(result), negative = view.query.functionAtUse(result, true);
   const formula = view.query.formula(positive, signalLabel);
   return `<h4>Function at the positive root</h4><p class="aig-analysis-formula">${html(root)} = ${html(formula)}</p>
+    ${definitions.length ? `<p>Source polarity · <code>${html(definitions.join(", "))}</code></p>` : ""}
     <dl class="stats-list">${renderDefinitionRows([["Root type", names[positive.kind]],
       ["AND members", result.nodeIds.length], ["Boundary signals", result.boundaryIds.length], ["Effective inputs", result.inputIds.length]])}</dl>
     <h4>Input mapping at the positive root</h4><ul class="aig-pin-list">${Object.entries(positive.pins).map(([role, pin]) => `<li><code>${html(role.toUpperCase())}</code> ${pin.inverted ? "¬" : ""}${node(workspace, pin.nodeId, pinLabel(pin.nodeId))} <small>${pin.inverted ? "inverted" : "positive"}</small></li>`).join("")}</ul>
@@ -226,12 +239,13 @@ function related(workspace, view, subject, category, detail) {
   const title = category === "block" ? "Related blocks" : "Related reconvergence";
   const pages = subject.category ? view.resultRelatedPages : view.objectRelatedPages;
   const basis = subject.category === "reconvergence" ? (detail ? "On the path union" : "On the two witness paths")
-    : subject.category === "block" ? (category === "block" ? "Same root" : "Witness paths through members or boundary signals") : "";
+    : subject.category === "block" ? (category === "block" ? "Role of this root in each block" : "Witness paths through members or boundary signals") : "";
   return `<h4>${title} (${results.length}${view.status === "partial" ? " found" : ""})</h4>
     ${basis ? `<small>${basis}</small>` : ""}
     ${resultList(workspace, view, results, {
       id: (subject.category ? "result-related-" : "object-related-") + category, related: true,
       ref: "analysis-related-" + category, category, label: title, criteria: subject.id,
+      relation: row => view.query.blockRelation(subject, row),
       page: pages?.[category], pageSize: RELATED_SIZE
     })}`;
 }

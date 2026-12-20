@@ -227,7 +227,7 @@ test("Whole and Focused use the same source labels through real Graphviz and SVG
     const geometry = graphvizJsonToGeometry(json, { nodeLabels: new Map(view.model.nodes.map((node) => [node.id, node.label])) });
     const svg = renderSvgScene(createAigScene(view.model, view.analysis, geometry, { viewStyle }));
     assert.match(svg, />0042<\/text>/);
-    assert.match(svg, /aria-label="and: 0042"/);
+    assert.ok(svg.includes(`aria-label="and: node0042 · ${gate.id}"`));
   }
 });
 

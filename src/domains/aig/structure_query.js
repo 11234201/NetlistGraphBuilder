@@ -39,6 +39,12 @@ export function createStructureQuery(data) {
     get: (id) => byId.get(id) || null,
     list(category = "reconvergence", type = "all") { return category === "block" ? type === "all" ? data.blocks.results : types.get(type) || [] : data.reconvergence.results; },
     rootEntries: () => roots.entries(), uniqueRoots: roots.size,
+    blockRelation(subject, other) {
+      if (subject.category !== "block" || other.category !== "block") return;
+      if (subject.rootId === other.rootId) return "same-root";
+      if (other.boundaryIds.includes(subject.rootId)) return "boundary-input";
+      if (other.nodeIds.includes(subject.rootId)) return "internal-member";
+    },
     relatedTo(subject, category, detail = null) {
       let nodes;
       if (subject.category === "block") {

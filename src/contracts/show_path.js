@@ -5,6 +5,27 @@ export const SHOW_PATH_POLICY = Object.freeze({
 
 export const PATH_LEVELS_UNAVAILABLE = "Cross-hierarchy paths show connections only. Levels are unavailable (—).";
 
+export function pathReferenceSummary(ids) {
+  const count = new Set(ids).size;
+  return count < ids.length && ids.every(Boolean)
+    ? `${ids.length} endpoint references · ${count} canonical node${count === 1 ? "" : "s"}` : "";
+}
+
+export function pathDisplayExplanation(boundaries) {
+  const reasons = new Set(boundaries.map(row => row.cutReason));
+  const captions = [];
+  if (reasons.has("path")) captions.push("Show Path input boundaries supply inputs from outside the selected path.");
+  if (reasons.has("depth")) captions.push("Focused depth boundaries mark the chosen fan-in or fan-out depth.");
+  if (reasons.has("budget")) captions.push("Focused budget boundaries mark the node limit.");
+  if (reasons.has(undefined)) captions.push("Display boundaries mark Focused view cuts, not unresolved logic.");
+  return captions.join(" ");
+}
+
+export function pathReportName(row) {
+  const name = row.name && row.name !== row.label ? row.name + " → " + row.label : row.label;
+  return row.identity ? name + " · " + row.identity : name;
+}
+
 export function pathDrawingLimitedOnly(path) {
   return path?.reasons?.length === 1 && path.reasons[0] === "visible-node-limit";
 }

@@ -1,11 +1,26 @@
 import { AIG_IMPORT_LIMITS, aigError } from "../domains/aig/aig_diagnostics.js";
 
 export async function readAigLevelFile(file, signal) {
-  const limit = AIG_IMPORT_LIMITS.sourceCharacters;
   const tooLarge = () => aigError("Level input exceeds the AIG source size limit", file, {}, "aig.level-limit");
+  return readBoundedText(file, signal, AIG_IMPORT_LIMITS.sourceCharacters, tooLarge);
+}
+
+export function readAigSourceFile(file, signal, remaining = Infinity) {
+  const limit = Math.min(AIG_IMPORT_LIMITS.sourceCharacters, remaining);
+  return readBoundedText(file, signal, limit, () => remaining < AIG_IMPORT_LIMITS.sourceCharacters
+    ? aigError("AIG collection capacity exceeded", file, {}, "COLLECTION_LIMIT")
+    : aigError("AIG source exceeds the 16 MiB import limit", file, {}, "aig.source-limit"));
+}
+
+async function readBoundedText(file, signal, limit, tooLarge) {
+  signal?.throwIfAborted();
   // UTF-8 needs at most three bytes per UTF-16 code unit, plus a possible BOM.
   if (file.size > 3 * limit + 3) throw tooLarge();
-  if (!(file.size > limit) || !file.slice) return file.text();
+  if (!(file.size > limit) || !file.slice) {
+    const text = await file.text();
+    if (text.length > limit) throw tooLarge();
+    return text;
+  }
   const decoder = new TextDecoder();
   const chunkBytes = 1024 * 1024;
   let text = "";

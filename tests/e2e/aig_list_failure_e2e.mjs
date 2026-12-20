@@ -63,7 +63,10 @@ async function checkFailure({ page }) {
 async function injectAnalysis(page) {
   await page.route("**/src/ui/aig_structure_panels.js", async route => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("function resultRow(workspace, result, selectedId, related) {", `$&
+    const original = await response.text();
+    const target = /function resultRow\([^)]*\)\s*\{/;
+    assert.match(original, target, "The analysis failure probe must target the mounted row reader");
+    const body = original.replace(target, `$&
       if (globalThis.failAnalysis) throw new Error("AIG result unavailable", { cause: new Error("Result reader") });`);
     await route.fulfill({ response, body });
   });

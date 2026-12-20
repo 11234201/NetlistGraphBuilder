@@ -1,4 +1,5 @@
-import { aigLevelFailureDetails, requireAigLevelTarget } from "./aig_level_input.js";
+import { aigLevelFailureDetails, readAigSourceFile, requireAigLevelTarget } from "./aig_level_input.js";
+import { collectionLimits } from "../persistence/aig_collection_storage.js";
 import { getQuickInputPriority } from "./quickInput.js";
 import { startupParameters } from "./startup_parameters.js";
 
@@ -13,7 +14,7 @@ export function createAigFileInput({ beginImport, finishImport, open, diagnostic
     if (!file) return;
     const request = beginImport();
     try {
-      const text = await file.text();
+      const text = await readAigSourceFile(file, request.signal);
       if (request.isCurrent()) await open(event.target.dataset.domainId, { text, name: file.name }, null, request);
     } catch (error) {
       if (!request.isCurrent() || error?.name === "AbortError") return;
@@ -24,7 +25,8 @@ export function createAigFileInput({ beginImport, finishImport, open, diagnostic
   };
 }
 
-export function createAigCollectionFileInput({ beginImport, finishImport, addGraphs, diagnostics, hasWorkspace }) {
+export function createAigCollectionFileInput({ beginImport, finishImport, addGraphs, diagnostics, hasWorkspace,
+  capacity = () => collectionLimits, initialView }) {
   let serial = 0;
   return async (event) => {
     const files = [...event.target.files];
@@ -37,12 +39,24 @@ export function createAigCollectionFileInput({ beginImport, finishImport, addGra
       retainedPreviousView: hasWorkspace() };
     let readFailureFile;
     try {
-      const inputs = await Promise.all(files.map(async (file) => {
-        try { return { name: file.name, text: await file.text() }; }
-        catch (error) { readFailureFile ??= file.name; throw error; }
-      }));
+      const view = initialView?.();
+      const available = capacity();
+      if (files.length > available.graphs) {
+        throw Object.assign(new Error(`AIG collection capacity exceeded. Space for ${available.graphs} more graph(s).`),
+          { code: "COLLECTION_LIMIT" });
+      }
+      const inputs = [];
+      let remaining = available.characters;
+      for (const file of files) {
+        if (!request.isCurrent()) return;
+        readFailureFile = file.name;
+        const text = await readAigSourceFile(file, request.signal, remaining);
+        inputs.push({ name: file.name, text });
+        remaining -= text.length;
+      }
+      readFailureFile = undefined;
       if (!request.isCurrent()) return;
-      return await addGraphs(inputs, request);
+      return await addGraphs(inputs, request, view);
     } catch (error) {
       if (!request.isCurrent() || error?.name === "AbortError") return;
       const fileName = readFailureFile ?? (files.length === 1 ? files[0].name : undefined);
@@ -54,16 +68,28 @@ export function createAigCollectionFileInput({ beginImport, finishImport, addGra
 }
 
 export function createAigSourceActions({ windowTarget, storage, collection, open, beginImport, diagnostics,
-  isActive, readSource, currentView, addGraphs, setStatus }) {
+  isActive, readSource, currentView, addGraphs, setStatus, showRecovery }) {
   return {
     async initialize(fallback) {
       try {
         const saved = startupParameters(windowTarget.location.search).size ? null : storage.load();
         if (saved) {
           const entry = collection.restore(saved);
-          const request = beginImport();
-          const restored = await open("aig", entry.source, { ...entry.view, source: entry.source, graphId: entry.id }, request);
-          if (restored || !request.isLatest()) return;
+          const unavailable = saved.unavailable || [];
+          if (unavailable.length) diagnostics.emit("warning", "persistence", "Some saved AIG graphs are unavailable", {
+            operation: "aig.workspace.load", code: "aig.workspace.partial", graphId: unavailable[0].id,
+            fileName: unavailable[0].name, unavailableCount: unavailable.length, retainedCount: saved.entries.length,
+            error: unavailable[0].error, recovery: "keep-validated-graphs"
+          });
+          if (entry) {
+            const request = beginImport();
+            const restored = await open("aig", entry.source, { ...entry.view, source: entry.source, graphId: entry.id }, request);
+            if (!request.isLatest()) return;
+            if (restored) { if (unavailable.length) showRecovery?.(unavailable, false); return; }
+          }
+          // Do not let the built-in example erase an otherwise healthy saved
+          // collection. Recovery is explicit, so a failed layout cannot loop.
+          if (showRecovery) { showRecovery(unavailable, saved.entries.length > 0, entry?.id); return; }
         }
       } catch (error) { diagnostics.failure(error, "persistence", "aig.workspace.load"); }
       await fallback();

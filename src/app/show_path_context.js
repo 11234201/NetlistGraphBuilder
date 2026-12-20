@@ -2,6 +2,9 @@ import { findSearchTargetNode } from "./searchLocatePolicy.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
 import { normalizeShowPath } from "../contracts/show_path.js";
 import { pathLookupFor } from "./show_path_lookup.js";
+import { aigPathLookupFor } from "./aig_path_lookup.js";
+import { aigEndpointKey } from "../domains/aig/path_endpoints.js";
+import { aigEmptyView } from "../domains/aig/empty_view.js";
 import { createCrossHierarchyEndpointPicker, crossHierarchyEndpointKey, readCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
 
 export function createSavedPathValidator(readOptions, readPathIndex, buildFullGraph) {
@@ -26,7 +29,8 @@ const displayCuts = new WeakMap();
 export function pathDisplayBoundaries(graph) {
   if (!displayCuts.has(graph)) displayCuts.set(graph, graph.nodes.filter((n) =>
     n.kind === "boundary" || n.kind === "focus-input" || n.kind === "focus-output").map((n) => ({
-      id: n.id, displayId: n.id, label: n.label, description: n.description || n.subtitle, reachable: true
+      id: n.id, displayId: n.id, label: n.label, description: n.description || n.subtitle, reachable: true,
+      ...(n.cutReason && { cutReason: n.cutReason })
     })));
   return displayCuts.get(graph);
 }
@@ -95,8 +99,14 @@ export function netlistPathContext({ document, design, session, side, graph, ful
 
 export function aigPathContext(ws, session, select, apply) {
   const model = ws.document.model.model;
+  const lookup = aigPathLookupFor(ws);
   const selected = session.selectedObjectRef?.localId;
   return { scope: ws.document.documentId, label: ws.document.model.name, query: session.showPath, ownsPathActivity: true,
+    lookup, exportBlocked: aigEmptyView(ws)?.message,
+    endpointId(key) {
+      if (ws.query.nodeById.has(key)) return key;
+      try { return JSON.parse(key)[0]; } catch { return null; }
+    },
     graph: ws.displayModel, path: ws.path, selectedKey: ws.query.nodeById.has(selected) ? selected : null,
     notes: [...(ws.outsideRoots.length ? ["Roots outside Show Path: " + ws.outsideRoots.join(", ")] : []),
       ...(ws.truncated ? ["Focused budget reached"] : [])],
@@ -105,11 +115,10 @@ export function aigPathContext(ws, session, select, apply) {
     get boundaries() { return pathDisplayBoundaries(ws.displayModel); },
     index: () => ws.feature.pathIndex(model), visible: (id) => ws.positionedNodes.has(id), locate: select,
     searchKey(result) {
-      const endpoints = ws.feature.pathIndex(model).endpoints;
-      const bindings = (result.bindings || []).map((r) => JSON.stringify([result.id, r.signalId || r.id,
-        r.name || r.label || r.id, Boolean(r.inverted), r.usage || result.kind]));
+      const bindings = (result.bindings || []).map(ref => aigEndpointKey(result, ref));
       if (bindings.length > 1) return null;
-      return endpoints.has(bindings[0]) ? bindings[0] : result.id;
+      if (bindings.length && lookup) return lookup({ kind: "resolve", names: bindings }).then(keys => keys[0]);
+      return bindings.length && ws.feature.pathIndex(model).endpoints.has(bindings[0]) ? bindings[0] : result.id;
     },
     apply
   };
