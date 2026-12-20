@@ -1,6 +1,6 @@
 import { createQuickInputController } from "../ui/quick_input_controller.js";
 import { createNetlistImportBatch, parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
-import { readAigLevelFile } from "./aig_level_input.js";
+import { readAigLevelFile, readAigSourceFile } from "./aig_level_input.js";
 import { createQuickInputElements } from "../ui/workbench_elements.js";
 
 import { bindRemoteWorkbench } from "./remote_workbench.js";
@@ -23,7 +23,9 @@ export function bindWorkbenchInput({ elements, document, windowTarget, importReq
         rootModuleName: view.rootModuleName, occurrencePath: view.occurrencePath };
     },
     revealFailures: actions.processLogController?.revealFailures,
-    windowTarget,importRequests,getInputPriority:imports.priority,getLevelTarget:imports.levelTarget,readLevelFile:readAigLevelFile,loadText,setStatus,logProcess});
+    windowTarget, importRequests, getInputPriority: imports.priority, getLevelTarget: imports.levelTarget,
+    readLevelFile: readAigLevelFile, readAigFile: readAigSourceFile, chooseAigDrop: domainWorkbench.graphs?.chooseDrop,
+    loadText, setStatus, logProcess });
   const navigation = createRemoteNavigation({
     domainWorkbench, search: actions.search, clearSearch, document, download: browserDownload
   });

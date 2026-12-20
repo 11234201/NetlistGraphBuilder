@@ -1,4 +1,5 @@
 import { runViewPipeline } from "./view_pipeline.js";
+import { runCooperativeTask } from "./cooperative_task.js";
 
 // A candidate document owns its jobs and artifacts before it becomes visible.
 // Failure/cancellation never discards the last usable workspace.
@@ -84,7 +85,8 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
           diagnostics.jobId = jobId;
           reportProgress({ phase: "layout", detail: "Layout" });
           if (signal.aborted) return null;
-          const stages = feature.createWorkspaceStages({ layout, reportScope: (summary) => Object.assign(diagnostics, summary) });
+          const stages = feature.createWorkspaceStages({ layout, execute: runCooperativeTask,
+            reportScope: (summary) => Object.assign(diagnostics, summary) });
           const pipeline = await runViewPipeline(stages,
             { document, session, signal, presentationPolicy: session.presentationPolicy });
           reportProgress({ phase: "index", detail: "Indexing" });

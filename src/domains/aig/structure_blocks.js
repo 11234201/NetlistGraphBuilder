@@ -7,18 +7,23 @@ export function findStructureBlocks(index, policy) {
   let rootsChecked = 0, cachedCount = 0;
   const inspect = (root, leaves) => {
     if (leaves.length > 3 || budget.exhausted) return;
-    const key = JSON.stringify([root.id, leaves]);
-    if (found.has(key)) return;
+    if (found.has(JSON.stringify([root.id, leaves]))) return leaves;
     const cone = collectCut(index, root.id, leaves, policy.blockNodes, budget);
     if (!cone) return;
-    const value = minimizeStructureFunction(evaluateCut(index, root.id, leaves, cone.nodeIds), leaves);
+    // One child cut can stop traversal before another child's leaf. Keep
+    // every physically reached boundary, even if the function ignores it.
+    const { boundaryIds } = cone;
+    const key = JSON.stringify([root.id, boundaryIds]);
+    if (found.has(key)) return boundaryIds;
+    const value = minimizeStructureFunction(evaluateCut(index, root.id, boundaryIds, cone.nodeIds), boundaryIds);
     const match = classifyStructureFunction(value.truth, value.inputs.length);
-    if (!match) return;
-    if (found.size >= policy.results) { budget.limit("result-limit"); return; }
+    if (!match) return boundaryIds;
+    if (found.size >= policy.results) { budget.limit("result-limit"); return boundaryIds; }
     found.set(key, { id: `block:${key}`, category: "block", rootId: root.id, kind: match.kind,
-      boundaryIds: leaves, inputIds: value.inputs, nodeIds: cone.nodeIds, edgeIds: cone.edgeIds,
+      boundaryIds, inputIds: value.inputs, nodeIds: cone.nodeIds, edgeIds: cone.edgeIds,
       truthTable: value.truth, outputInverted: match.outputInverted,
       pins: Object.fromEntries(Object.entries(match.roles).map(([role, slot]) => [role, { nodeId: value.inputs[slot], inverted: match.inversions[role] }])) });
+    return boundaryIds;
   };
   // Complete constant-size structural checks run before priority-cut truncation.
   for (const root of index.nodes) {
@@ -44,7 +49,10 @@ export function findStructureBlocks(index, policy) {
         const leaves = [...new Set([...left, ...right])].sort(compareStructureId);
         if (leaves.length > 3) continue;
         const key = JSON.stringify(leaves);
-        if (!candidates.has(key)) { candidates.set(key, leaves); inspect(root, leaves); }
+        if (!candidates.has(key)) {
+          const reached = inspect(root, leaves) || leaves;
+          candidates.set(reached === leaves ? key : JSON.stringify(reached), reached);
+        }
       }
       if (budget.exhausted) break;
     }

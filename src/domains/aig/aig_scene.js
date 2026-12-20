@@ -17,10 +17,16 @@ export function createAigScene(model, analysis, geometry, presentation = {}, sel
     visibility: neighbors.has(id) ? "visible" : "hidden" });
   const title = (text) => el("title", {}, [svgText(text)]);
   const tabStop = query.nodeById.has(selectedId) || query.edgeById.has(selectedId) ? selectedId : geometry.nodes[0]?.id;
+  // An alias-heavy driver can occur in thousands of edge descriptions.
+  // Resolve it once, lazily, without preparing off-screen batches.
+  const accessibleNames = new Map();
   function accessibleName(node) {
+    if (accessibleNames.has(node.id)) return accessibleNames.get(node.id);
     const ref = aigDefinitionRef(node);
     const name = ref?.id || node.label;
-    return node.kind + ": " + [name, ref?.inverted && "inverted", node.primaryNameMapping?.name, node.id].filter(Boolean).join(" · ");
+    const text = node.kind + ": " + [name, ref?.inverted && "inverted", node.primaryNameMapping?.name, node.id].filter(Boolean).join(" · ");
+    accessibleNames.set(node.id, text);
+    return text;
   }
   function nodePrimitive(positioned) {
     const node = query.nodeById.get(positioned.id);

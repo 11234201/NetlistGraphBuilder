@@ -38,7 +38,10 @@ test("structure panels escape source names, explain polarity, and expose partial
   const imported = importAigSource(readFileSync(new URL("../fixtures/aig/structure_analysis.blif", import.meta.url), "utf8"), { name: "test.blif" });
   const data = analyzeAigStructure(imported.model), query = createStructureQuery(data);
   const source = structuredClone(imported);
-  for (const node of source.model.nodes) node.label = `<img src=${node.id} onerror="bad()">`;
+  for (const node of source.model.nodes) {
+    node.label = `<img src=${node.id} onerror="bad()">`;
+    for (const ref of node.sourceRefs) ref.id = node.label;
+  }
   const workspace = { document: source, query: createAigQuery(source.model, source.analysis) };
   const selected = data.blocks.results.find((result) => result.kind === "mux");
   const inspector = renderAigStructureInspector(workspace, { query, selectedId: selected.id });

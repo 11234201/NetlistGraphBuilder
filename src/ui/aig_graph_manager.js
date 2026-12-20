@@ -1,5 +1,5 @@
 // Remain reachable even when no canvas could be committed at startup.
-export function createAigGraphManager({ document, read, choose, remove, retrySave }) {
+export function createAigGraphManager({ document, read, choose, remove, retrySave, saveFile }) {
   const get = id => document.getElementById(id);
   const dialog = get("aigGraphsDialog");
   const list = get("aigGraphsList");
@@ -13,11 +13,13 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
 
   function syncNotice() {
     const messages = [];
-    if (unsaved) messages.push("AIG graphs and Level files are available only in this tab. Refreshing may lose this workspace.");
-    if (recovering) messages.push("AIG restore did not finish. Retry, open in Search-first or choose another graph.");
+    if (unsaved) messages.push("No AIG graphs are saved. Download files in Graphs before refreshing, or remove graphs and retry.");
+    const mismatches = read().graphs.filter(row => row.levelIssue);
+    if (mismatches.length) messages.push("Unverified levels · " + mismatches.map(row => row.id).join(", ") + ". Review graphs to open without levels.");
+    if (recovering && !mismatches.length) messages.push("AIG restore did not finish. Retry, open in Search-first or choose another graph.");
     if (unavailable.length) messages.push("Unavailable saved graphs · " + unavailable.map(row => row.id).join(", "));
     retry.hidden = !unsaved;
-    review.hidden = !recovering && !unavailable.length;
+    review.hidden = !recovering && !unavailable.length && !mismatches.length && !unsaved;
     dismiss.hidden = recovering || !unavailable.length;
     notice.hidden = !messages.length;
     const label = messages.join(" ");
@@ -35,7 +37,10 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
   }
   function show() {
     const { graphs, limit, characters, characterLimit } = read();
-    get("aigGraphsSummary").textContent = `${graphs.length} / ${limit} graphs · ${characters.toLocaleString()} / ${characterLimit.toLocaleString()} characters including levels`;
+    const saved = unsaved ? "No graphs saved. Download files before refreshing." : recovering
+      ? "Choose a graph to recover." : graphs.some(graph => graph.levelIssue)
+        ? "Review unverified levels before opening the affected graphs." : "All graphs saved for refresh.";
+    get("aigGraphsSummary").textContent = `${graphs.length} / ${limit} graphs · ${characters.toLocaleString()} / ${characterLimit.toLocaleString()} characters including levels. ${saved}`;
     list.replaceChildren();
     for (const graph of graphs) {
       const row = document.createElement("li");
@@ -46,20 +51,38 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
       const detail = document.createElement("small");
       const mode = { "search-first": "Search-first", whole: "Whole", focused: "Focused" }[graph.viewMode] || "Whole";
       detail.textContent = [mode, graph.viewStyle === "standard" ? "Standard" : "Logic View",
-        graph.path && "Show Path", graph.levelFileName || "No levels"].filter(Boolean).join(" · ");
+        graph.path && "Show Path", graph.levelFileName || "No levels",
+        graph.characters.toLocaleString() + " characters", graph.levelIssue && "Unverified levels"].filter(Boolean).join(" · ");
       info.append(name, detail);
       row.append(info);
-      if (recovering || !graph.active) {
+      if (unsaved || graph.levelIssue) {
+        button(row, "Download AIG", () => saveFile(graph.id, false));
+        if (graph.levelFileName) button(row, "Download Level", () => saveFile(graph.id, true));
+      }
+      if (!graph.levelIssue && (recovering || !graph.active)) {
         button(row, recovering && graph.active ? "Retry" : "Open", () => {
           dialog.close();
           choose(graph.id, recovering, false);
         });
-      } else {
+      } else if (!graph.levelIssue) {
         row.setAttribute("aria-current", "true");
         row.append("Active");
       }
-      if (recovering || failed.has(graph.id)) {
+      if (!graph.levelIssue && (recovering || failed.has(graph.id))) {
         button(row, "Search-first", () => { dialog.close(); choose(graph.id, true, true); });
+      }
+      if (graph.levelIssue || (graph.levelFileName && failed.has(graph.id))) {
+        const open = button(row, "Open without levels", () => {
+          open.hidden = true;
+          const confirm = button(row, "Discard levels and open in Search-first", () => {
+            dialog.close();
+            choose(graph.id, true, true, true);
+          });
+          const cancel = button(row, "Keep levels", () => {
+            confirm.remove(); cancel.remove(); open.hidden = false; open.focus();
+          });
+          cancel.focus();
+        });
       }
       if (!recovering && graphs.length > 1) {
         const start = button(row, "Remove", () => {
@@ -88,6 +111,34 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
   dismiss.addEventListener("click", () => { unavailable = []; syncNotice(); });
   dialog.querySelector("header button").addEventListener("click", () => dialog.close());
   return {
+    chooseDrop(count, signal, netlists = 0) {
+      const { graphs, limit } = read();
+      if (!graphs.length || (!unsaved && graphs.length === 1 && count + netlists === 1)) return "replace";
+      if (signal.aborted) return "cancel";
+      const prompt = get("aigDropDialog");
+      const available = limit - graphs.length;
+      const append = prompt.querySelector('[value="append"]');
+      append.disabled = netlists > 0 || available === 0;
+      append.hidden = netlists > 0;
+      get("aigDropTitle").textContent = netlists ? "Replace the AIG collection?" : "Add or replace AIG graphs?";
+      get("aigDropDescription").textContent = [
+        `Dropping ${count} AIG graph(s) and ${netlists} netlist(s). ${graphs.length} of ${limit} slots are occupied.`,
+        unsaved && "Your current graphs are only in memory.",
+        !netlists && (available === 0 ? "Remove a graph before appending." : count > available && `Only ${available} graph(s) can be appended.`),
+        netlists ? "Opening any design in this batch closes the current graphs and their Level files. Drop AIG files separately to append them."
+          : "Append keeps the current graphs. Replace closes them and their Level files when the first new graph opens."
+      ].filter(Boolean).join(" ");
+      prompt.returnValue = "cancel";
+      prompt.showModal();
+      return new Promise(resolve => {
+        const abort = () => prompt.close("cancel");
+        signal.addEventListener("abort", abort, { once: true });
+        prompt.addEventListener("close", () => {
+          signal.removeEventListener("abort", abort);
+          resolve(signal.aborted ? "cancel" : prompt.returnValue);
+        }, { once: true });
+      });
+    },
     refresh(graphs) {
       if (dialog.open) dialog.close();
       for (const id of failed) if (!graphs.some(graph => graph.id === id && !graph.active)) failed.delete(id);

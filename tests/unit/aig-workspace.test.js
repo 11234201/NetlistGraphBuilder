@@ -11,9 +11,29 @@ import { normalizeAigPresentation, aigNodeStyle } from "../../src/domains/aig/ai
 import { createAigScene } from "../../src/domains/aig/aig_scene.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { encodeDomainWorkspace, decodeDomainWorkspace } from "../../src/persistence/domain_workspace_storage.js";
+import { adoptWorkerSnapshot, immutableSnapshot, isImmutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 
 const fixture = (name) => readFileSync(new URL(`../fixtures/aig/${name}`, import.meta.url), "utf8");
 const viz = await instance();
+test("AIG snapshot reuse covers shared descendants only after a complete adoption", async () => {
+  const leaf = { id: "n1" };
+  const root = { model: { references: [leaf], index: new Map([["n1", leaf]]), links: new Set([leaf]) } };
+  leaf.owner = root;
+  const broken = { invalid: { value: new Date() }, nested: { entry: {} } };
+  broken.nested.entry.owner = broken;
+  await assert.rejects(adoptWorkerSnapshot(broken, { reuseDescendants: true }), /Unsupported Worker snapshot/);
+  assert.ok(Object.isFrozen(broken.nested.entry));
+  assert.equal(isImmutableSnapshot(broken.nested.entry), false);
+  await adoptWorkerSnapshot(root, { reuseDescendants: true });
+  const copy = immutableSnapshot({ leaf, index: root.model.index, links: root.model.links });
+  assert.equal(copy.leaf, leaf);
+  assert.equal(copy.index.get("n1"), leaf);
+  assert.equal(copy.leaf.owner, root);
+  assert.ok(copy.links.has(leaf));
+  assert.throws(() => copy.links.clear(), /read-only/);
+  assert.throws(() => copy.index.set("n1", {}), /read-only/);
+});
+
 function setup(onCommit = () => {}) {
   const services = createWorkspaceServices();
   let calls = 0;
@@ -44,6 +64,27 @@ test("paired real parsers, WASM, Scene and ArtifactStore preserve topology with 
   assert.ok(env.workspaceArtifacts.list().every((artifact) => typeof artifact.value.scene.readNodes === "function"));
   assert.equal(env.documents.list().length, 1);
   assert.equal(env.viewSessions.list().length, 1);
+});
+
+test("AIG relayout reuses protected document indexes and shares only source records with a small view", async () => {
+  const { useCase } = setup();
+  const input = { text: fixture("shared_cone.blif"), name: "shared.blif" };
+  const first = await useCase.open("aig", input, { focus: { viewMode:"search-first" } });
+  const focused = await useCase.relayout({ focus: { focusedRootNodeIds: ["n1"], fanoutDepth: 1 } });
+  assert.equal(focused.query, first.query);
+  assert.equal(focused.searchIndex, first.searchIndex);
+  assert.notEqual(focused.displayQuery, first.displayQuery);
+  assert.equal(focused.query.nodeById.get("n1"), focused.displayQuery.nodeById.get("n1"));
+  assert.equal(focused.displayAnalysis.fanout, first.document.model.analysis.fanout);
+  assert.throws(() => focused.query.nodeById.clear(), /read-only/);
+  assert.throws(() => focused.query.criticalNodes.add("extra"), /read-only/);
+  assert.throws(() => { focused.query.getObject("n1").level = 123; }, TypeError);
+  assert.ok(focused.scene.readNodes(0, 1).length);
+  const whole = await useCase.relayout({ presentationPolicy: { viewStyle: "standard" } });
+  assert.equal(whole.displayQuery, first.query);
+  const next = await useCase.open("aig", input);
+  assert.notEqual(next.query, first.query);
+  assert.notEqual(next.searchIndex, first.searchIndex);
 });
 
 test("analysis presentation and selection leave geometry, model and layout calls unchanged", async () => {

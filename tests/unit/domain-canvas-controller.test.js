@@ -41,6 +41,23 @@ function withCanvas(run) {
   }
 }
 
+test("keyboard movement coalesces, checkpoints the last slot and cannot paint into a replacement", () => withCanvas(f => {
+  const bounds = i => ({ x: i * 10, y: 10, width: 15, height: 20 });
+  for (let i = 0; i < 15; i++) f.controller.keyboardFocus(bounds(i), assert.fail);
+  assert.equal(f.read().painted, "");
+  f.flush();
+  assert.equal(f.saves.length, 0);
+  const last = f.controller.viewport();
+  assert.equal(f.read().painted, formatViewportTransform(last));
+  f.controller.finishKeyboard();
+  assert.deepEqual(f.saves.map(row => row.viewport), [last]);
+  f.controller.keyboardFocus(bounds(1), assert.fail);
+  f.controller.fit();
+  f.flush();
+  assert.deepEqual(f.controller.viewport(), { x:0, y:0, scale:1 });
+  assert.equal(f.saves.length, 2);
+}));
+
 test("explicit Fit, Focus and external viewports supersede queued domain wheel work", () => {
   for (const action of ["fit", "focus", "apply"]) withCanvas((fixture) => {
     fixture.wheel();

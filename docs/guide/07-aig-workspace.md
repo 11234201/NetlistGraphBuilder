@@ -21,12 +21,16 @@
   - 每张图各自独立保存其 **Level 附件、视图模式、Focused roots、选中对象与视口**。
   - 文件追加时会记住此次的 `Open AIG in Search-first` 选项。切换图时，每张图有独立的后退和前进记录。刷新恢复最后保存的画面，历史只在当前页面内保留。
   - 点击 `Graphs` 可核对每个 `gN` 编号、文件名、画法、路径、Level 与剩余容量。选择 `Remove → Confirm removal` 可关闭一张图，其他图的编号不变。保留最后一张图。
+  - 当前有多张图、尚未保存，或向已有集合拖入多份设计时，先选择 `Append graphs` 追加、`Replace collection` 替换或 `Cancel` 取消。含 Verilog 网表的批次只能替换或取消。想保留当前集合时，请单独拖入 AIG 和配套的 Level。拖放按文件报告结果，部分失败时已成功打开的文件仍然有效。需要整批一起成功时用 `Add AIG file(s)…`。
 - **取消导入**：导入或布局进行期间可点击 `File → AIG + Level → Cancel AIG import` 安全中止并保留原视图。
 - **不支持的格式**　遇到 AIGER（包括 `.aig` 和 `.aag`）时，请先转换为支持的 DOT 或 BLIF。此类输入会被拒绝，已有 Timing 保持不变。
 
 ### 刷新前与恢复失败时
 
-出现只在本页可用的警告时，请保留原文件和 Level。可在 `Graphs` 中移除不需要的图，或在浏览器允许存储后重试保存。警告消失前刷新可能丢失工作。
+看到 `No AIG graphs are saved` 时请先别刷新。存储空间不足时，旧集合存档会清除，当前图仍在本页内存中。打开 `Graphs`，逐图用 `Download AIG`、`Download Level` 保存原文件。这两项下载不含选区、镜头或历史。移除不需要的图或释放空间后，点 `Retry save` 重试保存。
+
+看到 `Unverified levels` 时，先在 `Graphs` 核对图号，下载仍可读取的文件。点击 `Open without levels` 后，可用 `Keep levels` 取消，或用 `Discard levels and open in Search-first` 明确舍弃该图的附件。成功打开后可再导入正确的 Level。
+
 恢复中遇到布局失败，可重试、先以 `Search-first` 打开，或换另一张图。个别来源记录缺失时，可继续使用完好的图。请按缺失的编号重新导入相应原文件。
 
 ### 在布局前筛选大型 AIG（Search-first）
@@ -74,6 +78,7 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
   - 有 BLIF 名称映射时可打开 `Names`。使用独立注释行 `# <BLIF信号ID> <设计名称>` 定义映射，保留层次分隔符和方括号。画布与导出 SVG 显示原始信号名。顶部 `Search` 与 `Names` 可按设计名、原始 ID 或画布节点 ID 检索。同名或一对多映射在 `Names` 中逐条列出，冲突和未声明信号汇总在 `Log` 中。
   - 两个列表都可连续滚动。点 `Show selection` 找回选中对象或当前映射，核对行号后可用 `Go to` 再次定位。
   - 点击映射行后，Inspector 会标明该行的源信号、映射名、用途和极性。同一节点可有多个别名，点另一行即可切换核对。
+  - 打开 `examples/aig_mapped_names.blif`，在 `Objects` 选 AND，搜索 `demo/neither`，点击 `n3 → n5`。Inspector 应显示 `Driver`、正相。此时用 `Add as end` 加入路径，再从报告定位回来，仍应看到同一条映射。另一个反相名称 `demo/either` 也指向 n5。
 - **`Inspector` 三页签**：
   - 选中节点后，在 `Connections` 中选 `All` 会先列输入边，再列输出边。用 `Fanin` 或 `Fanout` 限定方向，再按端点名、ID 或输入槽筛选。点节点名选中相邻节点，点 `Slot` 选中对应的边。即使两条边的端点相同，也可按输入槽和极性区分。
   - `Analysis`：逻辑深度/拓扑层级、Reported AT/RT/Slack、扇出引用统计，以及当前对象的相关逻辑块/重收敛列表。
@@ -81,7 +86,11 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
 
 选中有唯一原始定义的节点，点 Inspector 标题旁的复制按钮会得到完整定义名。填写 CI 表时请先确认选中的是 PI。边、常量和没有唯一原始定义的辅助节点复制内部 ID。脚本可在 `inspect copy` 的 JSON 对象中指定 `"field":"definition"`，没有定义时返回 `FIELD_NOT_FOUND`。要读取来源列表中的某一行，使用 `"field":"source","index":0` 等从零开始的索引。
 
-画布在 Tab 顺序中只占一站。按 ↑ 沿信号向下游、↓ 向上游，经过边时用 ← / → 轮换槽位或分支。按 Enter 或空格选中，按 F 定位选区，再按 Tab 离开画布。
+画布在 Tab 顺序中只占一站。按 ↑ 沿信号向下游、↓ 向上游，经过边时用 ← / → 轮换槽位或分支。青绿色标出键盘焦点，紫色标出已选对象。按 Enter 或空格选中焦点对象，按 F 定位已选对象，按 Tab 离开画布。连续移动时镜头跟随焦点，停稳后保存。
+
+若连接两端都缩写为相同的数字，`Connections` 会显示完整来源、类型与节点 ID。查出处时，DOT 输出端口和输入它的边分别定位到声明与连线，BLIF 续行按信号所在的物理行列定位。结构公式使用完整定义名，纯数字信号加引号，内部编号与同名源信号分开标明。
+
+脚本可用 `aig objects --compact` 或 `search find demo/neither --compact` 获取精简结果。按 `--page-number` 从第 1 页开始读取。要核对某个节点的全部来源，用 `inspect connections n5 --group sources --page-number 1`，将 `sources` 换成 `mappings` 查看映射。用 `search open` 激活命中项可保留相位，直接用 `selection set n5` 则采用节点默认映射。
 
 ---
 

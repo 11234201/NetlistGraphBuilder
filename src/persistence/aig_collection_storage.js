@@ -4,6 +4,7 @@ import { AIG_NORMALIZATION_VERSION } from "../contracts/aig_identity.js";
 
 const manifestKey = "ngb.aig-collection.v1";
 const sourcePrefix = "ngb.aig-source.";
+const levelVersion = 1;
 export const collectionLimits = Object.freeze({ graphs: 64, characters: 32 * 1024 * 1024 });
 
 export function aigSourceCharacters(source) {
@@ -15,6 +16,14 @@ export function aigSourceCharacters(source) {
 export function createAigCollectionStorage(readStorage) {
   const legacy = createDomainWorkspaceStorage(readStorage);
   const written = new Map();
+  const levelIdentities = new WeakMap();
+  function levelRecord(source) {
+    const file = source.levelFile;
+    if (!file) return null;
+    if (!levelIdentities.has(file)) levelIdentities.set(file,
+      { version: levelVersion, ...createSourceIdentity(file.name, file.text) });
+    return levelIdentities.get(file);
+  }
   let failedSources;
   function discard() {
     const storage = readStorage();
@@ -28,11 +37,12 @@ export function createAigCollectionStorage(readStorage) {
     legacy.clear();
     discard();
   }
-  function save(entries, activeId, { retry = false, serial } = {}) {
+  function save(entries, activeId, { retry = false, serial, onFailure } = {}) {
     // Keep recording in-memory views, but do not serialize megabytes again on
     // every selection after quota denial. A changed source set may now fit.
     if (!retry && failedSources?.length === entries.length &&
         entries.every(({ source }, index) => source === failedSources[index])) return false;
+    let stage = "storage", failedRecordId;
     try {
       const storage = readStorage();
       // Migrate old singleton archives once. Every view, including a single
@@ -42,22 +52,30 @@ export function createAigCollectionStorage(readStorage) {
         if (storage.getItem(manifestKey)) discard();
       }
       const live = new Set(entries.map((entry) => entry.id));
+      stage = "remove";
       for (const id of written.keys()) if (!live.has(id)) {
+        failedRecordId = id;
         storage.removeItem(sourcePrefix + id);
         written.delete(id);
       }
-      const records = entries.map(({ id, source, view, identity }) => {
+      const records = entries.map(({ id, source, view, identity, levelIssue }) => {
+        stage = "source";
+        failedRecordId = id;
         if (written.get(id) !== source) {
           storage.setItem(sourcePrefix + id, JSON.stringify(source));
           written.set(id, source);
         }
         return { id, identity: identity || createSourceIdentity(source.name, source.text),
+          levelIdentity: levelIssue ? levelIssue.expected : levelRecord(source),
           view: { normalizationVersion: AIG_NORMALIZATION_VERSION, ...view } };
       });
+      stage = "manifest";
+      failedRecordId = undefined;
       storage.setItem(manifestKey, JSON.stringify({ version: 3, activeId, records, serial }));
       failedSources = null;
       return true;
     } catch (error) {
+      try { onFailure?.({ stage, failedRecordId, activeGraphId: activeId }); } catch { /* Preserve the storage error. */ }
       try { clear(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Collection persistence failed", { cause: error }); }
       finally { failedSources = entries.map(entry => entry.source); }
       throw error;
@@ -91,17 +109,31 @@ export function createAigCollectionStorage(readStorage) {
     if (!ids.has(manifest.activeId)) throw new Error("Invalid active graph in collection");
     const entries = [], unavailable = [];
     let characters = 0;
-    for (const { id, view, identity } of manifest.records) {
+    for (const { id, view, identity, levelIdentity } of manifest.records) {
       try {
         const source = JSON.parse(storage.getItem(sourcePrefix + id));
         if (typeof source?.text !== "string" || typeof source.name !== "string" ||
             createSourceIdentity(source.name, source.text).fingerprint !== identity?.fingerprint)
           throw new Error("AIG collection source missing or mismatched: " + id);
+        // Older v3 records had no Level identity. Migrate those after their
+        // normal import. Newer records explicitly distinguish no attachment.
+        let levelIssue;
+        if (source.levelFile != null && (typeof source.levelFile.name !== "string" || typeof source.levelFile.text !== "string") ||
+            source.levelFile === null) {
+          delete source.levelFile;
+          levelIssue = { expected: { version: 0 } };
+        } else if (levelIdentity !== undefined) {
+          const actual = levelRecord(source);
+          if (actual ? levelIdentity?.version !== levelVersion || actual.name !== levelIdentity.name ||
+            actual.size !== levelIdentity.size || actual.fingerprint !== levelIdentity.fingerprint : levelIdentity !== null) {
+            levelIssue = { expected: levelIdentity };
+          }
+        }
         const size = aigSourceCharacters(source);
         if (size + characters > collectionLimits.characters) throw new Error("Archived AIG sources exceed the collection limit");
         const normalizationVersion = view?.normalizationVersion ?? 1;
         if (![1, AIG_NORMALIZATION_VERSION].includes(normalizationVersion)) throw new Error("Unsupported AIG identity version: " + id);
-        entries.push({ id, source, view: { ...view, normalizationVersion }, identity });
+        entries.push({ id, source, view: { ...view, normalizationVersion }, identity, ...(levelIssue && { levelIssue }) });
         characters += size;
       } catch (error) {
         unavailable.push({ id, name: typeof identity?.name === "string" ? identity.name.slice(-160) : "", error });

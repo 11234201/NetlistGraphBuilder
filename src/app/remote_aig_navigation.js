@@ -1,7 +1,7 @@
 import { checkScope, invalid, number, pageRows, reference } from "./remote_object_queries.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { parseFocusDepths } from "../contracts/remote_navigation.js";
-import { aigDefinitionRef } from "../contracts/aig_identity.js";
+import { aigBindingFor, aigDefinitionRef, matchesAigRoot } from "../contracts/aig_identity.js";
 
 export function createRemoteAigNavigation(domain) {
   function resolve(key,view) {
@@ -24,7 +24,8 @@ export function createRemoteAigNavigation(domain) {
   }
   function record(object,view) {
     return object && {id:object.id,kind:object.kind || "edge",name:object.label || object.id,
-      documentId:view.documentId,sourceRevision:view.sourceRevision,graphId:view.graphId};
+      documentId:view.documentId,sourceRevision:view.sourceRevision,graphId:view.graphId,
+      ...(view.mapping?.nodeId === object.id && view.selectedId === object.id && {binding:view.mapping})};
   }
   const dispatch = (name,...args) => domain.routeCommand(name,() => {},args);
   return async (job,view) => {
@@ -46,7 +47,10 @@ export function createRemoteAigNavigation(domain) {
     if (group === "selection" || name === "search open") {
       if (action === "set" || name === "search open") {
         const object = resolve(args[0],view);
-        const current = await confirmed(nav.select(object.id,name === "search open"));
+        const search = name === "search open";
+        const binding = search && job.binding ? aigBindingFor(object, job.binding) : null;
+        if (search && job.binding && !binding) throw invalid("STALE_REFERENCE","Search binding is no longer available");
+        const current = await confirmed(nav.select(object.id,search,binding));
         if (current.selectedId !== object.id) throw invalid("OBJECT_NOT_VISIBLE","Object is outside the active view");
       } else if (action === "clear") nav.select(null,false);
       else if (action === "zoom") {
@@ -83,8 +87,8 @@ export function createRemoteAigNavigation(domain) {
         const after = fresh().focusedRootNodeIds;
         if (ids.some(id => after.includes(id) === (action === "remove"))) throw invalid("FOCUS_REJECTED","Focused roots could not be applied");
       }
-      const state = fresh(), filter = (opts.filter || "").toLocaleLowerCase();
-      return {roots:state.focusedRootNodeIds.filter(id => id.toLocaleLowerCase().includes(filter)),active:state.activeFocusedRootNodeId,
+      const state = fresh();
+      return {roots:state.focusedRootNodeIds.filter(id => matchesAigRoot(nav.object(id), opts.filter)),active:state.activeFocusedRootNodeId,
         mode:state.viewMode,fanin:state.faninDepth,fanout:state.fanoutDepth};
     }
     if (group === "viewport") return runViewportCommand(job,view.viewport,view.mount,
@@ -120,6 +124,12 @@ export function createRemoteAigNavigation(domain) {
       return value;
     }
     if (action === "tooltip") return {object:info,text:view.mount.querySelector(`[data-domain-object="${CSS.escape(item.id)}"] title`)?.textContent || item.description || info.name};
+    if (action === "connections" && ["sources","mappings"].includes(opts.group)) {
+      const rows = opts.group === "sources" ? item.sourceRefs : item.nameMappings;
+      const page = pageRows(rows || [],opts["page-number"]);
+      if (page.page > 1 && !page.items.length) throw invalid("PAGE_OUT_OF_RANGE","Source page is out of range");
+      return {...page,object:info,group:opts.group};
+    }
     const edges = nav.connections(item.id);
     if (action === "connections") {
       const groups = {incoming:edges.incoming,outgoing:edges.outgoing,connections:[...edges.incoming,...edges.outgoing]};

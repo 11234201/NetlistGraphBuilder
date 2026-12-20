@@ -50,7 +50,7 @@ export function bindAigCanvasFocus(mount, readWorkspace, center, onFailure) {
       // An image role can hide the interactive children from assistive technology.
       const svg = mount.querySelector("svg");
       svg?.setAttribute("role", "group");
-      svg?.setAttribute("aria-description", "Use Up and Down to follow connections, Left and Right to change slots, and Tab to leave.");
+      svg?.setAttribute("aria-description", "Use Up and Down to follow connections, Left and Right to change slots, and Tab to leave. Teal marks keyboard focus. Enter or Space selects it in purple. F locates the selection.");
       current = mount.querySelector('[data-domain-object][tabindex="0"]');
       origin = undefined;
     },

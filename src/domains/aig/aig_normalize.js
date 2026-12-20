@@ -1,5 +1,6 @@
 import { AIG_IMPORT_LIMITS, requireAig } from "./aig_diagnostics.js";
 import { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
+import { createAigTreeSymmetry } from "./aig_symmetry.js";
 export { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
 
 // Forward structure, output-use context and bounded partition refinement label
@@ -20,8 +21,12 @@ export function normalizeAig(raw, options = {}) {
     // A simplified constant or literal still has to validate all input names
     // and combinational dependencies declared by its source table.
     const dependencies = node.declaredInputs || node.fanins.map((edge) => edge.source);
-    for (const dependency of dependencies) {
-      requireAig(bySource.has(dependency), `Undefined signal '${dependency}' used by '${node.generatedFor || node.id}'`, context, node, "aig.undefined-input");
+    for (const [slot, dependency] of dependencies.entries()) {
+      if (!bySource.has(dependency)) {
+        const { line, column } = node.inputPositions?.[slot] || node.fanins[slot] || node;
+        requireAig(false, `Undefined signal '${dependency}' used by '${node.generatedFor || node.id}'`,
+          context, { ...node, line, column }, "aig.undefined-input");
+      }
       users.get(dependency).push(node.id);
     }
     pending.set(node.id, dependencies.length);
@@ -82,7 +87,9 @@ export function normalizeAig(raw, options = {}) {
     requireAig(signal, `Undefined output signal '${output.source}'`, context, output);
     const result = vertex({ kind: "po", label: output.label, level: signal.vertex.level });
     result.sourceRefs.push({ id: output.id, label: output.label, line: output.line, column: output.column, inverted: false });
-    connect(signal.vertex, result, Boolean(signal.inverted !== output.inverted), { id: output.source, targetId: output.id, slot: 0, sourceInverted: output.inverted, line: output.line, column: output.column });
+    const { line, column } = output.inputPosition || output;
+    connect(signal.vertex, result, Boolean(signal.inverted !== output.inverted), { id: output.source, targetId: output.id,
+      slot: 0, sourceInverted: output.inverted, line, column });
   }
   const active = vertices.filter((node) => node !== constant || node.outgoing.length > 0);
   for (const node of active) node.sourceRefs = sortRefs(node.sourceRefs);
@@ -123,8 +130,8 @@ function canonicalOrder(active, context, stableSourceTies) {
   }
   let work = 0;
   const cost = active.length + active.reduce((sum, node) => sum + node.incoming.length, 0);
-  const consume = () => {
-    work += cost;
+  const consume = (amount = cost) => {
+    work += amount;
     requireAig(work <= AIG_IMPORT_LIMITS.normalizationWork, "AIG canonical identity work budget exceeded; use a smaller graph", context);
   };
   const compress = (keys) => {
@@ -151,6 +158,7 @@ function canonicalOrder(active, context, stableSourceTies) {
   }
   const stack = [initial];
   let best = null;
+  let symmetry, pruned = false;
   while (stack.length) {
     const colors = refine(stack.pop());
     const cells = new Map();
@@ -163,7 +171,12 @@ function canonicalOrder(active, context, stableSourceTies) {
     if (cell) {
       let unique = 0;
       for (const color of colors.values()) unique = Math.max(unique, color + 1);
-      for (const node of cell) {
+      // Legacy v1 must still reproduce the exact previous representative.
+      // Only prune proven automorphisms, never a mere color/signature tie.
+      if (sourceKeys && symmetry === undefined) symmetry = createAigTreeSymmetry(topological, sourceKeys, consume);
+      const choices = symmetry ? symmetry.representatives(cell, colors) : cell;
+      if (choices.length < cell.length) pruned = true;
+      for (const node of choices) {
         consume();
         const branch = new Map(colors);
         branch.set(node.index, unique);
@@ -174,8 +187,10 @@ function canonicalOrder(active, context, stableSourceTies) {
     const order = [...active].sort((first, second) => kindOrder(first) - kindOrder(second) || first.level - second.level || (first.kind === "pi" || first.kind === "po" ? compare(first.label, second.label) : colors.get(first.index) - colors.get(second.index)) || compare(first.sourceRefs[0]?.id || "", second.sourceRefs[0]?.id || ""));
     const positions = new Map(order.map((node, index) => [node.index, index]));
     const code = JSON.stringify(order.map((node) => [node.kind, node.label || "", node.incoming.map((edge) => [positions.get(edge.source), edge.inverted]).sort(tupleCompare)]));
-    if (!best || code < best.code || sourceKeys && code === best.code && compareSourceOrders(order, best.order, sourceKeys) < 0)
-      best = { code, order };
+    if (best && code > best.code) continue;
+    const candidate = pruned ? symmetry.minimumOrder(order) : order;
+    if (!best || code < best.code || sourceKeys && compareSourceOrders(candidate, best.order, sourceKeys) < 0)
+      best = { code, order: candidate };
   }
   return best.order;
 }

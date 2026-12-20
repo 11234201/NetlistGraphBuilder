@@ -53,6 +53,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
       const workspace = readWorkspace();
       return workspace ? { compareActive: false, moduleLabel: workspace.document.model.name, documentId:workspace.document.documentId, sourceRevision:workspace.document.sourceRevision, graphId:collection.active(),
       sessionId: workspace.sessionId, unitId: session().unitId, wholeNodeCount: workspace.query?.nodeById?.size ?? 0,
+      focusedRootPreview: focused?.rootPreview,
       sourceLabel: workspace.document.source.name, viewMode: session().viewMode, pathEnabled: Boolean(workspace.path), providerLabel: "Graphviz" } : {};
     },
     routeCommand(name, action, args) {
@@ -82,7 +83,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
           const cancel = () => request?.cancel();
           signal.addEventListener("abort", cancel, { once: true });
           return result.finally(() => signal.removeEventListener("abort", cancel));
-        }),
+        }, focused.selectedMapping?.()),
         handleWheel: canvas.wheel, handlePointerDown: canvas.pointerDown, fitToView: canvas.fit,
         focusSelectedCell: focusSelection, activateSearchResult: result => select(result.id, true, { mapping: result.bindings?.[0] }),
         persistSession: persist,

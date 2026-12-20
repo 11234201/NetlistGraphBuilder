@@ -54,8 +54,8 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     const active = document.activeElement;
     const restore = host.contains(active) ? captureFocus(host, active) : null;
     listViews?.detach(host);
-    host.innerHTML = markup;
     if (host === inspectorHost) host.scrollTop = 0;
+    host.innerHTML = markup;
     const positioned = listViews?.attach(host, lists, target);
     restore?.();
     return positioned;
@@ -86,7 +86,7 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
     else if (!lastTarget.resultId && target.resultId) objectScroll = inspectorHost.scrollTop;
     const top = sameTarget ? inspectorHost.scrollTop : target.resultId ? 0 : objectScroll;
     const positioned = inspector !== undefined && replace(inspectorHost, inspector, inspectorLists, target);
-    if (!positioned) inspectorHost.scrollTop = top;
+    if (!positioned && top) inspectorHost.scrollTop = top;
     if (relatedOrigin && lastTarget?.resultId && !target.resultId) {
       listViews?.position(relatedOrigin.list, { key: relatedOrigin.key, focus: true });
       relatedOrigin = null;

@@ -1,4 +1,4 @@
-import { aigDefinitionRef, aigMatchLabel, aigMatchRank, aigSignalText } from "../../contracts/aig_identity.js";
+import { aigBindingFor, aigDefinitionRef, aigMatchLabel, aigMatchRank, aigSignalText } from "../../contracts/aig_identity.js";
 
 const queryCache = new WeakMap();
 
@@ -18,14 +18,12 @@ export function createAigQuery(model, analysis) {
     objectFilter: createAigObjectFilter,
     getObject(id) { return nodeById.get(id) || edgeById.get(id) || null; },
     mappingIndex(id, binding) {
-      if (!id || binding && binding.nodeId !== id) return -1;
+      if (!id || binding && binding.signalId === undefined) return -1;
       const node = nodeById.get(id);
       if (!node?.nameMappings?.length) return -1;
       // A restored row is a hint. Require the same evidence in this document,
       // including the signal's use (driver or PO) and its polarity.
-      const row = binding ? node.nameMappings.find(item => item.signalId === binding.signalId &&
-        item.name === binding.name && item.usage === binding.usage && item.inverted === binding.inverted &&
-        item.conflict === binding.conflict && item.line === binding.line)
+      const row = binding ? aigBindingFor(node, binding)
         : node.primaryNameMapping || (node.nameMappings.length === 1 ? node.nameMappings[0] : null);
       if (!row) return -1;
       if (!mappingPositions) {
@@ -158,12 +156,16 @@ function describeHit(entry, term, words, rank) {
 function hitBindings(entry, term, words) {
   const mappings = entry.nameMappings || [];
   const exact = (text) => typeof text === "string" && text.toLowerCase() === term;
-  const matches = mappings.filter((row) => exact(row.signalId) || exact(row.name));
-  const sources = entry.sourceRefs.filter((ref) => exact(ref.id) || exact(ref.label));
+  // The binding selected by Enter must explain the node's winning field.
+  // A different alias may have mapped its name to the exact source ID.
+  const matches = mappings.filter(row => exact(row.signalId));
+  const sources = entry.sourceRefs.filter(ref => exact(ref.id));
   if (sources.length) {
     const mappedIds = new Set(matches.map((row) => row.signalId));
     for (const ref of sources) if (!mappedIds.has(ref.id)) matches.push(ref);
   }
+  for (const row of mappings) if (!exact(row.signalId) && exact(row.name)) matches.push(row);
+  for (const ref of entry.sourceRefs) if (!exact(ref.id) && exact(ref.label)) matches.push(ref);
   if (matches.length) return matches;
   if (exact(entry.id) || exact(entry.label)) return entry.primaryNameMapping ? [entry.primaryNameMapping] : [];
   const ref = partialBinding(entry, words);

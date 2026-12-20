@@ -33,9 +33,10 @@ export function projectAigDot(model, presentation = {}) {
     ranks.get(rank).push(quote(node.id));
   }
   for (const [rank, ids] of ranks) lines.push(`{ rank=${rank === "output" ? "max" : rank === "0" ? "min" : "same"}; ${ids.join("; ")}; }`);
-  if (model.hasInputLevelOffsets) {
+  if (model.hasInputLevelOffsets || model.focused) {
     // rank=same groups only constrain peers. Connect one representative of
-    // each occupied level so independent branches respect their PI offsets.
+    // each occupied level when PI offsets or view cuts break the dependency
+    // chain between ranks. Show Path uses the same clipped display model.
     const occupied = [...ranks.keys()].filter(rank => rank !== "output").sort((a, b) => Number(a) - Number(b));
     for (let i = 1; i < occupied.length; i++) {
       lines.push(`${ranks.get(occupied[i - 1])[0]} -> ${ranks.get(occupied[i])[0]} [style=invis];`);

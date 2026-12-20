@@ -1,7 +1,8 @@
 import { analysisRange, panelPage } from "./analysis_display.js";
 import { escapeAttr, escapeHtml } from "./html.js";
 
-export const AIG_PANEL_PAGE_SIZE = 100;
+import { AIG_PANEL_PAGE_SIZE } from "./aig_navigator_rows.js";
+export { AIG_PANEL_PAGE_SIZE };
 
 // Keep the full row reader separate from the panel template. Standalone HTML
 // consumers can still request a bounded slice without mounting a controller.
@@ -63,7 +64,7 @@ export function createAigPanelDisplay(commit) {
     const withLists = (panel, lists) => ({ ...panel, ...options, lists, structure: { ...options.structure, lists } });
     const list = project(navigator, [workspace, nav.tab, ...navigatorInputs(nav, options)],
       lists => presenter.navigator(workspace, withLists(nav, lists)));
-    const detail = project(inspector, [workspace, objectId, resultId, options.mappingIndex, ...inspectorInputs(details, options)],
+    const detail = project(inspector, [workspace, objectId, resultId, options.mappingIndex, details.mapping?.id, ...inspectorInputs(details, options)],
       lists => presenter.inspector(workspace, withLists(details, lists)));
     commit({
       navigator: changed(list, navigator) ? list.markup.html : undefined,

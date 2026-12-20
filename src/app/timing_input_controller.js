@@ -41,7 +41,8 @@ export function createTimingInput({ state, services, compareSideActions, activit
       ready, error => {
         if (error?.name === "AbortError" || signal?.aborted) throw error;
         writeTimingLog(services.logProcess, "error", `Timing parse failed: ${errorMessage(error)}`,
-          { ...context, code: "timing.parse-failed", error, phase: "parse", activityId: task?.activityId,
+          { ...context, code: error?.code === "aig.unsupported-aiger" ? error.code : "timing.parse-failed",
+            error, phase: "parse", activityId: task?.activityId,
             recovery: "retained-previous-view" });
         throw error;
       });

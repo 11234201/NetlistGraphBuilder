@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {join} from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
+import { verifyAigPathCommands } from "./aig_path_commands.mjs";
 
 // Shared by host acceptance runs. The command function addresses one already
 // paired page and returns the public workbench receipt.
@@ -315,6 +316,7 @@ endmodule`;
   await ok("aig","open",project + "/examples/aig_mapped_names.blif");
   await fails("STALE_REFERENCE","selection","set",JSON.stringify(oldAig));
   await verifyAigNavigation({page,project,ok,fails,scratch,command});
+  await verifyAigPathCommands({page,project,command});
   return {commands:[...verified].sort(),occurrences:choices.map(x => x.occurrencePath),restoredViewport:zoom};
 }
 

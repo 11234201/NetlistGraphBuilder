@@ -118,7 +118,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     if (list) list.scrollTop = 0;
     scrollFailed = false; start = end = -1;
   }
-  function changeProjection(event, kind) {
+  function changeProjection(event, kind, fromCommand = false) {
     const owner = state.current;
     const previous = { filter, sort, projection, ...snapshotPaint() };
     try {
@@ -131,6 +131,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
       ({ filter, sort, projection } = previous);
       event.target.value = kind === "filter" ? filter : sort;
       restorePaint(previous);
+      if (fromCommand) throw error;
       fail(error, "show-path.report-" + kind, owner);
     }
   }
@@ -214,6 +215,14 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     clear,
     select(index) { select(index); items?.focus?.({ preventScroll: true }); },
     get rows() { return projection?.rows || []; },
+    get summary() {
+      return { filter, sort, reported: projection.total, matching: projection.rows.length };
+    },
+    clearFilter() {
+      if (!filter) return;
+      filterInput.value = "";
+      changeProjection({ target: filterInput }, "filter", true);
+    },
     get owner() { return state?.current; },
     copy() {
       return copyPathReport({ rows: projection.rows, section: state.section, sourceLevels: state.sourceLevels,

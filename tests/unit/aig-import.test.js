@@ -187,7 +187,9 @@ test("BLIF search uses the matched signal polarity and the port's own mapping am
   assert.match(pi("shared").detail, /neg \(inverted\), pos →/);
   const ambiguous = importBlif("# a z\n" + blif(".names z a\n0 1", "z", "z")).model;
   const hit = searchAigIndex(buildAigSearchIndex(ambiguous), "z").find((row) => row.kind === "pi");
-  assert.match(hit.detail, /a \(inverted\), z →/);
+  assert.match(hit.detail, /z, a \(inverted\) →/);
+  assert.equal(hit.bindings[0].id, "z");
+  assert.equal(hit.bindings[0].inverted, false);
 });
 
 test("exact port names are visible even when substring matches exceed the global search limit", () => {

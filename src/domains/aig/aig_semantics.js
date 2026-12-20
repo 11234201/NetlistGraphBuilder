@@ -34,7 +34,8 @@ export function adaptAbcDot(source, options = {}) {
   for (const node of nodes) {
     const expected = { pi: 0, constant: 0, and: 2, po: 1 }[node.kind];
     requireAig(node.fanins.length === expected, `${node.id}: expected ${expected} fanin slot(s), found ${node.fanins.length}`, context, node);
-    if (node.kind === "po") outputs.push({ id: node.id, label: node.label, ...node.fanins[0], line: node.line, column: node.column });
+    if (node.kind === "po") outputs.push({ id: node.id, label: node.label, ...node.fanins[0],
+      inputPosition: { line: node.fanins[0].line, column: node.fanins[0].column }, line: node.line, column: node.column });
   }
   checkNames(nodes.filter((node) => node.kind === "pi").map((node) => ({ name: node.label, ...node })), "input", context);
   checkNames(outputs.map((output) => ({ ...output, name: output.label })), "output", context);
@@ -65,29 +66,38 @@ export function adaptAndNotBlif(source, options = {}) {
       const ports = command === ".inputs" ? inputs : outputs;
       requireAig(nodes.length + inputs.length + outputs.length + args.length <= AIG_IMPORT_LIMITS.objects,
         `BLIF object count exceeds the ${AIG_IMPORT_LIMITS.objects}-object import limit`, context, declaration, "blif.object-limit");
-      for (const label of args) ports.push({ name: label, label, id: label, line: declaration.line, column: declaration.column });
+      for (const [index, label] of args.entries()) {
+        const { line, column } = declaration.argumentPositions?.[index] || declaration;
+        ports.push({ name: label, label, id: label, line, column });
+      }
     } else if (command === ".names") {
       const id = args.at(-1);
       const location = { line: declaration.line, column: declaration.column, id, inputCount: Math.max(0, args.length - 1) };
       requireAig(args.length >= 1 && args.length <= 3, "BLIF .names requires zero, one or two inputs", context, location, "blif.input-count");
-      requireAig(!drivers.has(id), `Multiple BLIF drivers for '${id}'`, context, location, "blif.multiple-drivers");
+      const definition = declaration.argumentPositions?.at(-1) || declaration;
+      requireAig(!drivers.has(id), `Multiple BLIF drivers for '${id}'`, context, { ...location,
+        line: definition.line, column: definition.column }, "blif.multiple-drivers");
       drivers.add(id);
-      const record = { id, label: id, line: declaration.line, column: declaration.column };
+      const record = { id, label: id, line: definition.line, column: definition.column };
       const declaredInputs = args.slice(0, -1);
       const { literals = [], ...gate } = classifyCover(declaration, context, location);
-      const fanin = (source, inverted) => ({ source, inverted, line: record.line, column: record.column });
+      const fanin = (source, inverted, slot) => {
+        const { line, column } = declaration.argumentPositions?.[slot] || record;
+        return { source, inverted, line, column };
+      };
       if (gate.kind === "parity") {
         // Spaces cannot occur inside a BLIF name token. Both terms are symmetric
         // in their operands, including after source input/cover permutation.
         const terms = [false, true].map((inverted) => {
           const termId = `XOR ${Number(inverted)} ${id}`;
           nodes.push({ ...record, id: termId, label: termId, generatedFor: id, kind: "and",
-            fanins: declaredInputs.map((source) => fanin(source, inverted)) });
+            fanins: declaredInputs.map((source, slot) => fanin(source, inverted, slot)) });
           return fanin(termId, true);
         });
         nodes.push({ ...record, kind: "and", outputInverted: gate.outputInverted, fanins: terms });
       } else {
-        nodes.push({ ...record, ...gate, declaredInputs, fanins: literals.map(({ slot, inverted }) => fanin(declaredInputs[slot], inverted)) });
+        nodes.push({ ...record, ...gate, declaredInputs, inputPositions: declaration.argumentPositions,
+          fanins: literals.map(({ slot, inverted }) => fanin(declaredInputs[slot], inverted, slot)) });
       }
       requireAig(nodes.length + inputs.length + outputs.length <= AIG_IMPORT_LIMITS.objects,
         `BLIF object count exceeds the ${AIG_IMPORT_LIMITS.objects}-object import limit`, context, location, "blif.object-limit");

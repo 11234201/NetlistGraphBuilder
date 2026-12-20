@@ -548,7 +548,16 @@ test("remote report pagination stays bounded while full-list copy and filtering 
   input.dispatch("input", { target: input });
   const filtered = await f.run("path report", ["starts"]);
   assert.deepEqual(filtered.entries.map((row) => row.id), ["s0"]);
+  assert.equal(filtered.filter, "s0");
+  assert.equal(filtered.sort, "longest-desc");
+  assert.equal(filtered.reported, 65);
+  assert.equal(filtered.matching, 1);
   assert.deepEqual(await f.run("path copy", ["s0"]), { text: "s0" });
+  await assert.rejects(f.run("path report", ["starts"], { "page-number": 2 }), { code: "PAGE_OUT_OF_RANGE" });
+  const reset = await f.run("path report", ["starts"], { "clear-filter": true, "page-number": 2 });
+  assert.equal(reset.matching, 65);
+  assert.equal(reset.page, 2);
+  assert.equal(input.value, "");
   assert.deepEqual(f.model.entries(), []);
 });
 

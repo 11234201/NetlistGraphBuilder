@@ -2,30 +2,58 @@ import { createAigCollection } from "./aig_collection.js";
 import { createAigGraphManager } from "../ui/aig_graph_manager.js";
 import { createAigFileInput, createAigCollectionFileInput } from "./aig_source_actions.js";
 import { openAigExample } from "./aig_example.js";
+import { sanitizeDownloadFileName } from "../platform/browser_download.js";
 
-export function bindAigCollection({ document, registry, get, diagnostics, setStatus, importRequests,
+export function bindAigCollection({ document, registry, get, diagnostics, setStatus, importRequests, download,
   isActive, canStartAigCollection, readSource, currentView, persist, beginImport, finishImport, readTask,
   open, retainGraphs }) {
   const graphSelect = get("aigGraphSelect");
+  const activations = new WeakMap();
+  function paintSelector(list, active) {
+    graphSelect.replaceChildren(...list.map(item => new Option(item.name + " (" + item.id + ")", item.id)));
+    graphSelect.hidden = list.length < 2;
+    graphSelect.value = active || "";
+    graphSelect.title = graphSelect.selectedOptions[0]?.textContent || "";
+  }
   const collection = createAigCollection({
     validate: (input, request) => registry.require("aig").validateSource(input, {
       signal: request.signal, onProgress: readTask()?.update
     }),
     activate: async (input, restore, request) => {
-      const result = await open("aig", input, restore, beginImport(request), () => {});
+      const result = await open("aig", input, restore, beginImport(request), details => {
+        activations.set(request, { ...details, graphId: restore?.graphId, fileName: input.name });
+      });
       if (!result) throw new DOMException("AIG import superseded", "AbortError");
     },
     render(list, active) {
       retainGraphs(list, active);
       graphManager.refresh(list);
-      graphSelect.replaceChildren(...list.map((item) => new Option(item.name + " (" + item.id + ")", item.id)));
-      graphSelect.hidden = list.length < 2;
-      graphSelect.value = active || "";
-      graphSelect.title = graphSelect.selectedOptions[0]?.textContent || "";
+      // The workspace has committed. The optional shortcut cannot invalidate
+      // that commit or prevent the new collection from being saved.
+      try { paintSelector(list, active); }
+      catch (error) {
+        let retryError;
+        try { paintSelector(list, active); }
+        catch (second) { graphSelect.hidden = true; retryError = second; }
+        diagnostics.emit("warning", "render", retryError ? "Graph selector unavailable. Use Graphs." : "Graph selector restored",
+          { ...diagnostics.context(), graphId: active, operation: "aig.collection.selector", code: "aig.collection.selector-failed",
+            error, retryError, recovery: retryError ? "use-graphs" : "repainted" });
+      }
     }
   });
   const graphManager = createAigGraphManager({ document, read: collection.summary,
-    choose: (id, recovering, searchFirst) => changeGraph(id, recovering ? "recover" : "select", searchFirst),
+    choose: (id, recovering, searchFirst, withoutLevels) =>
+      changeGraph(id, recovering ? "recover" : "select", searchFirst, withoutLevels),
+    saveFile(id, level) {
+      const file = collection.file(id, level);
+      if (!file) return;
+      try {
+        download.text(file.text, sanitizeDownloadFileName(file.name) || (level ? "levels.level" : "design.txt"));
+      } catch (error) {
+        diagnostics.failure(error, "export", "aig.collection.download", { graphId: id, fileName: file.name,
+          fileKind: level ? "level" : "design", recovery: "keep-in-memory" });
+      }
+    },
     remove: id => changeGraph(id, "remove"), retrySave: () => persist(true) });
 
   get("aigFileInput").addEventListener("change", createAigFileInput({
@@ -64,11 +92,11 @@ export function bindAigCollection({ document, registry, get, diagnostics, setSta
       return result;
     } finally { finishImport(request); }
   }
-  async function changeGraph(graphId, action, searchFirst) {
+  async function changeGraph(graphId, action, searchFirst, withoutLevels) {
     const request = importRequests.begin();
     const owner = diagnostics.context();
     try {
-      if (action === "recover") await collection.recover(graphId, request, searchFirst);
+      if (action === "recover") await collection.recover(graphId, request, searchFirst, withoutLevels);
       else if (action === "remove") {
         await collection.remove(graphId, request);
         if (!request.isCurrent()) return;
@@ -77,10 +105,14 @@ export function bindAigCollection({ document, registry, get, diagnostics, setSta
       } else await collection.switchTo(graphId, request);
     } catch (error) {
       if (!request.isCurrent() || error?.name === "AbortError") return;
-      if (action !== "remove") graphManager.markFailed(graphId);
+      const candidate = activations.get(request);
+      const failedId = candidate?.graphId || error?.graphId || graphId;
+      if (action !== "remove" || failedId !== graphId) graphManager.markFailed(failedId);
       diagnostics.failure(error, action === "recover" ? "persistence" : "navigation", "aig.collection." + action,
-        { graphId, fileName: collection.list().find(item => item.id === graphId)?.name,
-          recovery: "retained-collection", searchFirst }, "error", owner);
+        { graphId: failedId, fileName: collection.list().find(item => item.id === failedId)?.name,
+          ...(action === "remove" && { removeGraphId: graphId }), activationGraphId: candidate?.graphId,
+          retainedGraphId: isActive() ? collection.active() : null, recovery: "retained-collection", searchFirst, withoutLevels },
+        "error", candidate || owner);
     }
   }
   get("navigatorPanel").addEventListener("click", event => {

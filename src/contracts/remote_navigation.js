@@ -14,8 +14,13 @@ function parseList(value, maximum, single) {
   } catch (error) {
     invalid("Expected a JSON array of identifiers", error);
   }
+  // A single structured endpoint returned by path find may itself be
+  // JSON. A tuple containing a boolean cannot be a list of string keys.
+  if (single && Array.isArray(items) && items.length === 5 && typeof items[3] === "boolean" &&
+      [0, 1, 2, 4].every(i => typeof items[i] === "string" && items[i])) return [JSON.stringify(items)];
   if (!Array.isArray(items) || items.length > maximum || items.some(item => typeof item !== "string" || !item))
-    invalid("Expected up to " + maximum + " non-empty identifiers");
+    invalid("Expected up to " + maximum + " non-empty identifiers" +
+      (single ? ". Wrap composite endpoint keys in an outer list with JSON.stringify([key])." : ""));
   return items;
 }
 

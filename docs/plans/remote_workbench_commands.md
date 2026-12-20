@@ -146,7 +146,7 @@ hierarchy list [--filter <文本>]             层次树，支持按模块或实
 hierarchy occurrences <模块>                 列出可选的实例上下文
 hierarchy open <occurrence-id>               打开树中或选择器中的精确实例
 hierarchy enter <实例对象>                   等价于在画布双击子模块实例
-search find <文本>                           全局搜索，返回结果引用
+search find <文本> [--compact [--page-number <N>]]  全局搜索，返回结果引用
 search open <结果>                           激活结果，按现有规则定位或追加 Focused root
 search clear                                 清空搜索
 selection set <对象>                         选中 cell、port、net、AIG 节点、连线或槽位引用
@@ -254,11 +254,11 @@ path find <文本> [--cross-hierarchy|--local] [--page-number <N>]  查可用端
 path draft                                   返回尚未 Apply 的 Starts / Ends
 path add <start|end> <端点…>                 搜索结果、Inspector 或路径面板加入端点
 path remove <start|end> <端点…>              删除草稿端点
-path apply [--from <列表>] [--to <列表>] [--through <列表>] [--cross-hierarchy|--local]    原子替换端点，省略所有端点时使用草稿
+path apply [--from <列表>] [--to <列表>] [--through <列表>] [--cross-hierarchy|--local] (复合键列表用 JSON.stringify([key]))  原子替换端点，省略所有端点时使用草稿
 path enable <on|off>                         Turn on / off，保留端点
 path clear                                   清除查询及草稿
 path cancel                                  取消在途 Apply
-path report [starts|ends|levels|boundaries] [--page-number <N>]  切换报告页、读取自动边界与级数
+path report [starts|ends|levels|boundaries] [--page-number <N>] [--clear-filter]  切换报告页、读取自动边界与级数
 path distances <起点|--all>                  Distances / All starts，查看距特定起点的距离
 path locate <报告项>                         定位报告中的可见对象
 path copy <报告项>                           取得报告项完整名称
@@ -293,7 +293,7 @@ Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使�
 
 ```text
 aig view <logic|standard>                    Logic View / Standard，沿用当前 scope
-aig objects [--type <类别>] [--query <文本>] [--filter <分析>] [--sort <排序>] [--page-number <N>]
+aig objects [--type <类别>] [--query <文本>] [--filter <分析>] [--sort <排序>] [--page-number <N>] [--compact]
                                              Navigator → Objects，类别 ports/all/pi/po/and/constant
                                              分析 all/critical/fanout，排序 name/depth/fanout
 aig reveal-selection                         Show selection，恢复可见的筛选与对应页码
@@ -303,6 +303,8 @@ aig overlay <critical|fanout|block-labels|dim-outside> <on|off>
                                              关键路径、高扇出、块标签、淡化结果以外的逻辑
 aig fanout-threshold <N>                     Settings → High fanout 的阈值
 ```
+
+AIG 下 `aig objects --compact` 和 `search find <文本> --compact` 按页返回 `entries` 和 `total`。每项带规范 ID、文档和图标识、首个命中证据及 `bindingCount`、`sourceCount`、`mappingCount`。默认命令格式不变。用 `inspect connections n5 --group sources --page-number 1` 或 `--group mappings` 逐页读取完整来源和名称，每页 100 条。可将结果项交给 `search open` 复核归属与相位。直接 `selection set n5` 使用节点的默认映射。
 
 AIG 与 Netlist 共用 `search`、`selection`、`focus`、`viewport`、`path`、`analysis`、`history`、`svg export`。Connections 内选择输入槽位使用 `inspect follow`。Source 内原始 ID、别名、极性、BLIF 映射、源位置及复制使用 `inspect show/copy`。选择 Names 表里的 Canvas ID 使用 `search open` 或 `selection set`。每页公开其实际支持的动作，例如 Compare 和 Adjust 只在 Netlist 提供。
 

@@ -4,6 +4,7 @@ import { hasHierarchyImplementation } from "../domains/netlist/netlist_presentat
 import { createLayoutCommands } from "./remote_layout_commands.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
+import { compactAigRow } from "./aig_command_rows.js";
 import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject,
   resolveNetlistSelection } from "./remote_object_queries.js";
 import { sameOccurrence } from "./inspection_targets.js";
@@ -94,6 +95,18 @@ export function createNavigationCommands(services) {
     if (view.compare && scoped.has(name) && !side && !view.selectedSide)
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
     if (name === "search find") {
+      if (opts.compact) {
+        if (!activeAig) throw invalid("DOMAIN_MISMATCH","Compact search requires an AIG workspace");
+        const page = Number(opts["page-number"] ?? 1), pageSize = 100;
+        if (!Number.isSafeInteger(page) || page < 1) throw invalid("INVALID_ARGUMENT","Invalid search page");
+        const window = domainWorkbench.search(null, args[0], { window:true });
+        const start = (page - 1) * pageSize;
+        if (page > 1 && start >= window.length) throw invalid("PAGE_OUT_OF_RANGE","Search page is out of range");
+        searches = Array.from({ length:Math.min(pageSize, window.length - start) },
+          (_, i) => compactAigRow(window.at(start + i), view));
+        return { page, pageSize, total:window.length, entries:searches };
+      }
+      if (opts["page-number"] !== undefined) throw invalid("INVALID_ARGUMENT","Search paging requires --compact");
       searches = (await services.search(args[0])).map(hit => ({...hit,
         documentId:view.compare ? hit.documentId || hit.objectRef?.documentId || view.documentId : view.documentId,
         sourceRevision:view.compare ? hit.sourceRevision ?? view.sourceRevision : view.sourceRevision,
@@ -115,7 +128,7 @@ export function createNavigationCommands(services) {
         throw invalid("STALE_REFERENCE", "Search again in the applied Compare modules");
       if (hit.outsidePath || view.compare && !isSearchTargetInPath(hit.target, view.graph))
         throw invalid("OUTSIDE_PATH","Search result is outside Show Path");
-      if (activeAig) return aigCommands({...job,args:[hit.id]},activeAig);
+      if (activeAig) return aigCommands({...job,args:[hit.id], binding:hit.bindings?.[0]},activeAig);
       if (!hit.target || !hit.moduleName) throw invalid("INVALID_ARGUMENT","Incomplete search result");
       if (view.compare && hit.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Search result belongs to another Compare module");
       if (view.compare) {

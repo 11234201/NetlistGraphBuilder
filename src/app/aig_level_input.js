@@ -18,6 +18,7 @@ async function readBoundedText(file, signal, limit, tooLarge) {
   if (file.size > 3 * limit + 3) throw tooLarge();
   if (!(file.size > limit) || !file.slice) {
     const text = await file.text();
+    signal?.throwIfAborted();
     if (text.length > limit) throw tooLarge();
     return text;
   }
@@ -28,6 +29,7 @@ async function readBoundedText(file, signal, limit, tooLarge) {
     signal?.throwIfAborted();
     const end = Math.min(start + chunkBytes, file.size);
     const bytes = await file.slice(start, end).arrayBuffer();
+    signal?.throwIfAborted();
     text += decoder.decode(bytes, {stream:end < file.size});
     if (text.length > limit) throw tooLarge();
   }

@@ -20,13 +20,14 @@ export function createDomainWorkspaceDiagnostics({ readWorkspace, readSession, r
   }
   return {
     emit, context, failure,
-    saveFailed(error) {
+    saveFailed(error, failure = {}) {
       const message = errorMessage(error);
-      const key = JSON.stringify([readWorkspace()?.document.documentId, readErrorField(error, "name"), message]);
+      const key = JSON.stringify([readWorkspace()?.document.documentId, failure.stage, failure.failedRecordId,
+        readErrorField(error, "name"), message]);
       if (key === lastSaveFailure) return;
       lastSaveFailure = key;
       emit("warning", "persistence", `Workspace could not be saved: ${message}`, { ...context(),
-        graphId: readGraphId?.(), operation: "aig.workspace.save", code: "aig.workspace.save.failed",
+        ...failure, graphId: failure.failedRecordId || readGraphId?.(), operation: "aig.workspace.save", code: "aig.workspace.save.failed",
         recovery: "keep-in-memory", error });
     },
     saved() { lastSaveFailure = null; }

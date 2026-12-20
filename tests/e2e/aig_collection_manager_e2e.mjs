@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { readAigArchive } from "./aig_archive.mjs";
+import { checkAigArchive } from "./aig_archive_checks.mjs";
 import { runBrowserTest } from "./browser_test_session.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -11,6 +12,7 @@ const level = fileURLToPath(new URL("../../examples/aig_mapped_names.level", imp
 const file = (text = sample) => ({ name: "same.blif", mimeType: "text/plain", buffer: Buffer.from(text) });
 
 await runBrowserTest(async ({ browser, url }) => {
+  await checkAigArchive(browser, url, sample, level);
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 }, acceptDownloads: true });
   page.setDefaultTimeout(15000);
   const errors = [];

@@ -123,8 +123,10 @@ export function createAigListViews({ readPanels, clearFilter, reportFailure }) {
         reportFailure(error, { list: list.id, group: list.ref, ...range,
           objectId: target.objectId, resultId: target.resultId });
       }
+      const defer = list.id.startsWith("connections-") && list.count > list.pageSize;
       record.controller = mountContinuousList(container, {
         ...list, ref: list.sourceGroup ? undefined : list.ref, state: mark.state, onError, restore: anchor === record,
+        ...(defer && { deferFirstPaint:true, scrollRoot:host }),
         onRange({ start, total }) {
           mark.failed = false;
           mark.visible = start > 0 && start < total;

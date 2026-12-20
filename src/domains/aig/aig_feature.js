@@ -1,4 +1,4 @@
-import { aigPathIndex } from "./show_path.js";
+import { aigPathIndex, prepareAigPathIndex } from "./show_path.js";
 import { defineDomainFeature } from "../../contracts/domain_feature.js";
 import { aigGeometryOwner, importAigDocument, readAigSearchIndex, restoreImportedAigView, validateAigSource } from "./parse_runtime.js";
 import { queryAigView, restoreAigFocus } from "./aig_view_query.js";
@@ -12,6 +12,7 @@ import { createAigStructureRuntime } from "./structure_runtime.js";
 import { createStructureQuery } from "./structure_query.js";
 import { createStructurePresentation } from "./structure_presentation.js";
 import { summarizeStructureWork } from "../../analysis/structure_diagnostics.js";
+import { immutableSnapshot, isImmutableSnapshot } from "../../foundation/immutable_snapshot.js";
 
 const cache = new Map();
 const cacheIds = new WeakMap();
@@ -19,6 +20,20 @@ let nextCacheId = 0;
 const MAX_CACHE_ENTRIES = 4;
 const MAX_CACHE_NODES = 20000;
 let cacheNodes = 0;
+
+// Map/Set snapshots have a cost even if their entries are already immutable.
+// Snapshot document indexes once per imported revision, never per viewport.
+const documentIndexes = new WeakMap();
+function protectedIndexes(document) {
+  const cached = documentIndexes.get(document);
+  if (cached) return cached;
+  const value = immutableSnapshot({
+    query: createAigQuery(document.model.model, document.model.analysis),
+    index: readAigSearchIndex(document)
+  }, { allowFunctions: true });
+  if (isImmutableSnapshot(document.model)) documentIndexes.set(document, value);
+  return value;
+}
 
 export const aigFeature = defineDomainFeature({
   id: "aig",
@@ -39,13 +54,18 @@ export const aigFeature = defineDomainFeature({
   restoreView: restoreImportedAigView,
   projectDiagram: projectAigDiagram,
   normalizePresentation: normalizeAigPresentation,
-  createWorkspaceStages({ layout, reportScope }) {
+  createWorkspaceStages({ layout, reportScope, execute }) {
     return {
-      query({ document, session }) {
-        const view = queryAigView(document, session);
-        const real = view.analysisModel || view.model;
-        reportScope?.({ viewScopeId: view.analysisScopeLabel || "whole", visibleNodes: real.nodes.length, visibleEdges: real.edges.length });
-        return view;
+      query({ document, session, signal }) {
+        const pending = session?.showPath?.enabled && prepareAigPathIndex(document.model.model, execute, signal);
+        function query() {
+          signal?.throwIfAborted();
+          const view = queryAigView(document, session);
+          const real = view.analysisModel || view.model;
+          reportScope?.({ viewScopeId: view.analysisScopeLabel || "whole", visibleNodes: real.nodes.length, visibleEdges: real.edges.length });
+          return view;
+        }
+        return pending ? pending.then(query) : query();
       },
       project: projectAigDiagram,
       measure: (diagram) => diagram,
@@ -78,10 +98,9 @@ export const aigFeature = defineDomainFeature({
     };
   },
   describeWorkspace(document, pipeline) {
-    const index = readAigSearchIndex(document);
-    const query = createAigQuery(document.model.model, document.model.analysis);
+    const { index, query } = protectedIndexes(document);
     const view = pipeline.queryResult;
-    const displayQuery = createAigQuery(view.model, view.analysis);
+    const displayQuery = view === document.model ? query : createAigQuery(view.model, view.analysis);
     return { searchFirst: Boolean(view.searchFirst), path: view.path || null, outsideRoots: view.outsideRoots || [], geometry: pipeline.graph, scene: pipeline.scene, query, displayQuery, searchIndex: index,
       displayModel: view.model, displayAnalysis: view.analysis, analysisModel: view.analysisModel || view.model,
       analysisScopeId: view.analysisScopeId || "whole", analysisScopeLabel: view.analysisScopeLabel || "whole",

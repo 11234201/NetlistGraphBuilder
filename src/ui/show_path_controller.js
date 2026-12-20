@@ -3,7 +3,7 @@ import { escapeHtml } from "./html.js";
 import { hasPathDraftChanges } from "./show_path_report.js";
 import { formatToolbarSummary, formatPathDraft, renderTimingPaths } from "./show_path_draft.js";
 import { createPathReportView } from "./show_path_report_view.js";
-import { resolvePathEndpoint, resolveTimingPath } from "../search/path_endpoint_search.js";
+import { resolvePathEndpoint, resolveReportRow, resolveTimingPath } from "../search/path_endpoint_search.js";
 import { createPathSearch } from "./show_path_search.js";
 import { createQueryList } from "./query_list.js";
 import { beginPathRequest, createPathDistanceQuery } from "./show_path_activity.js";
@@ -85,7 +85,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   async function locateReportRow(row, owner) {
     if (!isCurrentReport(owner)) return;
     const revision = dialogRevision;
-    await owner.locate(row.displayId);
+    await owner.locate(row.displayId, row);
     if (isCurrentReport(owner) && revision === dialogRevision) closeReport();
   }
   function sync(force = false, committed = false) {
@@ -473,16 +473,17 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       reasons:path.reasons, starts:path.startCount,
       boundaryDiagnostics:path.boundaryDiagnostics || [], boundaryDiagnosticCount:path.boundaryDiagnosticCount || 0,
       boundaryDiagnosticsTruncated:Boolean(path.boundaryDiagnosticsTruncated),
-      ends:path.endCount, from:sourceLevels?.label || null, entries};
+      ends:path.endCount, from:sourceLevels?.label || null, ...reportView.summary, entries};
   }
   const { searchAt } = lookup;
-  function reportAt(targetSection, targetPage) {
+  function reportAt(targetSection, targetPage, clearFilter = false) {
     const path = requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
     if (targetSection === "levels") requirePathLevels(path);
     requireValue(Number.isSafeInteger(targetPage) && targetPage > 0,"INVALID_ARGUMENT","Expected a positive page number");
-    const count = targetSection === section ? reportView.rows.length : targetSection === "levels" ? path.levels.size
+    const count = targetSection === section && !clearFilter ? reportView.rows.length : targetSection === "levels" ? path.levels.size
       : targetSection === "boundaries" ? current.boundaries.length : path[targetSection].length;
     requireValue(targetPage <= Math.max(1,Math.ceil(count / pageSize)), "PAGE_OUT_OF_RANGE","Report page is out of range");
+    if (clearFilter && targetSection === section) reportView.clearFilter();
     section = targetSection; page = targetPage - 1;
     const result = reportPage();
     reportView.showIndex(page * pageSize);
@@ -566,7 +567,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         return snapshot();
       case "path report":
         requireValue(!args.length || ["starts","ends","levels","boundaries"].includes(args[0]), "INVALID_ARGUMENT", "Unknown report section");
-        return reportAt(args[0] || section, Number(opts["page-number"] || 1));
+        return reportAt(args[0] || section, Number(opts["page-number"] || 1), opts["clear-filter"]);
       case "ui page": {
         const targetPage = Number(args[1]);
         if (args[0] === "path-search") return {list:args[0], ...await searchAt(search.value,targetPage,lookup.currentMode(),signal)};
@@ -577,7 +578,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         requirePathLevels(path);
         if (opts.all) { distances.cancel(); sourceLevels = null; }
         else {
-          const start = requireValue(path.starts.find(row => [row.key,row.id,row.label,row.name].includes(args[0])),
+          const start = requireValue(resolveReportRow(path.starts, args[0]),
             "ENDPOINT_NOT_FOUND", "Unknown start in this report");
           requireValue(start.reachable, "UNREACHABLE", "Start is unreachable");
           await distancesFrom(current, start);
@@ -587,12 +588,20 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
       case "path locate":
       case "path copy": {
-        const row = requireValue(reportPage().entries.find(item => [item.key,item.id,item.label,item.name,item.copyName].includes(args[0])),
+        requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
+        drawReport();
+        const row = requireValue(resolveReportRow(reportView.rows, args[0], page),
           "OBJECT_NOT_FOUND", "Unknown item on this report page");
         if (name === "path copy") return {text:row.copyName || row.label};
-        requireValue(row.visible, "OUTSIDE_VIEW", "Report item is outside the active view");
-        await locateReportRow(row, current);
-        return {id:row.id, displayId:row.displayId};
+        const owner = current;
+        requireValue(owner.visible(row.displayId), "OUTSIDE_VIEW", "Report item is outside the active view");
+        await locateReportRow(row, owner);
+        const next = context();
+        requireValue(isCurrentReport(owner, next), "STALE_REFERENCE", "The path report changed during navigation");
+        return { id: row.id, displayId: row.displayId,
+          ...(owner.endpointId && { location: row.cutReason ? "display-boundary" : "object",
+            selectionChanged: owner.selectedKey !== next.selectedKey ||
+              owner.resolveSelectedKey?.() !== next.resolveSelectedKey?.() }) };
       }
       case "path export":
         requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");

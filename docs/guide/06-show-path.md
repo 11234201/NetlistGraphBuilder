@@ -89,6 +89,9 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
   - 使用 `File → Save Golden` 可将 Single 工作区和 Show Path 查询保存为 **Golden v5**。重新加载同一源码时，可恢复连接模式和仍可识别的查询端点。
   - 点击 `Path information` 中的 **`Export SVG`**（或 Single 下 `File → Export SVG`），导出的独立 SVG 会在图下方附上当前路径查询摘要；**Compare 模式下可通过此入口分别导出 A 侧或 B 侧的 SVG**。
   - 远程命令 `path find <文本> --page-number <N>`、`ui page path-search <N>` 可定位端点候选。`path report --page-number <N>`、`ui page path-report <N>` 用于当前排序和筛选后的报告。两者都从第 1 页起，每页最多 20 项。
+  - `path report` 的 `reported` 是已报告总数，`matching` 是符合当前 `filter` 的行数，`sort` 表示排序。结果为空时可用 `path report levels --clear-filter` 清除该表的筛选。页码越界会明确报错。
+  - 复制、定位和选择距离起点时，先匹配报告行的精确键，再匹配规范 ID，最后匹配名称。同名多解时从候选中选择完整键。单个 AIG 复合键可直接作为 `path apply --to` 的一个参数。传多个键时把每个键保留为字符串，使用 `JSON.stringify([key1, key2])` 生成列表，单元素列表写作 `JSON.stringify([key])`。
+  - AIG 下 `path locate` 的 `location` 为 `object` 时定位对象，为 `display-boundary` 时只把镜头移到裁剪边界，保留已有选区。`selectionChanged` 表示选区是否发生变化。没有连通路径时，用空画布上的 `Edit endpoints` 回到搜索框调整原查询。
   - 跨层查找遇到上限时，最后一页返回 `partial: true`，`coverage` 说明限制原因和已查范围。遇到同名候选，请把目标行的 `key` 传给 `path add`。
 
 ---

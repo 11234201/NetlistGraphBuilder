@@ -2557,7 +2557,16 @@ button:not(:disabled):hover { border-color: #91b7bd; }
   display: none;
 }
 .aig-node:focus, .aig-edge:focus { outline: none; }
-.aig-node:focus .aig-selection-halo, .aig-edge:focus .aig-selection-halo { visibility: visible; }
+#schematicMount :is(.aig-node,.aig-edge):focus-visible:not(.is-selected) .aig-selection-halo {
+  visibility: visible;
+  stroke: #007782;
+  stroke-width: 5;
+}
+#schematicMount .aig-node:focus-visible:not(.is-selected) .aig-selection-halo { stroke-dasharray: 5 3; }
+#schematicMount :is(.aig-node,.aig-edge):focus-visible.is-selected {
+  outline: 2px dashed #007782;
+  outline-offset: 5px;
+}
 .aig-object-list { display: grid; gap: 4px; }
 .aig-object-list button { text-align: left; overflow-wrap: anywhere; }
 .aig-panel-filters { display: grid; gap: 6px; }
@@ -2592,13 +2601,13 @@ button:not(:disabled):hover { border-color: #91b7bd; }
   & > .aig-neighbor-halo { opacity: 1; stroke-width: 4; }
   & > .aig-edge-path:not([data-aig-critical]) { stroke: none; }
 }
-#schematicMount svg[data-aig-cone-trace] [data-aig-object]:not(.is-selected):not([data-neighbor-role]) {
+#schematicMount svg[data-aig-cone-trace] [data-aig-object]:not(.is-selected,:focus-visible):not([data-neighbor-role]) {
   filter: grayscale(1);
   opacity: .35;
 
 }
 #schematicMount svg[data-aig-cone-trace]:is(.is-vector-panning, .is-vector-zooming)
-[data-aig-object]:not(.is-selected):not([data-neighbor-role]) {
+[data-aig-object]:not(.is-selected,:focus-visible):not([data-neighbor-role]) {
   /* Paint muted primitives directly while the viewport moves. */
   filter: none;
   opacity: 1;

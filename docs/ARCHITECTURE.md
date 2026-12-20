@@ -468,6 +468,12 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 ## AIG Single 领域接入（2026-11-15）
 
+`app/aig_view_commit.js` 在旧会话仍有效时同步安装候选 DOM、对象索引与侧栏，失败则恢复旧挂载和会话。画布交接完成后，图选择器的显示异常按可恢复警告处理。集合 v3 清单为 Level 附件增加可选的 `levelIdentity`，缺少该字段的旧记录沿用原有校验，成功保存时补写。身份不符时隔离附件，保留主图和原记录，用户确认舍弃且候选成功打开后才移除附件。
+
+`contracts/aig_identity.js` 在文档内复核来源或映射绑定。Objects、Names、全局搜索、Inspector 和路径命令共享规范对象，显式命中另外保留信号、用途和极性。命令行分页从 `ui/aig_navigator_rows.js` 读取纯数据，由 `app/aig_command_rows.js` 构造精简回执。路径候选与距离索引分开建立，批次调度计入折叠的来源和名称。
+
+AIG 解析回复完成整棵对象图的只读保护后才允许复用内部记录。全图查询按不可变文档缓存，派生视图仍有独立的显示查询。结构 Worker 接收分析所需的拓扑数据，完整 CI 字段留在文档侧。高扇出高亮按帧应用差异，新选区以实际已绘制的角色为基准。
+
 `domains/aig/aig_level.js` 在归一化编号与源名称绑定之后解析层级记录的目标，在派生模型上从 PI 的 AT 传播拓扑层级。内部节点的显式 AT、RT 和 Slack 作为报告值保存。附件通过 AIG 候选工作区校验并随图提交，原文按图进入集合存档。[Level 文件规范](design/aig_level_format_spec.md)
 
 BLIF 的 `ci/newCiLv` 多列表格由独立 `aig_ci_level_text` 分支解析，按直接 `.inputs` 源名精确绑定 PI，只有 `newCiLv` 设初始层级。`ciInputData.fields` 保存有序原文本字段，Inspector 的长字段表按需展开，按原索引复制。元数据不进入拓扑和布局算法。新旧 Level 附件共用候选提交和集合恢复，互相替换时清理旧字段。`foundation/delimited_fields` 提供领域和通用导入共同使用的纯文本拆列工具。

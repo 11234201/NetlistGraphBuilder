@@ -324,6 +324,25 @@ async function readTclArguments() {
   return args;
 }
 
+// stdout can be a slow pipe. A successful command is deliverable only once
+// the stream has acknowledged the complete line, including its terminator.
+export async function writeCommandReply(stream, line, log, command) {
+  try {
+    await new Promise((resolve, reject) => {
+      stream.once("error", reject);
+      stream.write(line + "\n", error => {
+        if (error) return reject(error); // Node also emits 'error' after this callback.
+        stream.removeListener("error", reject);
+        resolve();
+      });
+    });
+    return true;
+  } catch (error) {
+    log.error("workbench.stdout_failed", error, {operation:"cmd.write", code:error.code || "OUTPUT_FAILED", command});
+    return false;
+  }
+}
+
 export async function cli(argv, log) {
   let machine = false;
   let reply, command, json = !process.stdout.isTTY;
@@ -373,6 +392,7 @@ export async function cli(argv, log) {
     reply = {version: 1, status: "failed", error: errorInfo(error)};
     log.error("workbench.client_failed", error, {operation:"cmd", code:reply.error.code});
   }
-  console.log(machine ? tcl(reply) : json ? JSON.stringify(reply) : formatWorkbenchReply(reply, command));
+  const line = machine ? tcl(reply) : json ? JSON.stringify(reply) : formatWorkbenchReply(reply, command);
+  if (!await writeCommandReply(process.stdout, line, log, command)) return 1;
   return !machine && ["failed", "cancelled", "unknown"].includes(reply.status) ? 1 : 0;
 }

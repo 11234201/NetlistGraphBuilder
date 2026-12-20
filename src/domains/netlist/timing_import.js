@@ -1,8 +1,14 @@
 import { mergeTimingDatasets, parseTimingJsonValue, parseTimingLog } from "../../timing/timingParser.js";
 import { TIMING_SAMPLE_LIMIT, timingNameSample } from "../../timing/timing_diagnostics.js";
+import { isAigerSource } from "../../contracts/aig_import_limits.js";
 
 export function importTimingSource(text, options = {}) {
   if (typeof text !== "string") throw new Error("Timing source must be text");
+  // Explicit Timing inputs and known extensions can skip content detection.
+  // Check the actual text here, before any numeric rows are interpreted.
+  if (isAigerSource(text, options.name)) throw Object.assign(
+    new Error("AIGER is not supported. Export ABC AIG DOT or two-input BLIF and open that file."),
+    { code: "aig.unsupported-aiger", diagnostic: { file: options.name, line: 1, column: 1 } });
   let parseError;
   const dataset = parseTimingLog(text, { onParseError(error) { parseError = error; } });
   return finishTimingImport(dataset, options.name, text.length, parseError);

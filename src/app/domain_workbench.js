@@ -1,4 +1,5 @@
-import { defaultPanels, normalizePanels, resetAigInspectorPages } from "./aig_panel_state.js";
+import { defaultPanels, resetAigInspectorPages } from "./aig_panel_state.js";
+import { commitAigView } from "./aig_view_commit.js";
 import { createAigPanelActions } from "./aig_panel_actions.js";
 import { createDomainViewCommands } from "./domain_view_commands.js";
 import { aigEmptyView } from "../domains/aig/empty_view.js";
@@ -12,7 +13,7 @@ import { aigNavigationNames, aigNavigationTarget } from "../domains/aig/navigati
 import { createAigCollectionStorage } from "../persistence/aig_collection_storage.js";
 import { aigLevelFailureDetails } from "./aig_level_input.js";
 import { createGraphvizRuntime } from "../platform/graphviz_runtime.js";
-import { renderSvgSceneIntoMount, cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
+import { renderSvgSceneIntoMount } from "../render/progressiveSvgRenderer.js";
 import { createDomainCanvas } from "../ui/domain_canvas_controller.js";
 import { renderAigNavigator, renderAigInspector } from "../ui/aig_panels.js";
 import { aigControls } from "../ui/aig_controls.js";
@@ -49,7 +50,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session,
     readGraphId: () => collection.active(), setStatus, logProcess });
   const { collection, graphManager, addGraphs } = bindAigCollection({
-    document, registry, get, diagnostics, setStatus, importRequests, isActive: () => Boolean(workspace),
+    document, registry, get, diagnostics, setStatus, importRequests, download, isActive: () => Boolean(workspace),
     canStartAigCollection, readSource: () => source, currentView, persist, beginImport, finishImport, readTask: () => task,
     open, retainGraphs: (list, active) => focused.retainGraphs(list, active)
   });
@@ -60,10 +61,14 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     centerObject(id) {
       const edge = workspace.displayQuery.edgeById.get(id);
       const target = workspace.positionedNodes.get(id) || (edge && workspace.positionedNodes.get(edge.target));
-      if (target) canvas.focus(target);
+      if (target) canvas.keyboardFocus(target, error => diagnostics.failure(error, "navigation",
+        "aig.canvas.keyboard", { nodeId:id, recovery:"keep-workspace" }, "warning"));
     },
     reportFocusFailure(error, nodeId) {
       diagnostics.failure(error, "navigation", "aig.canvas.keyboard", { nodeId, recovery: "keep-workspace" }, "warning");
+    },
+    reportHighlightFailure(error, objectId) {
+      diagnostics.failure(error, "render", "aig.selection.highlight", { objectId, recovery:"keep-selection" }, "warning");
     },
     reportListFailure(error, context) {
       const operation = context.group?.startsWith("analysis-") ? "aig.analysis.list" : "aig.panel.list";
@@ -78,6 +83,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const focused = createAigFocusedController({ get, readWorkspace: () => workspace, readSession: session, select, resolveFocusedRootAction,
     readAnalysisResult: () => structure.resultId(),
     readMapping: () => panels.inspector.mapping,
+    readViewport: () => canvas.viewport(),
     readSelectionRevision: () => selectionRevision,
     relayout: (focus, options, operation) => replaceView({ ...options, focus }, operation), setStatus,
     cancelPending() { importRequest?.cancel(); setStatus(`AIG view: ${aigScopeLabel(session())}`); },
@@ -89,13 +95,14 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   }
   function persist(retry = false) {
     if (!workspace || !source) return;
+    let failure;
     try {
-      if (collection.save(currentView(), storage, { retry: retry === true }) === false) return;
+      if (collection.save(currentView(), storage, { retry: retry === true, onFailure: data => { failure = data; } }) === false) return;
       graphManager.saveState(true);
       diagnostics.saved();
     } catch (error) {
       graphManager.saveState(false);
-      diagnostics.saveFailed(error);
+      diagnostics.saveFailed(error, failure);
     }
   }
   const locate = createObjectNavigation({
@@ -114,6 +121,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   }
   function select(id, focus = true, options = {}) {
     if (!workspace) return;
+    canvas.finishKeyboard(false);
     const object = workspace.query.getObject(id);
     const boundary = !object && workspace.displayQuery.getObject(id);
     if (boundary) { if (focus) canvas.focus(workspace.positionedNodes.get(id)); setStatus(boundary.description); return; }
@@ -171,7 +179,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       if (empty) {
         renderAigEmptyView(candidateMount, empty, {
           showPath: () => focused.commands.clearFocusedRoots(),
-          edit: () => get("showPathButton").click(),
+          edit: () => document.dispatchEvent(new windowTarget.CustomEvent("workbench-open-path", { detail: { focusSearch: true } })),
           roots: () => get("searchInput").focus()
         });
       } else {
@@ -180,61 +188,10 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
         if (result.cancelled) return false;
       }
       if (!isCurrent()) return false;
-      // Retain selections made on the still-visible graph while layout was running.
-      const sameDocument = workspace?.document === next.document;
-      const updatingLevels = Boolean(restore?.levelUpdate);
-      const livePolicy = updatingLevels && policy();
-      const policyChanged = livePolicy && Object.entries(livePolicy).some(([key, value]) => value !== restore.presentationPolicy[key]);
-      const sameGraph = sameDocument || updatingLevels;
-      const keepCurrentSelection = sameGraph && (!restore?.restoreSelection || restore.selectionRevision !== selectionRevision);
-      const previousId = sameGraph ? selectedId() : restore?.selectedId ?? null;
-      const nextSelectedId = keepCurrentSelection ? previousId : restore?.selectedId;
-      const scopeChanged = workspace?.analysisScopeId !== next.analysisScopeId;
-      const scopeLabelChanged = workspace?.analysisScopeLabel !== next.analysisScopeLabel;
-      const nextPanels = sameGraph ? panels : restore?.panels;
-      const focusedObjectId = sameGraph ? document.activeElement?.closest("[data-domain-object]")?.dataset.domainObject : null;
-      const navigatorScroll = sameGraph ? get("navigatorPanel").scrollTop : 0;
-      if (updatingLevels) sessions.updateViewport(next.sessionId, canvas.viewport());
-      if (policyChanged) sessions.update(next.sessionId, () => ({ presentationPolicy: livePolicy }), { invalidateComputation: false });
-      // Preserve an already painted wheel/pan preview if the next graph
-      // commits before the gesture's delayed save.
-      if (!sameGraph && workspace && restore?.graphId) collection.remember(currentView());
-      suspendLegacy();
-      for (const id of ["schematicMount", "leftSchematicMount", "rightSchematicMount"]) cancelSchematicRender(get(id));
-      canvas.stop();
-      if (workspace && !sameGraph) switchShell(false);
-      workspace = next;
-      source = null;
-      workspace.presentation = { ...next, document: next.document.model };
-      workspace.positionedNodes = new Map(next.geometry.nodes.map((node) => [node.id, node]));
-      panels = normalizePanels(nextPanels, { resetCi: updatingLevels });
-      if (updatingLevels) shell.resetCi();
-      if (!sameGraph) { switchShell(true); focused.reset(restore?.graphId); }
-      else if (scopeChanged || (!keepCurrentSelection && restore?.restoreSelection)) panels.analysis.selectedId = null;
-      if (sameGraph && scopeChanged) {
-        panels.analysis.objectRelatedPages = {};
-        panels.analysis.page = 0;
-        panels.analysis.otherPage = 0;
-      }
-      get("exportSvgButton").disabled = Boolean(empty);
-      mount.replaceChildren(...candidateMount.childNodes);
-      const objectElements = shell.indexObjects();
-      canvas.apply();
-      if (policyChanged) applyShapeStyles();
-      // Relayout leaves the visible panel data unchanged. Keep its live inputs,
-      // including an IME composition, instead of replacing their DOM.
-      structure.attach(workspace, objectElements);
-      // Saved views and same-scope relayouts may inspect an off-drawing source object.
-      const selectionQuery = restore?.graphId || (keepCurrentSelection && !scopeChanged) ? next.query : next.displayQuery;
-      const restoredId = selectionQuery.getObject(nextSelectedId) ? nextSelectedId : null;
-      const refreshDetails = !sameDocument || scopeChanged || scopeLabelChanged || restore?.restoreSelection || restoredId !== nextSelectedId;
-      select(restoredId, false, { refreshDetails, preserveAnalysis: true, previousId,
-        mapping: keepCurrentSelection ? undefined : restore?.mapping });
-      focused.sync();
-      syncPolicyControls();
-      if (focusedObjectId) objectElements.get(focusedObjectId)?.focus({ preventScroll: true });
-      get("navigatorPanel").scrollTop = navigatorScroll;
-      return true;
+      return commitAigView({ next, restore, candidateMount, empty, previous: { workspace, panels, source },
+        install(value) { ({ workspace, panels, source } = value); },
+        get, mount, sessions, shell, canvas, focused, structure, selectionRevision,
+        selectedId, policy, select, currentView, collection, suspendLegacy, diagnostics });
     } });
   function beginImport(request = importRequests.begin(), options) {
     if (!request.isCurrent() || request === importRequest) return request;
@@ -413,16 +370,18 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   return Object.freeze({
     open, cancelImport,
     resourceUsage:() => registry.require("aig").resourceUsage(),
-    runInspectionCommand:createAigInspectionCommands({read:() => workspace, readPanels:() => panels, selectedId, policy, positionList: shell.positionList,
+    runInspectionCommand:createAigInspectionCommands({read:() => workspace, readPanels:() => panels, readGraphId:collection.active, selectedId, policy, positionList: shell.positionList,
       changePresentation, changeStyle:focused.changeStyle, panelEvent, structure, renderPanels, syncControls:syncPolicyControls, persist}),
-    graphs: { add: addGraphs, list: collection.list, select: (id) => collection.switchTo(id, importRequests.begin()) },
+    graphs: { add: addGraphs, list: collection.list, chooseDrop: graphManager.chooseDrop,
+      select: (id) => collection.switchTo(id, importRequests.begin()) },
     navigation: {
-      read: () => workspace && ({ ...focused.snapshot(), selectedId:selectedId(), analysisResultId:structure.resultId(), documentId:workspace.document.documentId,
+      read: () => workspace && ({ ...focused.snapshot(), selectedId:selectedId(), mapping:panels.inspector.mapping,
+        analysisResultId:structure.resultId(), documentId:workspace.document.documentId,
         sourceRevision:workspace.document.sourceRevision, graphId:collection.active(), viewport:canvas.viewport(), mount }),
       object: id => workspace?.query.getObject(id),
       named: (name, field) => aigNavigationNames(workspace.document.model.model, name, field),
       connections: id => workspace?.query.connections(id),
-      select: (id, focus) => select(id, focus, { reportToCommand: true }),
+      select: (id, focus, mapping) => select(id, focus, { reportToCommand: true, mapping }),
       zoom: id => focusSelection(id, true), roots:focused.rootsAction, canNavigate:focused.canNavigate,
       analysis: id => ({critical:workspace.query.criticalNodes.has(id) || workspace.query.criticalEdges.has(id)}),
       depth(fanin, fanout) {

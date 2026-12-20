@@ -16,14 +16,31 @@ function label(workspace, id) {
   return source && object.label !== source.id ? `${text} · ${source.id} (${id})` : text;
 }
 const node = (workspace, id, text = label(workspace, id)) => `<button type="button" class="selection-link" data-aig-select="${attr(id)}">${html(text)}</button>`;
-function formulaName(workspace, id) {
-  const signal = workspace.query.nodeById.get(id);
-  if (aigDefinitionRef(signal)?.inverted) return id;
-  const name = (signal?.kind === "pi" && signal.primaryNameMapping?.name) || signal?.label || id;
-  if (signal?.kind !== "pi" && /^\d+$/.test(name)) return name;
-  return literalName(name);
-}
 const literalName = name => /^[\p{L}_$][\p{L}\p{N}_$./\[\]-]*$/u.test(name) ? name : JSON.stringify(name);
+function formulaSignals(workspace, result) {
+  const ids = [result.rootId, ...result.inputIds];
+  const refs = new Map(ids.map(id => [id, aigDefinitionRef(workspace.query.nodeById.get(id))]));
+  const sourceIds = new Set([...refs.values()].map(ref => ref?.id));
+  const internal = id => sourceIds.has(id) || !refs.get(id) ? `internal(${id})` : id;
+  const definitions = [];
+  for (const [id, ref] of refs) {
+    if (!ref?.inverted) continue;
+    const source = literalName(ref.id);
+    definitions.push(`${internal(id)} = ¬${refs.has(ref.id) ? "source(" + source + ")" : source}`);
+  }
+  function signalLabel(id) {
+    const ref = refs.get(id);
+    if (ref && !ref.inverted) return literalName(ref.id);
+    if (workspace.query.nodeById.get(id)?.kind === "constant") return "0";
+    return internal(id);
+  }
+  function pinLabel(id) {
+    const mapped = workspace.query.nodeById.get(id)?.primaryNameMapping;
+    return mapped && !mapped.inverted && mapped.name !== refs.get(id)?.id
+      ? signalLabel(id) + " · " + literalName(mapped.name) : signalLabel(id);
+  }
+  return { signalLabel, pinLabel, definitions };
+}
 const action = (id, text) => `<button type="button" class="mini-button" data-aig-analysis-action="${id}">${text}</button>`;
 const heading = (workspace, result) => result.category === "block" ? `${names[result.kind]} · ${label(workspace, result.rootId)}`
   : `${label(workspace, result.stemId)} → ${label(workspace, result.mergeId)}`;
@@ -116,7 +133,7 @@ export function renderAigStructureNavigator(workspace, view = {}) {
   const roots = view.query?.uniqueRoots;
   const empty = filtered ? `No matching ${names[view.type]} candidates in these results.`
     : data?.status === "partial" ? "None found in the analyzed portion." : "No results in the current analysis.";
-  return `${scope}<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong role="status">${html(analysisStatusText(status))}</strong>
+  return `<div class="aig-analysis-summary">${scope}<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong role="status">${html(analysisStatusText(status))}</strong>
     ${status === "running" ? action("cancel", "Cancel") : action("run", status === "idle" ? "Analyze" : "Analyze again")}</div>
     ${view.error ? `<p class="details-empty">${html(view.error)}</p>` : ""}
     ${aigTabs("analysis-category", "Structure analysis", [["reconvergence", `Reconvergence (${count(recon)})`], ["block", `Blocks (${count(block)})`]], category)}
@@ -126,7 +143,7 @@ export function renderAigStructureNavigator(workspace, view = {}) {
       ${filtered ? action("clear-filter", "Clear filter") : ""}` : ""}
     ${limits(block, "Blocks")}${limits(recon, "Reconvergence")}
     ${hidden ? `<p class="details-empty">Current result outside this list. ${action("reveal", "Show current result")}</p>` : ""}
-    <div class="aig-nav-scroll">${resultList(workspace, view, results, {
+    </div><div class="aig-nav-scroll">${resultList(workspace, view, results, {
       id: "analysis-" + category, ref: "analysis-results", label: "Analysis results", category,
       criteria: category === "block" ? view.type : null, page: view.page, selectedIndex, revealLabel: "Show current result"
     })}${!results.length && settled ? `<p class="details-empty">${empty}</p>` : ""}</div>`;
@@ -142,17 +159,8 @@ export function renderAigStructureInspector(workspace, view, objectId) {
     ${selected.category === "block" ? blockDetails(workspace, selected, view) : reconDetails(workspace, selected, view)}</section>`;
 }
 function blockDetails(workspace, result, view) {
-  const signalIds = new Set([result.rootId, ...result.inputIds]);
-  const formulaNames = new Set([...signalIds].map((id) => formulaName(workspace, id)));
-  const ambiguous = formulaNames.size < signalIds.size;
-  const signalLabel = (id) => ambiguous ? id : formulaName(workspace, id);
-  const pinLabel = (id) => ambiguous ? id + " · " + formulaName(workspace, id) : signalLabel(id);
+  const { signalLabel, pinLabel, definitions } = formulaSignals(workspace, result);
   const root = signalLabel(result.rootId);
-  const definitions = [];
-  for (const id of signalIds) {
-    const definition = aigDefinitionRef(workspace.query.nodeById.get(id));
-    if (definition?.inverted) definitions.push(`${id} = ¬${literalName(definition.id)}`);
-  }
   const positive = view.query.functionAtUse(result), negative = view.query.functionAtUse(result, true);
   const formula = view.query.formula(positive, signalLabel);
   return `<h4>Function at the positive root</h4><p class="aig-analysis-formula">${html(root)} = ${html(formula)}</p>

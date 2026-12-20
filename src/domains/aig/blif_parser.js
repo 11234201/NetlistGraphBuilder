@@ -7,39 +7,67 @@ export function parseBlifSource(text, options = {}) {
   requireAig(text.length <= AIG_IMPORT_LIMITS.sourceCharacters, "BLIF source exceeds the 16 MiB import limit", source);
   const declarations = [];
   const mappingCandidates = [];
-  let pending = "";
-  let pendingLine = 0;
-  let pendingColumn = 1;
+  let pending = null;
+  let previousRow = null;
   let current = null;
-  const lines = text.split(/\r?\n/);
-  for (let index = 0; index < lines.length; index++) {
-    if (lines[index].trimStart().startsWith("#")) {
-      const match = /^\s*#\s*([^#\s]+)\s+([^\s]+)\s*$/.exec(lines[index]);
+  let offset = 0, line = 0;
+  while (offset < text.length) {
+    const newline = text.indexOf("\n", offset);
+    const end = newline < 0 ? text.length : newline;
+    const raw = text.slice(offset, end);
+    offset = end + 1;
+    line++;
+    if (raw.trimStart().startsWith("#")) {
+      const match = /^\s*#\s*([^#\s]+)\s+([^\s]+)\s*$/.exec(raw);
       if (match) {
-        const location = { line: index + 1, column: lines[index].indexOf("#") + 1 };
+        const location = { line, column: raw.indexOf("#") + 1 };
         requireAig(mappingCandidates.length < AIG_IMPORT_LIMITS.objects, "BLIF name mapping count exceeds the import limit",
           source, location, "blif.mapping-limit");
         mappingCandidates.push({ signalId: match[1], name: match[2], ...location });
       }
       continue;
     }
-    let part = lines[index].split("#", 1)[0].trim();
-    if (!pending) { pendingLine = index + 1; pendingColumn = lines[index].search(/\S/) + 1; }
-    if (part.endsWith("\\")) { pending += `${part.slice(0, -1)} `; continue; }
-    part = `${pending}${part}`.trim();
-    pending = "";
-    if (!part) continue;
-    const fields = part.split(/\s+/);
-    const location = { line: pendingLine, column: pendingColumn };
+    const comment = raw.indexOf("#");
+    const part = (comment < 0 ? raw : raw.slice(0, comment)).trimEnd();
+    const continued = part.endsWith("\\");
+    // Store a run only for adjacent identical physical cover rows. Line and
+    // column for every occurrence remain exact, even across CRLF input.
+    if (!pending && !continued && previousRow?.text === part && previousRow.end + 1 === line) {
+      previousRow.end = line;
+      previousRow.row.repeat = line - previousRow.row.line + 1;
+      continue;
+    }
+    previousRow = null;
+    const statement = pending || { fields: [], positions: [] };
+    for (const token of (continued ? part.slice(0, -1) : part).matchAll(/\S+/g)) {
+      statement.fields.push(token[0]);
+      statement.positions.push({ line, column: token.index + 1 });
+    }
+    if (continued) { pending = statement; continue; }
+    pending = null;
+    const { fields, positions } = statement;
+    if (!fields.length) continue;
+    const location = positions[0];
     if (fields[0].startsWith(".")) {
-      current = { directive: fields[0], arguments: fields.slice(1), rows: [], ...location };
+      current = { directive: fields[0], arguments: fields.slice(1), argumentPositions: positions.slice(1), rows: [], ...location };
       declarations.push(current);
       requireAig(declarations.length <= AIG_IMPORT_LIMITS.objects, "BLIF declaration count exceeds the import limit", source, location);
     } else {
       requireAig(current?.directive === ".names", "BLIF cover must follow .names", source, location);
-      current.rows.push({ fields, ...location });
+      const row = { fields, ...location };
+      current.rows.push(row);
+      if (location.line === line) previousRow = { row, text: part, end: line };
     }
   }
-  requireAig(!pending, "Unfinished BLIF continuation", source, { line: pendingLine });
+  requireAig(!pending, "Unfinished BLIF continuation", source, pending?.positions[0] || { line });
   return { format: "blif", declarations, mappingCandidates };
+}
+
+// Source readers can recover each original row without expanding the AST.
+// Validation needs only the first occurrence of an identical contiguous run.
+export function* blifCoverRows(declaration) {
+  for (const row of declaration.rows) {
+    if (!row.repeat) yield row;
+    else for (let i = 0; i < row.repeat; i++) yield { fields: row.fields, column: row.column, line: row.line + i };
+  }
 }

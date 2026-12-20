@@ -76,12 +76,17 @@ export function createAigSourceActions({ windowTarget, storage, collection, open
         if (saved) {
           const entry = collection.restore(saved);
           const unavailable = saved.unavailable || [];
+          const mismatches = (saved.entries ?? [saved]).filter(item => item.levelIssue);
+          if (mismatches.length) diagnostics.emit("warning", "persistence", "Saved AIG levels could not be verified", {
+            operation: "aig.workspace.load", code: "aig.level-mismatch", graphId: mismatches[0].id,
+            graphCount: mismatches.length, recovery: "choose-without-levels"
+          });
           if (unavailable.length) diagnostics.emit("warning", "persistence", "Some saved AIG graphs are unavailable", {
             operation: "aig.workspace.load", code: "aig.workspace.partial", graphId: unavailable[0].id,
             fileName: unavailable[0].name, unavailableCount: unavailable.length, retainedCount: saved.entries.length,
             error: unavailable[0].error, recovery: "keep-validated-graphs"
           });
-          if (entry) {
+          if (entry && !entry.levelIssue) {
             const request = beginImport();
             const restored = await open("aig", entry.source, { ...entry.view, source: entry.source, graphId: entry.id }, request);
             if (!request.isLatest()) return;

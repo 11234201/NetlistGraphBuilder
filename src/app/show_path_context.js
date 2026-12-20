@@ -4,6 +4,7 @@ import { normalizeShowPath } from "../contracts/show_path.js";
 import { pathLookupFor } from "./show_path_lookup.js";
 import { aigPathLookupFor } from "./aig_path_lookup.js";
 import { aigEndpointKey } from "../domains/aig/path_endpoints.js";
+import { aigBindingFor } from "../contracts/aig_identity.js";
 import { aigEmptyView } from "../domains/aig/empty_view.js";
 import { createCrossHierarchyEndpointPicker, crossHierarchyEndpointKey, readCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
 
@@ -97,7 +98,7 @@ export function netlistPathContext({ document, design, session, side, graph, ful
   };
 }
 
-export function aigPathContext(ws, session, select, apply) {
+export function aigPathContext(ws, session, select, apply, selectedMapping) {
   const model = ws.document.model.model;
   const lookup = aigPathLookupFor(ws);
   const selected = session.selectedObjectRef?.localId;
@@ -108,12 +109,24 @@ export function aigPathContext(ws, session, select, apply) {
       try { return JSON.parse(key)[0]; } catch { return null; }
     },
     graph: ws.displayModel, path: ws.path, selectedKey: ws.query.nodeById.has(selected) ? selected : null,
+    resolveSelectedKey() {
+      const node = ws.query.nodeById.get(selected);
+      if (!node) return null;
+      if (selectedMapping?.nodeId !== selected) return selected;
+      const mapping = aigBindingFor(node, selectedMapping);
+      return mapping ? aigEndpointKey(node, mapping) : selected;
+    },
     notes: [...(ws.outsideRoots.length ? ["Roots outside Show Path: " + ws.outsideRoots.join(", ")] : []),
       ...(ws.truncated ? ["Focused budget reached"] : [])],
     diagnostic: { documentId: ws.document.documentId, documentRevision: ws.document.sourceRevision,
       sessionId: session.sessionId, viewScopeId: ws.analysisScopeLabel },
     get boundaries() { return pathDisplayBoundaries(ws.displayModel); },
-    index: () => ws.feature.pathIndex(model), visible: (id) => ws.positionedNodes.has(id), locate: select,
+    index: () => ws.feature.pathIndex(model), visible: (id) => ws.positionedNodes.has(id),
+    locate(id, row) {
+      const endpoint = row?.key && ws.feature.pathIndex(model).endpoints.get(row.key);
+      const ref = endpoint?.displayId === id && endpoint.binding;
+      return select(id, true, { mapping: ref ? { ...ref, nodeId: id } : undefined });
+    },
     searchKey(result) {
       const bindings = (result.bindings || []).map(ref => aigEndpointKey(result, ref));
       if (bindings.length > 1) return null;

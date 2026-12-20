@@ -1,3 +1,64 @@
+import { analysisRange } from "./analysis_display.js";
+
+export const AIG_PANEL_PAGE_SIZE = 100;
+
+// The document query owns the indexes. Selection changes reuse the last
+// filtered/sorted result instead of scanning the model on every click.
+const panelIndexes = new WeakMap();
+
+export function revealAigNavigatorSelection(workspace, options, selectedId, fanoutThreshold = options?.fanoutThreshold) {
+  let next = { ...options, tab: "objects" };
+  let { context, type, analysisFilter, threshold } = getObjectView(workspace, { ...next, fanoutThreshold });
+  if (!context.query.nodeById.has(selectedId)) return next;
+  if (context.objects.findKey(selectedId) < 0) {
+    const node = context.query.nodeById.get(selectedId);
+    if (!matchesType(type, node.kind)) next.type = "all";
+    if (!matchesAnalysis(workspace, analysisFilter, threshold, node)) next.analysisFilter = "all";
+    if (next.query && !context.objects.matches(node)) next.query = "";
+    ({ context } = getObjectView(workspace, { ...next, fanoutThreshold }));
+  }
+  return { ...next, page: Math.floor(context.objects.findKey(selectedId) / AIG_PANEL_PAGE_SIZE) };
+}
+
+export function getIndexes(workspace) {
+  let context = panelIndexes.get(workspace.query);
+  if (!context) {
+    context = { query: workspace.query, fanoutCounts: new Map() };
+    panelIndexes.set(workspace.query, context);
+  }
+  return context;
+}
+
+export function thresholdOf(options) {
+  const value = Number(options.fanoutThreshold);
+  return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 2;
+}
+
+const matchesType = (type, kind) => type === "all" || type === kind || type === "ports" && ["pi", "po"].includes(kind);
+const matchesAnalysis = (workspace, filter, threshold, entry) =>
+  (filter !== "critical" || workspace.query.criticalNodes.has(entry.id)) &&
+  (filter !== "fanout" || (workspace.document.analysis.fanout[entry.id] || 0) >= threshold);
+
+export function getObjectView(workspace, options) {
+  const context = getIndexes(workspace);
+  const type = ["all", "pi", "po", "and", "constant"].includes(options.type) ? options.type : "ports";
+  const query = String(options.query || "");
+  const analysisFilter = ["critical", "fanout"].includes(options.analysisFilter) ? options.analysisFilter : "all";
+  const sort = ["depth", "fanout"].includes(options.sort) ? options.sort : "name";
+  const threshold = thresholdOf(options);
+  const baseKey = JSON.stringify([type, analysisFilter, sort, analysisFilter === "fanout" && threshold]);
+  objectRows(workspace, context, { baseKey, query, sort, eligible: entry =>
+    matchesType(type, entry.kind) && matchesAnalysis(workspace, analysisFilter, threshold, entry) });
+  return { context, type, query, analysisFilter, sort, threshold };
+}
+
+export function readAigNavigatorPage(workspace, options) {
+  const entries = options.tab === "names" ? nameRows(workspace, getIndexes(workspace), options.nameQuery)
+    : getObjectView(workspace, options).context.objects;
+  const { page, start, end } = analysisRange(entries.count, options.page, AIG_PANEL_PAGE_SIZE);
+  return { page: page + 1, total: entries.count, entries: Array.from({ length: end - start }, (_, i) => entries.at(start + i)) };
+}
+
 // The sorted base owns original row numbers. Each projection captures its own
 // order and reader so a new filter cannot change already mounted rows.
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;

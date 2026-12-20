@@ -1,5 +1,5 @@
 import { copyBrowserText } from "../platform/browser_clipboard.js";
-import { revealAigNavigatorSelection } from "../ui/aig_panels.js";
+import { revealAigNavigatorSelection } from "../ui/aig_navigator_rows.js";
 import { selectAigInspectorTab } from "./aig_panel_state.js";
 
 // The delegated buttons and remote "ui page" share the same list owner.

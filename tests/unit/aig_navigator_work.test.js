@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { createAigQuery, buildAigSearchIndex, searchAigIndex } from "../../src/domains/aig/aig_query.js";
-import { readAigNavigatorPage, renderAigNavigator, revealAigNavigatorSelection } from "../../src/ui/aig_panels.js";
+import { readAigNavigatorPage, revealAigNavigatorSelection } from "../../src/ui/aig_navigator_rows.js";
+import { renderAigNavigator } from "../../src/ui/aig_panels.js";
 
 function workspace(count = 400) {
   const names = Array.from({ length: count }, (_, i) => "data_" + i.toString().padStart(4, "0"));

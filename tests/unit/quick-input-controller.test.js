@@ -11,7 +11,7 @@ import { createWorkbenchActivity } from "../../src/application/workbench_activit
 import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { createAigCollection } from "../../src/app/aig_collection.js";
-import { aigLevelFailureDetails, readAigLevelFile, requireAigLevelTarget } from "../../src/app/aig_level_input.js";
+import { aigLevelFailureDetails, readAigLevelFile, readAigSourceFile, requireAigLevelTarget } from "../../src/app/aig_level_input.js";
 import { createAigSourceActions } from "../../src/app/aig_source_actions.js";
 import { AIG_IMPORT_LIMITS } from "../../src/domains/aig/aig_diagnostics.js";
 
@@ -155,6 +155,20 @@ test("modal dialogs isolate clipboard and drops without interrupting the prior i
   assert.ok(prior.isCurrent());
   await windowTarget.listeners.paste(paste);
   assert.deepEqual(loaded, [text]);
+});
+
+test("oversized Open design AIG does not read the body or skip the next graph", async () => {
+  const loaded = [], errors = [];
+  const controller = createQuickInputController({ elements: inputElements(), readAigFile: readAigSourceFile, setStatus() {},
+    loadText: (_text, options) => loaded.push([options.label, Boolean(options.append)]),
+    logProcess: (_level, _scope, _message, details) => errors.push(details) });
+  const receipt = await controller.loadFiles([
+    { name: "huge.blif", size: AIG_IMPORT_LIMITS.sourceCharacters * 3 + 4, text: assert.fail },
+    { name: "next.blif", text: async () => ".model x\n.end" }
+  ]);
+  assert.deepEqual(receipt.files.map(file => file.status), ["failed", "committed"]);
+  assert.deepEqual(loaded, [["next.blif", false]]);
+  assert.deepEqual(errors.map(error => error.code), ["aig.source-limit"]);
 });
 
 test("AIG file, drop, direct paste and dialog share the cancellable input request", async () => {

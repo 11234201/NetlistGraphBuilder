@@ -39,7 +39,8 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     get("focusedToolbar").hidden = !focused;
     text("focusedDepthScope", compare ? "Depths: both views" : "Depths: this view");
     const activeRoot = get("focusedRootsList").querySelector(".is-active");
-    text("focusedRootPreview", activeRoot?.querySelector("[data-focused-root-activate]")?.textContent || activeRoot?.textContent?.replace(/×$/, "") || "Choose a cell and add a root");
+    text("focusedRootPreview", context.focusedRootPreview || activeRoot?.querySelector("[data-focused-root-activate]")?.textContent ||
+      activeRoot?.textContent?.replace(/×$/, "") || "Choose a cell and add a root");
     text("sourceBadge", context.sourceLabel);
     get("sourceBadge").title = context.sourceLabel;
     const status = get("statusBar");

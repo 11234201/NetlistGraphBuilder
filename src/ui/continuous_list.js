@@ -393,6 +393,9 @@ export function mountContinuousList(host, options) {
   indexRows(state.query || "");
   const pos = restored();
   if (options.restore !== false && total && pos > 0) pending = { pos, inset: state.inset };
-  paint();
+  // A large Inspector selection may be superseded before the next frame.
+  // The provider is already registered, so explicit page requests stay synchronous.
+  if (options.deferFirstPaint) schedule();
+  else paint();
   return controller;
 }

@@ -2,6 +2,20 @@
 // ABC DOT retains its version 1 identity policy.
 export const AIG_NORMALIZATION_VERSION = 2;
 
+// Search and Objects can point at either a name mapping or an unmapped
+// physical source. A copy from a report or archive must still match this node.
+export function aigBindingFor(node, binding) {
+  if (!node || !binding || binding.nodeId != null && binding.nodeId !== node.id) return null;
+  if (binding.signalId !== undefined) {
+    return node.nameMappings?.find(row => row.nodeId === binding.nodeId && row.signalId === binding.signalId &&
+      row.name === binding.name && row.usage === binding.usage && row.inverted === binding.inverted &&
+      row.conflict === binding.conflict && row.line === binding.line) || null;
+  }
+  return node.sourceRefs?.find(ref => ref.id === binding.id && ref.label === binding.label &&
+    ref.inverted === binding.inverted && ref.line === binding.line && ref.column === binding.column &&
+    ref.alias === binding.alias && ref.generatedFor === binding.generatedFor) || null;
+}
+
 // A folded alias can be earlier in source order and can have opposite polarity.
 // Constants and expanded helper gates do not have a unique defining signal.
 export function aigDefinitionRef(node) {
@@ -18,6 +32,11 @@ export function aigDefinitionRef(node) {
 export function aigSignalText(node) {
   return [node.id, node.label, ...(node.sourceRefs || []).flatMap(ref => [ref.id, ref.label]),
     ...(node.nameMappings || []).map(row => row.name)].join(" ");
+}
+
+export function matchesAigRoot(node, filter = "") {
+  const term = filter.trim().toLowerCase();
+  return !term || Boolean(node && (aigSignalText(node) + " " + node.kind).toLowerCase().includes(term));
 }
 
 export function aigMatchRank(term, { sourceId, mappedName, internalId, label, kind }) {

@@ -1,4 +1,5 @@
 import { runWorkerTask } from "../../foundation/worker_task.js";
+import { adoptWorkerSnapshot } from "../../foundation/immutable_snapshot.js";
 import { buildAigSearchIndex } from "./aig_query.js";
 import { parseAigRequest } from "./parse_request.js";
 import { restoreAigView } from "./aig_restore_view.js";
@@ -48,6 +49,7 @@ function parse(input, context, validateOnly) {
   return runWorkerTask({ name, format, levelFile, size: text?.length, text: previous ? undefined : text,
     previous, documentId, sourceRevision, validateOnly, legacyView }, {
     workerFactory, signal, onProgress, runInline: parseAigRequest,
+    adopt: value => adoptWorkerSnapshot(value, { signal, reuseDescendants: true }),
     finish(value) {
       const valid = validateOnly ? ["abc-dot", "blif"].includes(value)
         : value?.domainId === "aig" && Array.isArray(value.model?.model?.nodes) && Array.isArray(value.searchIndex)

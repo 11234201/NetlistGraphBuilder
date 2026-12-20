@@ -7,7 +7,8 @@ import { captureDialogFocus } from "./dialog_focus.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
 export function createQuickInputController({ elements, windowTarget, loadText, setStatus, logProcess, revealFailures, createNetlistImportBatch, parseJsonAttachmentFile,
-  importRequests, readClipboardTarget, getInputPriority = getQuickInputPriority, getLevelTarget, readLevelFile, schedule = defaultSchedule }) {
+  importRequests, readClipboardTarget, getInputPriority = getQuickInputPriority, getLevelTarget, readLevelFile, readAigFile,
+  chooseAigDrop, schedule = defaultSchedule }) {
   const reportFailure = (error, message, context = {}) => {
     if (readErrorField(error, "name") === "AbortError") return;
     let sequence;
@@ -49,8 +50,12 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
       throw Object.assign(new Error(streamed ? "Liberty source exceeds the 16 GiB limit" : "Liberty maxBytes exceeded (64 MiB)"),
         { code: "liberty.source-limit" });
   };
-  const readEntry = (entry) => entry.classificationText ?? (entry.kind === "level"
-    ? readLevelFile(entry.file, importRequest.signal) : entry.file.text());
+  function readEntry(entry) {
+    if (entry.classificationText != null) return entry.classificationText;
+    if (entry.kind === "level") return readLevelFile(entry.file, importRequest.signal);
+    if (entry.kind === "aig" && readAigFile) return readAigFile(entry.file, importRequest.signal);
+    return entry.file.text();
+  }
   let dialogSession = 0;
   let pendingSubmission = null;
   const formControl = (selector) => elements.textForm?.querySelector?.(selector);
@@ -200,6 +205,15 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     sortQuickInputBatch(entries, getInputPriority);
     const needsNetlist = batchNeedsNetlist(entries, files.length);
     const seenKind = { netlist: false, timing: false, aig: false };
+    if (batchOptions.drop && chooseAigDrop) {
+      const count = entries.filter(entry => entry.kind === "aig").length;
+      const netlists = entries.filter(entry => entry.kind === "netlist").length;
+      if (count || netlists) {
+        const choice = await chooseAigDrop(count, importRequest.signal, netlists);
+        if (!isCurrent(requestId) || !["append", "replace"].includes(choice)) return "cancelled";
+        seenKind.aig = choice === "append";
+      }
+    }
     for (const entry of entries) {
       if (!isCurrent(requestId)) return;
       if (pairs.attachedLevels.has(entry)) continue;
@@ -454,7 +468,8 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     event.preventDefault();
     const files = [...(event.dataTransfer?.files || [])];
     clearDrag();
-    if (!modalOpen() && files.length > 0) loadFiles(files).catch((error) => reportFailure(error, `Drop failed: ${errorMessage(error)}`, { operation: "drop-files" }));
+    if (!modalOpen() && files.length > 0) loadFiles(files, { drop: true }).catch((error) =>
+      reportFailure(error, `Drop failed: ${errorMessage(error)}`, { operation: "drop-files" }));
   });
   windowTarget?.addEventListener("dragend", clearDrag);
   windowTarget?.addEventListener("paste", async (event) => {

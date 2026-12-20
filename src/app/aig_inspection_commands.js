@@ -1,11 +1,12 @@
-import { readAigNavigatorPage } from "../ui/aig_panels.js";
+import { readAigNavigatorPage } from "../ui/aig_navigator_rows.js";
+import { compactAigRow } from "./aig_command_rows.js";
 import { demand, resultPage, resultSummary, analysisStatus, pathItems } from "./structure_command_results.js";
 
 const categories = {reconvergence:"reconvergence",blocks:"block",block:"block"};
 const blockTypes = {all:"all",xor:"xor",xor2:"xor",xnor:"xnor",xnor2:"xnor",mux:"mux",mux2:"mux"};
 const overlays = {critical:"critical",fanout:"fanout","block-labels":"structureLabels","dim-outside":"structureDim"};
 
-export function createAigInspectionCommands({read, readPanels, selectedId, policy, changePresentation,
+export function createAigInspectionCommands({read, readPanels, selectedId, policy, changePresentation, readGraphId,
     changeStyle, panelEvent, structure, renderPanels, positionList, syncControls, persist}) {
   return async ({name,args,opts}) => {
     const workspace = demand(read(), "DOMAIN_MISMATCH", "Open an AIG first");
@@ -45,6 +46,10 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
       const next = {...panels.navigator,...values,tab,page:requested - 1,fanoutThreshold:policy().fanoutThreshold};
       const result = readAigNavigatorPage(workspace.presentation,next);
       demand(result.page === requested,"PAGE_OUT_OF_RANGE","Navigator page is out of range");
+      if (opts.compact) {
+        const scope = { documentId:owner.documentId, sourceRevision:owner.sourceRevision, graphId:readGraphId?.() };
+        result.entries = result.entries.map(row => compactAigRow(row, scope));
+      }
       Object.assign(panels.navigator,values,{tab,page:requested - 1});
       renderPanels();
       positionList?.(tab, { page: requested });

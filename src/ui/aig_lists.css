@@ -19,18 +19,19 @@
 #domainNavigator .aig-object-list .module-hierarchy-link { min-height: 42px; }
 
 /* Bound the analysis summary while leaving the result list room to scroll. */
-#domainNavigator [data-aig-nav-content="analysis"] > :is(p,.aig-analysis-status) {
+#domainNavigator .aig-analysis-summary { display: contents; }
+#domainNavigator .aig-analysis-summary > :is(p,.aig-analysis-status) {
   margin-block: 3px;
   line-height: 1.35;
   font-size: 12px;
 }
-#domainNavigator [data-aig-nav-content="analysis"] > .recon-scope {
+#domainNavigator .aig-analysis-summary > .recon-scope {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#domainNavigator [data-aig-nav-content="analysis"] > .mini-button { align-self: flex-start; }
-#domainNavigator [data-aig-nav-content="analysis"] > .aig-panel-tabs { margin-bottom: 0; }
+#domainNavigator .aig-analysis-summary > .mini-button { align-self: flex-start; }
+#domainNavigator .aig-analysis-summary > .aig-panel-tabs { margin-bottom: 0; }
 #domainInspector .aig-structure-details > .inspector-object-header {
   position: sticky;
   top: 0;
@@ -46,6 +47,19 @@
 }
 [data-aig-list] .aig-analysis-list { margin: 0; }
 [data-aig-list] .aig-analysis-list > li[data-row-number] { margin: 0; padding-block: 3px; }
+
+/* A narrow drawer needs space for a row between the list header and footer.
+   Scroll the summary and filters away instead of shrinking the row viewport. */
+@media (max-height: 680px) {
+  #domainNavigator :is(.aig-analysis-summary,.aig-object-filters) {
+    display: block;
+    overflow-y: auto;
+    max-height: max(64px, calc(100% - 162px));
+    flex: 0 1 auto;
+  }
+  #domainNavigator .aig-object-filters { display: grid; }
+  #domainNavigator .aig-nav-scroll :is(.list-tools,.list-foot,.list-note) { position: static; }
+}
 
 #domainNavigator .aig-name-records, #domainInspector [data-aig-list] table {
   table-layout: fixed;

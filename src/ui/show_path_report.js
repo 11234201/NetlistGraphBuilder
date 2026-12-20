@@ -72,7 +72,7 @@ export function renderPathReportDetail({ current, section, row, sourceLevels, bu
     `<div><dt>From start</dt><dd>${escapeHtml(levelRange(distances.from, true))}</dd></div></dl>`;
   return `<div class="path-detail-main"><strong class="path-detail-name" title="${escapeHtml(objectName(row))}">${escapeHtml(objectName(row))}</strong>` +
     `<div class="path-row-actions">${button("Copy", "copy", index)}` +
-    `${current.visible(row.displayId) ? button("Locate", "locate", index) : ""}` +
+    `${current.visible(row.displayId) ? button(row.cutReason ? "Locate boundary" : "Locate", "locate", index) : ""}` +
     `${section === "starts" && row.reachable && row.distancesAvailable !== false ? button("From this start", "from", index) : ""}</div></div>` +
     `<div class="path-detail-facts">${detail}` +
     `<div class="path-detail-meta">${row.identity ? escapeHtml(row.identity) + " · " : ""}${row.boundary ? `<span>${escapeHtml(row.boundary)}</span> · ` : ""}` +

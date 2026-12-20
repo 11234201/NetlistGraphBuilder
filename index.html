@@ -289,6 +289,17 @@
         <form method="dialog"><button value="cancel">Cancel</button> <button id="aigExampleStart" value="start" autofocus>Open example</button></form>
       </div>
     </dialog>
+    <dialog id="aigDropDialog" class="text-input-dialog help-dialog" aria-labelledby="aigDropTitle" aria-describedby="aigDropDescription">
+      <form method="dialog" class="text-input-form">
+        <header><h2 id="aigDropTitle">Add or replace AIG graphs?</h2></header>
+        <div class="help-content"><p id="aigDropDescription"></p></div>
+        <footer>
+          <button class="dialog-button" value="cancel" autofocus>Cancel</button>
+          <button class="dialog-button danger-action" value="replace">Replace collection</button>
+          <button class="dialog-button" value="append">Append graphs</button>
+        </footer>
+      </form>
+    </dialog>
     <dialog id="aigGraphsDialog" class="provider-snapshot-panel" aria-labelledby="aigGraphsTitle">
       <header class="panel-title"><h2 id="aigGraphsTitle">AIG graphs</h2><button type="button" class="square-button" aria-label="Close graph list" autofocus>×</button></header>
       <p id="aigGraphsSummary"></p>

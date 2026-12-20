@@ -28,18 +28,37 @@ export function pathDistanceData(read) {
 
 // Both adapters expose pin-accurate vertices and real wires. Internal gate
 // arcs have no wire ID. Exactly one vertex on a gate traversal carries cost.
-export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleReason = "combinational-cycle" } = {}) {
+export function createPathIndex(vertices, arcs, endpoints, cuts, options) {
+  const build = buildPathIndex(vertices, arcs, endpoints, cuts, options);
+  let step;
+  do { step = build.next(); } while (!step.done);
+  return step.value;
+}
+
+// Adapters may project vertices and wires during construction instead of
+// building two additional graph-sized arrays before the first yield.
+export function* buildPathIndex(vertices, arcs, endpoints, cuts = [],
+    { cycleReason = "combinational-cycle", vertexFor, arcFor } = {}) {
   checkPathBudget(vertices.length + arcs.length + cuts.length + endpoints.size);
-  const nodes = new Map(vertices.map((v) => [v.id, { ...v, incoming: [], outgoing: [] }]));
-  for (const arc of arcs) {
+  const nodes = new Map(), all = new Set();
+  let scanned = 0;
+  for (const source of vertices) {
+    const vertex = vertexFor ? vertexFor(source) : source;
+    nodes.set(vertex.id, { ...vertex, incoming: [], outgoing: [] });
+    all.add(vertex.id);
+    if (++scanned % 256 === 0) yield;
+  }
+  for (const source of arcs) {
+    const arc = arcFor ? arcFor(source) : source;
     nodes.get(arc.source).outgoing.push(arc);
     nodes.get(arc.target).incoming.push(arc);
+    if (++scanned % 256 === 0) yield;
   }
   for (const cut of cuts) {
     (nodes.get(cut.source).uncertainOutputs ||= []).push(cut);
     (nodes.get(cut.target).uncertainInputs ||= []).push(cut);
+    if (++scanned % 256 === 0) yield;
   }
-  const all = new Set(nodes.keys());
   const orderedIds = [...all].sort();
   let previousKey, previousResult;
   return { endpoints, query(value) {
@@ -77,7 +96,8 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleRea
     const targets = [...new Set(ends.map((ref) => ref.id))];
     const targetIds = new Set(targets);
     const upstream = ends.length ? reachable(nodes, targets, false, work) : all;
-    const members = new Set([...downstream].filter((id) => upstream.has(id)));
+    const members = !starts.length ? upstream : !ends.length ? downstream :
+      new Set([...downstream].filter((id) => upstream.has(id)));
     work.memberNodes = members.size;
     // Unproven connections can qualify coverage, but never become path members.
     const possibleUpstream = cuts.length && ends.length ? reachable(nodes, targets, false, work, true) : upstream;
@@ -169,7 +189,9 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleRea
     function row(ref, levels) {
       const node = nodes.get(ref.id);
       const level = levels.get(ref.id);
-      return { ...ref, label: node.label, ...(node.identity && { identity: node.identity }), displayId: node.displayId, reachable: members.has(ref.id),
+      const identity = ref.key && endpoints.get(ref.key)?.reportIdentity;
+      return { ...ref, label: identity ? ref.name : node.label, ...(identity || node.identity ? { identity: identity || node.identity } : {}),
+        displayId: node.displayId, reachable: members.has(ref.id),
         reachabilityUnknown: !members.has(ref.id) && (unprovenStarts.has(ref.id) || unprovenEnds.has(ref.id)),
         boundary: node.boundary, distanceLabel, toTarget: remaining.get(ref.id) ?? null, distanceUnknown: remaining.get(ref.id) === null,
         partial: members.has(ref.id) && !level, min: level?.min ?? null, max: level?.max ?? null };

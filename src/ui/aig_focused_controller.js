@@ -3,17 +3,18 @@ import { createViewHistory, createHistoryOperations } from "../foundation/view_h
 import { escapeAttr, escapeHtml } from "./html.js";
 import { captureFocusedRootsFocus } from "./focused_roots_focus.js";
 import { isCanvasShortcutBlocked } from "./focus_shortcut.js";
-import { aigDefinitionRef, aigSignalText } from "../contracts/aig_identity.js";
+import { aigDefinitionRef, matchesAigRoot } from "../contracts/aig_identity.js";
 
 const { pushViewHistory, replaceCurrentViewHistory, stepViewHistory } = createHistoryOperations(
   (entry) => ({ ...entry }), (left, right) => JSON.stringify(left) === JSON.stringify(right));
 
 export function createAigFocusedController({ get, readWorkspace, readSession, readSelectionRevision, readAnalysisResult,
-  select, relayout, cancelPending, activateRoot, setStatus, resolveFocusedRootAction, readMapping }) {
+  select, relayout, cancelPending, activateRoot, setStatus, resolveFocusedRootAction, readMapping, readViewport }) {
   let history = createViewHistory();
   const histories = new Map();
   let activeGraph = null;
   let rootListKey = null;
+  let rootPreview = "";
   let pending = null;
   const selectedNode = () => readAnalysisResult() ? null : readSession().selectedObjectRef?.localId;
   function snapshot() {
@@ -24,7 +25,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
   }
   function entry() {
     const session = readSession();
-    return { ...snapshot(), selectedNodeId: session.selectedObjectRef?.localId, transform: session.viewport,
+    return { ...snapshot(), selectedNodeId: session.selectedObjectRef?.localId, transform: readViewport?.() ?? session.viewport,
       presentationPolicy: session.presentationPolicy, mapping: readMapping?.() };
   }
   function reset(graphId) {
@@ -74,12 +75,16 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
     const nodes = roots.map(id => ws.query.nodeById.get(id));
     const counts = new Map();
     for (const node of nodes) counts.set(node.label, (counts.get(node.label) || 0) + 1);
+    rootPreview = "";
     const chips = nodes.map((node) => {
       const { id } = node;
-      if (filter && !(aigSignalText(node) + " " + node.kind).toLowerCase().includes(filter)) return "";
+      const matches = matchesAigRoot(node, filter);
+      const active = id === state.activeFocusedRootNodeId;
+      if (!matches && !active) return "";
       const definition = aigDefinitionRef(node)?.id || node.label || id;
       const label = counts.get(node.label) > 1 ? `${definition} · ${node.kind} · ${id}` : node.label || id;
-      const active = id === state.activeFocusedRootNodeId;
+      if (active) rootPreview = matches ? label : `${label} · hidden by filter`;
+      if (!matches) return "";
       return `<span class="focused-root-chip${active ? " is-active" : ""}"><button type="button" class="focused-root-activate" title="${escapeAttr(definition)}" data-focused-root-activate="${escapeAttr(id)}" aria-pressed="${active}"><span>${escapeHtml(label)}</span></button><button type="button" data-focused-root-remove="${escapeAttr(id)}" aria-label="Remove ${escapeAttr(label)} from Focused roots">×</button></span>`;
     }).join("");
     list.innerHTML = chips || (roots.length ? "No matching roots" : "No roots");
@@ -200,7 +205,8 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
     navigateViewHistory: navigate,
     handleViewHistoryShortcut: shortcut
   };
-  return { commands, reset, retainGraphs, sync, snapshot, changeStyle, rootsAction,
+  return { commands, reset, retainGraphs, sync, snapshot, changeStyle, rootsAction, selectedMapping: readMapping,
+    get rootPreview() { return rootPreview; },
     canNavigate(delta) { return Boolean(stepViewHistory(pending?.options.history || history, delta).entry); },
     changePath: (showPath) => apply({ ...(pending?.focus || snapshot()), showPath }, {}, "show-path.apply") };
 }

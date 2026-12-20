@@ -1,18 +1,24 @@
 import { readonlyCollection } from "./readonly_collection.js";
 
 const snapshots = new WeakSet();
+// Keep bulk registrations out of the session snapshot table. Otherwise a
+// tiny viewport or policy write after several imports can pay for resizing
+// a table containing hundreds of thousands of worker records.
+const workerRecords = new WeakSet();
 
 // A frozen wrapper alone cannot vouch for mutable nested graph records.
 export function isImmutableSnapshot(value) {
-  return snapshots.has(value);
+  return snapshots.has(value) || workerRecords.has(value);
 }
 
 // Only for exclusively owned structured-clone replies. Freeze records in
 // place, replace collections with read-only views, and yield between batches.
 // No partially protected value is published to the artifact store.
-export async function adoptWorkerSnapshot(value, { signal, yieldControl = yieldToHost, allowFunctions = false } = {}) {
+export async function adoptWorkerSnapshot(value, { signal, yieldControl = yieldToHost, allowFunctions = false,
+  reuseDescendants = false } = {}) {
   const seen = new WeakMap();
   const pending = [];
+  const reusable = reuseDescendants ? [] : null;
   function visit(item) {
     if (item === null || typeof item !== "object") {
       if (typeof item === "function") {
@@ -30,6 +36,7 @@ export async function adoptWorkerSnapshot(value, { signal, yieldControl = yieldT
     const target = map ? new Map() : set ? new Set() : item;
     const result = map || set ? readonlyCollection(target) : target;
     seen.set(item, result);
+    reusable?.push(result);
     pending.push({ item, target, result, map, set });
     return result;
   }
@@ -58,7 +65,11 @@ export async function adoptWorkerSnapshot(value, { signal, yieldControl = yieldT
   }
   // Mark the roots reused by the artifact store only after all descendants
   // have been protected, including shared records and cycles.
-  if (root && typeof root === "object") {
+  if (reusable) {
+    // AIG projections reuse individual records, arrays and fanout tables.
+    // A cancelled adoption must never bless a partially frozen cycle.
+    for (const item of reusable) workerRecords.add(item);
+  } else if (root && typeof root === "object") {
     snapshots.add(root);
     for (const item of Object.values(root)) if (item && typeof item === "object") snapshots.add(item);
   }
@@ -87,7 +98,7 @@ export function immutableSnapshot(value, options = {}, seen = new WeakMap()) {
     return value;
   }
   if (value === null || typeof value !== "object") return value;
-  if (snapshots.has(value)) return value;
+  if (isImmutableSnapshot(value)) return value;
   if (seenMap.has(value)) return seenMap.get(value);
   if (value instanceof Map || value instanceof Set) {
     const isMap = value instanceof Map;

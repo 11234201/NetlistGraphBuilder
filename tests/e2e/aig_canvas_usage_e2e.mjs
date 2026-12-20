@@ -71,6 +71,46 @@ await runBrowserTest(async ({ browser, url }) => {
     await policy("fanoutThreshold", 241);
     assert.equal(await high.count(), 0);
     assert.equal(await page.evaluate(() => window.layouts), before);
+    const inputs = el('[data-aig-kind="pi"]');
+    await inputs.first().focus();
+    const [oldId, currentId] = await inputs.evaluateAll(nodes => {
+      window.changes.length = 0;
+      for (const node of nodes) node.dispatchEvent(new PointerEvent("pointerdown", { button:0, bubbles:true }));
+      return nodes.map(node => node.dataset.domainObject);
+    });
+    await el(`[data-aig-inspected-id="${currentId}"]`).waitFor({ state:"attached" });
+    await page.waitForFunction(() => document.querySelectorAll("[data-neighbor-role=output]").length === 960);
+    assert.equal(await el(`[data-aig-edge][data-neighbor-role][aria-label^="${oldId} to"]`).count(), 0);
+    assert.equal(await el(`[data-aig-edge][data-neighbor-role][aria-label^="${currentId} to"]`).count(), 240);
+    assert.equal(await el('[data-aig-cone-trace] [data-neighbor-role] .aig-neighbor-halo[visibility="hidden"]').count(), 0);
+    await inputs.last().focus();
+    const initial = await page.evaluate(() => {
+      window.manifests = 0;
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === "ngb.aig-collection.v1") window.manifests++;
+        return write.call(this, key, value);
+      };
+      for (let i = 0; i < 15; i++) document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+        { key:i ? "ArrowRight" : "ArrowUp", bubbles:true, repeat:i > 1 }));
+      return window.manifests;
+    });
+    assert.equal(initial, 0);
+    await page.waitForFunction(() => window.manifests > 0);
+    assert.equal(await page.evaluate(() => window.manifests), 1);
+    assert.equal((await readAigArchive(page)).selectedId, currentId);
+    const pending = await active();
+    assert.notEqual(pending, currentId);
+    assert.equal(await tabStops.count(), 1);
+    await page.keyboard.press("ArrowRight");
+    const colors = await page.evaluate(() => [document.activeElement, document.querySelector(".aig-node.is-selected")]
+      .map(element => getComputedStyle(element.querySelector(".aig-selection-halo")).stroke));
+    assert.notEqual(colors[0], colors[1]);
+    const focused = await active();
+    await page.keyboard.press("f");
+    assert.equal(await active(), focused);
+    assert.equal((await readAigArchive(page)).selectedId, currentId);
+    assert.equal(await page.evaluate(() => window.layouts), before);
     await el('[data-aig-kind="and"]').first().focus();
     const gate = await active();
     await page.keyboard.press("ArrowDown");

@@ -2,12 +2,13 @@ import { bindAigConnectionHighlight, syncAigLevelControls } from "./aig_controls
 import { createAigPanelInteractions } from "./aig_panel_interactions.js";
 import { createAigPanelDisplay } from "./aig_panel_display.js";
 import { createAigListViews } from "./aig_list_views.js";
-import { updateAigSelectionHighlights } from "./aig_selection_highlights.js";
+import { createAigHighlightPainter } from "./aig_selection_highlights.js";
 import { bindAigCanvasFocus } from "./aig_canvas_focus.js";
+import { aigBindingFor } from "../contracts/aig_identity.js";
 
 export function createAigWorkbenchShell({ document, get, mount, readWorkspace, readPanels, present,
   readStructure, policy, selectedId, isSwitchingStyle, changePresentation, changeStyle, syncFocus,
-  panelEvent, select, persist, clearSearch, reportListFailure, setStatus, centerObject, reportFocusFailure }) {
+  panelEvent, select, persist, clearSearch, reportListFailure, setStatus, centerObject, reportFocusFailure, reportHighlightFailure }) {
   const canvasFocus = bindAigCanvasFocus(mount, readWorkspace, centerObject, reportFocusFailure);
   const navigatorHost = document.createElement("div");
   const inspectorHost = document.createElement("div");
@@ -26,7 +27,10 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
   let savedVisibility = new Map();
   let objectElements = new Map();
   let oldSelectedId = null;
-  let neighborHighlights = new Map();
+  const highlights = createAigHighlightPainter(error => {
+    highlightedDepth = null;
+    reportHighlightFailure(error, selectedId());
+  });
   let highlightedSelectionId = null;
   let highlightedDepth = null;
   let connectionControl = null;
@@ -37,7 +41,9 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     const requested = binding ?? (restoring ? inspector.mapping : undefined);
     mappingIndex = ws.query.mappingIndex(id, requested);
     const row = ws.presentation.document.model.nameMappings?.[mappingIndex];
+    const source = requested?.id && aigBindingFor(ws.query.getObject(id), requested);
     if (row) inspector.mapping = row;
+    else if (source) inspector.mapping = { ...source, nodeId: id };
     else delete inspector.mapping;
   }
   function onFilter(field, value) {
@@ -61,6 +67,12 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (data.aigShowMapping !== undefined) {
       onFilter("nameQuery", "");
       return listViews.position("names", { index: Number(data.aigShowMapping), focus: true });
+    }
+    if (data.aigSourceIndex !== undefined) {
+      const node = readWorkspace().query.getObject(data.aigSelect);
+      const mapping = node?.sourceRefs?.[Number(data.aigSourceIndex)];
+      if (mapping) return select(node.id, true, { mapping });
+      return;
     }
     if (data.aigMappingIndex !== undefined) {
       const mapping = readWorkspace().presentation.document.model.nameMappings?.[Number(data.aigMappingIndex)];
@@ -180,11 +192,11 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (highlightedSelectionId === selectionId && highlightedDepth === options.connectionHighlight) return;
     const highlight = selectionId && workspace.feature.selectionHighlights?.(workspace, selectionId, options);
     const next = highlight?.roles || new Map();
-    mount.querySelector("svg")?.toggleAttribute("data-aig-cone-trace", Boolean(highlight?.dimOutside));
-    updateAigSelectionHighlights(objectElements, neighborHighlights, next, workspace.feature.selectionHighlightColors);
+    highlights.update(objectElements, next, workspace.feature.selectionHighlightColors, () => {
+      mount.querySelector("svg")?.toggleAttribute("data-aig-cone-trace", Boolean(highlight?.dimOutside));
+    });
     highlightedSelectionId = selectionId;
     highlightedDepth = options.connectionHighlight;
-    neighborHighlights = next;
   }
   for (const host of [toolbar, overlays]) host.addEventListener("change", (event) => {
     const field = event.target.dataset.domainPolicy;
@@ -193,19 +205,19 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (field === "viewStyle") { changeStyle(value); return; }
     changePresentation(field, value);
   });
-  function indexObjects() {
+  function indexObjects({ restoring = false } = {}) {
     objectElements = new Map([...mount.querySelectorAll("[data-domain-object]")].map(element => [element.dataset.domainObject, element]));
     canvasFocus.attach(objectElements);
     oldSelectedId = null;
     highlightedSelectionId = null;
     highlightedDepth = null;
-    neighborHighlights = new Map();
+    highlights.reset(restoring ? objectElements : null);
     return objectElements;
   }
   function clearObjects() {
     canvasFocus.clear();
     objectElements.clear();
-    neighborHighlights.clear();
+    highlights.reset();
   }
   function activateCanvasObject(event) {
     if (!readWorkspace()) return;

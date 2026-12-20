@@ -309,7 +309,6 @@ test("block formulas and input mappings distinguish different PI signals with th
   const block = result.blocks.results[0];
   const workspace = { document, query: createAigQuery(document.model, document.analysis) };
   const html = renderAigInspector(workspace, { structure: { query: createStructureQuery(result), selectedId: block.id } });
-  const [first, second] = block.inputIds;
-  assert.ok(html.includes(`${block.rootId} = ${first} ⊕ ${second}`));
-  for (const id of block.inputIds) assert.ok(html.includes(`${id} · shared`));
+  assert.ok(html.includes("y = p ⊕ q"));
+  for (const id of ["p", "q"]) assert.ok(html.includes(`${id} · shared`));
 });
