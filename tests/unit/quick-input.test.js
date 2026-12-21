@@ -79,6 +79,7 @@ test("multi-file quick input orders netlist before timing and Golden", () => {
 test("Level headers in generic tables and paste distinguish AIG levels from timing", () => {
   for (const name of [undefined, "report.CSV", "report.tsv", "report.txt"]) {
     assert.equal(detectQuickInputKind('\uFEFF# generated\n\nrt_level,point,kind\n4,y,po', { name }), "level");
+    assert.equal(detectQuickInputKind('"point", "at_level" kind\ny, 3 pi', { name }), "level");
     assert.equal(detectQuickInputKind('point at rt slack\ny 3 4 1', { name }), "timing");
   }
   assert.equal(detectQuickInputKind('point at rt slack\ny 3 4 1', { name: 'g.LEVEL' }), "level");
@@ -95,6 +96,7 @@ test("CI tables classify as Level for every generic ingress and preserve exact h
     'ci newCiLv\tremark', 'ci\tnewCiLv remark', 'ci "newCiLv"\tremark',
     'ci "note, with comma"\tnewCiLv remark',
     'CI,newCiLv', 'point,newCiLv', 'input,newCiLv,score',
+    'input, newCiLv, score', 'ci, 1, 2, 3, 4, 5, newCiLv',
     'ci,1,2,3,4,5,newCiLv',
     'ci,newCiLv,newCiLv', 'ci,score', 'ci,newcilv', 'ci,"comment newCiLv"', 'ci,"note,newCiLv"'
   ];
@@ -109,8 +111,8 @@ test("CI tables classify as Level for every generic ingress and preserve exact h
 });
 
 test("headerless Timing rows named ci keep numeric and missing values in the Timing domain", () => {
-  const examples = ["ci 3 4 1", "ci,0.3,0.4,0.1", "ci\t0.3\t-\t-", "ci,3,4,1,0.2,0.1,rise,pin",
-    "newCiLv,0.3,0.4,0.1"];
+  const examples = ["ci 3 4 1", "ci,0.3,0.4,0.1", 'ci, "0.3", 0.4, 0.1', "ci\t0.3\t-\t-", "ci,3,4,1,0.2,0.1,rise,pin",
+    'ci, " 0.3 ", "0.4", 0.1', "newCiLv,0.3,0.4,0.1"];
   for (const text of examples) {
     for (const name of [undefined, "report.csv", "report.tsv", "report.txt"]) {
       assert.equal(detectQuickInputKind(text, { name }), "timing", `${name}: ${text}`);
@@ -124,9 +126,19 @@ test("headerless Timing rows named ci keep numeric and missing values in the Tim
   }
 });
 
-test("quoted metadata text mentioning newCiLv does not become an explicit calculation column", () => {
-  for (const header of ['point,at,rt,"annotation newCiLv"', 'point\tat\trt\t"annotation,newCiLv"']) {
-    assert.equal(detectQuickInputKind(`${header}\nx20,3,4,note`, { name: "report.csv" }), "timing");
+test("quoted Timing cells stay intact when distinguishing Level from Timing in files and paste", () => {
+  for (const text of [
+    'point,at,rt,"annotation newCiLv"\nx20,3,4,note',
+    'point, at, rt, "annotation newCiLv"\nx20, 3, 4, note',
+    'point\tat\trt\t"annotation,newCiLv"\nx20\t3\t4\tnote',
+    'point, at, rt, "annotation at_level text"\nx20, 3, 4, note',
+    'point, at, rt, annotation at_level text\nx20, 3, 4, note',
+    '"point", "at", "rt"\n"x20", "3", "4"'
+  ]) {
+    for (const name of [undefined, "report.csv", "report.txt"]) {
+      assert.equal(detectQuickInputKind(text, { name }), "timing", text);
+    }
+    assert.equal(parseTimingLog(text).recordCount, 1);
   }
 });
 

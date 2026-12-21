@@ -165,6 +165,15 @@ try {
     assert.equal(owners[0].details.error.code, "aig.level-unknown-point");
     assert.equal(owners[0].details.error.stack, rejectedPair.error.details.error.cause.stack);
     assert.equal((await graph()).id, before.id);
+    const ciTable = join(dir, "ci_levels.csv");
+    await writeFile(ciTable, [
+      "ci, at, loAt, rt, loRt, at2, rt2, minSlack, maxSlack, orgCiLv, newCiLv, ciCoSlack, slackBudget, fixedPin",
+      "n0, 0.229675, 0.229675, -0.147752, -0.147752, 0.228966, 0.00177974, -0.377426, -0.227186, 2, 2, -0.239477, 0, some/pin/path",
+      "n1, 0.224568, 0.224568, -0.154836, -0.154836, 0.226058, -0.109775, -0.379404, -0.335833, 2, 2, -0.239477, 0, some/pin/path"
+    ].join("\n"));
+    await ok("level","open",ciTable);
+    assert.equal((await graph()).levelFileName, "ci_levels.csv");
+    assert.equal((await inspect()).topologyLevel, 3);
     await ok("text","open","level");
     await ok("text","set","n0 6");
     await ok("text","submit");

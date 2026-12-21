@@ -217,7 +217,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
     // Generic CSV classification must preserve CI schema failures instead of
     // silently treating newCiLv and metadata as Timing AT/RT columns.
-    await choose("fileInput", file("wrong_header.csv", "input,newCiLv,score\nx20,3,7"));
+    await choose("fileInput", file("wrong_header.csv", "input, newCiLv, score\nx20, 3, 7"));
     const headerFailure = page.locator('#processLogList .level-error').filter({ hasText: "wrong_header.csv" });
     await headerFailure.waitFor({ state: "attached" });
     if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();

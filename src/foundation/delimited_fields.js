@@ -52,15 +52,18 @@ export function areNumericOrMissingFields(fields, { start = 0, end = fields.leng
   return fields.slice(start, end).every(field => number.test(field.value.trim()) || missing.test(field.value.trim()));
 }
 
-/** Read one physical text row, retaining empty delimited fields and text values. */
+// Use value for matching and validation, text for copying the original cell.
+// Only unquoted CSV/TSV cells can have padding that is part of their text.
 export function splitDelimitedFields(line, { separator = detectFieldSeparator(line), maxFields = Infinity } = {}) {
   const fields = [];
   let offset = 0;
-  const whitespace = (character) => character === " " || character === "\t";
-  function push(value, column) {
+  // Legacy report headings allow commas and whitespace in the same row.
+  const whitespace = (character) => character === " " || character === "\t" ||
+    (separator === "mixed" && character === ",");
+  function push(value, column, text = value) {
     if (fields.length >= maxFields)
       throw Object.assign(new RangeError("Table field count exceeds its limit"), { column });
-    fields.push({ value, column });
+    fields.push({ value, column, text });
   }
   function quotedValue() {
     const start = offset++;
@@ -78,7 +81,7 @@ export function splitDelimitedFields(line, { separator = detectFieldSeparator(li
     }
     throw syntax("Unterminated quoted field; multiline fields are not supported", start + 1);
   }
-  if (separator === null) {
+  if (separator === null || separator === "mixed") {
     while (offset < line.length) {
       while (whitespace(line[offset])) offset++;
       if (offset >= line.length) break;
@@ -99,22 +102,27 @@ export function splitDelimitedFields(line, { separator = detectFieldSeparator(li
     return fields;
   }
   for (;;) {
+    const cellStart = offset;
+    while (line[offset] !== separator && whitespace(line[offset])) offset++;
     const start = offset;
-    let value;
     if (line[offset] === '"') {
-      value = quotedValue();
+      const value = quotedValue();
       // Spaces outside a quoted CSV/TSV value are formatting, not cell text.
       while (offset < line.length && line[offset] !== separator && whitespace(line[offset])) offset++;
       if (offset < line.length && line[offset] !== separator)
         throw syntax("Expected a separator after the quoted field", offset + 1);
+      push(value, start + 1);
     } else {
       while (offset < line.length && line[offset] !== separator) {
         if (line[offset] === '"') throw syntax("A quote must start a quoted field", offset + 1);
         offset++;
       }
-      value = line.slice(start, offset);
+      let end = offset;
+      while (end > start && whitespace(line[end - 1])) end--;
+      const text = line.slice(cellStart, offset);
+      const value = start === cellStart && end === offset ? text : line.slice(start, end);
+      push(value, (value ? start : cellStart) + 1, text);
     }
-    push(value, start + 1);
     if (offset >= line.length) return fields;
     offset++;
   }

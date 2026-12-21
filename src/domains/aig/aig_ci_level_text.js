@@ -94,7 +94,7 @@ export function* readAigCiLevelRows(file) {
     if (records > AIG_IMPORT_LIMITS.objects)
       throw aigError("CI Level row count exceeds the AIG object limit", file, { line }, "aig.level-limit");
     yield { ci, newCiLv, line, column: fields[0].column, levelColumn: level.column,
-      fields: header.map((name, index) => ({ name, value: fields[index].value })) };
+      fields: header.map((name, index) => ({ name, value: fields[index].text })) };
   }
   if (!records) throw aigError("CI Level file contains no data rows", file, { line: lastLine, column: 1 }, "aig.level-row");
 }

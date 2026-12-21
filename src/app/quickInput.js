@@ -1,7 +1,7 @@
 import { AIG_IMPORT_LIMITS, isAigerSource } from "../contracts/aig_import_limits.js";
 import { jsonAttachmentKind } from "../contracts/json_attachment.js";
 import { parseJsonAttachmentText } from "../foundation/json_error_location.js";
-import { areNumericOrMissingFields, splitDelimitedHeader } from "../foundation/delimited_fields.js";
+import { areNumericOrMissingFields, splitDelimitedFields, splitDelimitedHeader } from "../foundation/delimited_fields.js";
 
 const INPUT_KINDS = new Set(["netlist", "aig", "level", "golden", "timing", "liberty"]);
 const NETLIST_EXTENSIONS = new Set([".v", ".sv"]);
@@ -9,9 +9,12 @@ const TIMING_EXTENSIONS = new Set([".log", ".rpt", ".timing", ".sta"]);
 
 const TIMING_DIRECTIVE_PATTERN = /^\s*@(?:module|stage|unit)\b/im;
 const TIMING_HEADER_PATTERN =
-  /^\s*(?:point|name|object|pin|path|node)(?:\s+|\s*,\s*)(?:at|arrival|rt|rat|required|slack|delay|incr|slew|trans|transition|edge|rf|pol|kind|type)\b/im;
-const TIMING_ROW_PATTERN =
-  /^\s*(?:\\\S+|"[^"]+"|[A-Za-z_$/][\w$.[\]/\\-]*)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)(?:\s+|\s*,\s*)(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)/im;
+  /^\s*("?)(?:point|name|object|pin|path|node)\1(?:\s+|\s*,\s*)("?)(?:at|arrival|rt|rat|required|slack|delay|incr|slew|trans|transition|edge|rf|pol|kind|type)\b\2/im;
+const TIMING_POINT = /(?:\\\S+|"[^"]+"|[A-Za-z_$/][\w$.[\]/\\-]*)/.source;
+const TIMING_SEPARATOR = /(?:\s+|\s*,\s*)/.source;
+const TIMING_NUMBER = /(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|-|NA|null)/.source;
+const TIMING_VALUE = `(?:${TIMING_NUMBER}|"[ \\t]*${TIMING_NUMBER}[ \\t]*")`;
+const TIMING_ROW_PATTERN = new RegExp(`^\\s*${TIMING_POINT}${TIMING_SEPARATOR}${TIMING_VALUE}${TIMING_SEPARATOR}${TIMING_VALUE}`, "im");
 
 // A failed classification could have been the main design. A known AIG
 // cannot own Netlist attachments even when it fails to open.
@@ -80,9 +83,20 @@ function hasLevelHeader(source) {
     }
   }
   if (!/\b(?:at|rt|slack)_level\b/i.test(header)) return false;
-  const columns = header.trim().toLowerCase()
-    .split(/[\s,]+/).map(column => column.replace(/^"([^"]+)"$/, "$1"));
-  return columns.includes("point") && columns.some(column => ["at_level", "rt_level", "slack_level"].includes(column));
+  try {
+    const hasLevelColumns = fields => fields.some(({ value }) => /^point$/i.test(value)) &&
+      fields.some(({ value }) => /^(?:at|rt|slack)_level$/i.test(value));
+    const maxFields = AIG_IMPORT_LIMITS.tokens;
+    const columns = splitDelimitedFields(header, { separator: "mixed", maxFields });
+    if (!hasLevelColumns(columns)) return false;
+    // Legacy Level can mix commas and spaces. For a wider report, require
+    // whole cells so a word inside a metadata heading cannot choose Level.
+    if (columns.every(({ value }) => /^(?:point|kind|(?:at|rt|slack)(?:_level)?)$/i.test(value))) return true;
+    return hasLevelColumns(splitDelimitedFields(header, { maxFields }));
+  } catch (error) {
+    if (error instanceof RangeError) throw Object.assign(error, { code: "aig.level-limit" });
+    return /\bpoint\b/i.test(header); // Leave malformed Level headings to the parser.
+  }
 }
 
 function skipCommentTrivia(source, start, pending = {}) {

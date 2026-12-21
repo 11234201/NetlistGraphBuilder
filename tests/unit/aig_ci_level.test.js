@@ -79,6 +79,46 @@ test("CSV, TSV and whitespace retain field text, empty cells, quotes and arbitra
   assert.deepEqual(raw.fields.map(field => field.value), ["n10", "0", " 1.20 ", ""]);
 });
 
+test("CI tables ignore padding for column names, binding and levels while retaining original cell text", () => {
+  const [csv] = rows("ci, at, newCiLv, fixedPin\nn10, 0.229675, 2, some/pin/path");
+  assert.equal(csv.newCiLv, 2);
+  assert.deepEqual(csv.fields.at(-1), { name: "fixedPin", value: " some/pin/path" });
+  for (const separator of [",", "\t"]) {
+    const text = [
+      [" ci ", " orgCiLv ", ' "newCiLv" ', " fixedPin ", " note ", "empty"],
+      [" n10 ", " 99 ", " +002 ", ' " a, ""b"" " ', " free text ", ""],
+      ["x20", " 0", ' "3" ', " some/pin/path", "", ""]
+    ].map(row => row.join(separator)).join("\r\n");
+    assert.equal(isAigCiLevelText(text), true);
+    assert.equal(detectQuickInputKind(text, { name: "inputs.csv" }), "level");
+    const result = apply(original(), text);
+    assert.equal(node(result, "n10").level, 2);
+    assert.equal(node(result, "x20").level, 3);
+    const data = node(result, "n10").ciInputData;
+    assert.equal(data.ci, "n10");
+    assert.deepEqual(data.fields.map(field => field.name), ["ci", "orgCiLv", "newCiLv", "fixedPin", "note", "empty"]);
+    assert.deepEqual(data.fields.map(field => field.value), [" n10 ", " 99 ", " +002 ", ' a, "b" ', " free text ", ""]);
+  }
+});
+
+test("padding does not bypass duplicate headings or strict integer validation, and diagnostics point to the token", () => {
+  for (const [text, code, line, column] of [
+    ["ci,newCiLv,  newCiLv \nn10,2,3", "header", 1, 14],
+    ["ci, newCiLv\nn10,  2.5 ", "value", 2, 7],
+    ['ci, newCiLv\nn10, " 2 "', "value", 2, 6],
+    ['ci, newCiLv, note\nn10, 2, "unfinished', "row", 2, 9]
+  ]) {
+    assert.throws(() => rows(text), error => {
+      assert.equal(error.code, "aig.level-" + code);
+      assert.equal(error.diagnostic.file, "inputs.csv");
+      assert.equal(error.diagnostic.line, line);
+      assert.equal(error.diagnostic.column, column);
+      if (code === "row") assert.ok(error.cause instanceof SyntaxError && error.cause.stack);
+      return true;
+    });
+  }
+});
+
 test("mixed whitespace follows the selected header mode while genuine TSV preserves spaces and empty fields", () => {
   for (const text of [
     "ci newCiLv\tremark\nn10 3\tvalue",
@@ -100,7 +140,7 @@ test("mixed whitespace follows the selected header mode while genuine TSV preser
 });
 
 test("explicit newCiLv columns reach CI validation even after numeric headings or an incorrect first column", () => {
-  const numericHeadings = "ci,1,2,3,4,5,newCiLv\nn10,a,b,c,d,e,3";
+  const numericHeadings = "ci, 1, 2, 3, 4, 5, newCiLv\nn10, a, b, c, d, e, 3";
   assert.equal(detectQuickInputKind(numericHeadings, { name: "inputs.csv" }), "level");
   assert.equal(isAigCiLevelText(numericHeadings), true);
   assert.equal(node(apply(original(), numericHeadings), "n10").level, 3);
