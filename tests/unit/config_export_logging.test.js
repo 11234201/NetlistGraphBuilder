@@ -17,13 +17,7 @@ function logging() {
   } };
 }
 
-function configHarness(t, { save = (bundle) => bundle, refresh = () => {}, confirm = true } = {}) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { confirm: () => confirm } });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else delete globalThis.window;
-  });
+function configHarness({ save = (bundle) => bundle, refresh = () => {}, confirmChange = async () => true } = {}) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   state.cellConfig = setCellConfigDefinition(createEmptyCellConfig(), "X", { gateKind: "BUF", pins: {} });
   state.fullGraph = { nodes: [{ id: "cell:u1", kind: "cell", ref: { type: "X" } }], edges: [] };
@@ -35,7 +29,7 @@ function configHarness(t, { save = (bundle) => bundle, refresh = () => {}, confi
     cellDefinitionForm: { querySelectorAll: () => [], querySelector: () => ({ value: "INV" }) }
   };
   const logged = logging();
-  const controller = createCellConfigController({ state, elements, services: {
+  const controller = createCellConfigController({ state, elements, confirmChange, services: {
     ...logged.services, cellConfigUseCases: createCellConfigUseCases({ save }), renderCompareGraphs: refresh,
     getCurrentLayoutProvider: () => getLayoutProvider(state.layoutProviderId)
   } });
@@ -55,10 +49,10 @@ async function runConfigAction(controller, action, config) {
 }
 
 for (const action of ["save", "delete", "reset", "import"]) {
-  test(`Cell Config ${action} storage failure keeps prior state and logs the actual cause`, async (t) => {
+  test(`Cell Config ${action} storage failure keeps prior state and logs the actual cause`, async () => {
     const failure = new Error("write denied", { cause: new Error("storage full") });
     failure.code = "QUOTA";
-    const { controller, state, elements, log, statuses } = configHarness(t, {
+    const { controller, state, elements, log, statuses } = configHarness({
       save() { throw failure; }, refresh() { assert.fail("must not refresh after failed persistence"); }
     });
     const previous = state.cellConfig;
@@ -75,8 +69,8 @@ for (const action of ["save", "delete", "reset", "import"]) {
     assert.match(statuses.at(-1), /could not be saved/);
   });
 
-  test(`Cell Config ${action} refresh failure is distinct from a successful save`, async (t) => {
-    const { controller, state, log, statuses } = configHarness(t, { refresh() { throw new Error("refresh unavailable"); } });
+  test(`Cell Config ${action} refresh failure is distinct from a successful save`, async () => {
+    const { controller, state, log, statuses } = configHarness({ refresh() { throw new Error("refresh unavailable"); } });
     const previous = state.cellConfig;
     await runConfigAction(controller, action, previous);
     assert.notStrictEqual(state.cellConfig, previous);
@@ -89,14 +83,46 @@ for (const action of ["save", "delete", "reset", "import"]) {
   });
 }
 
-test("cancelled Cell Config reset and conflicting import do not write or log errors", async (t) => {
-  const { controller, state, log } = configHarness(t, { confirm: false, save() { assert.fail("cancelled"); } });
+test("cancelled Cell Config reset and conflicting import do not write or log errors", async () => {
+  const { controller, state, log } = configHarness({ confirmChange: async () => false, save() { assert.fail("cancelled"); } });
   const previous = state.cellConfig;
   await runConfigAction(controller, "reset", previous);
   await runConfigAction(controller, "import", previous);
   assert.strictEqual(state.cellConfig, previous);
   assert.equal(log.size, 0);
 });
+
+for (const action of ["import", "reset"]) {
+  test(`Cell Config ${action} reports a failed confirmation once and can retry`, async () => {
+    const failure = Object.assign(new Error("modal failed", { cause: new Error("bad host") }), { code: "MODAL" });
+    let attempts = 0;
+    const { controller, state, log, statuses } = configHarness({ confirmChange: async () => {
+      if (!attempts++) throw failure;
+      return true;
+    } });
+    const original = state.cellConfig;
+    await runConfigAction(controller, action, original);
+    assert.strictEqual(state.cellConfig, original);
+    assert.equal(log.size, 1);
+    const [entry] = log.entries({ phase: "render", level: "error" });
+    assert.equal(entry.details.operation, `cell-config.confirm-${action}`);
+    assert.equal(entry.details.code, `cell-config.confirm-${action}.failed`);
+    assert.equal(entry.details.view, "compare");
+    assert.equal(entry.details.recovery, "kept-definitions");
+    assert.ok(entry.details.requestId);
+    assert.equal(entry.details.error.stack, failure.stack);
+    assert.equal(entry.details.error.code, "MODAL");
+    assert.equal(entry.details.error.cause.message, "bad host");
+    if (action === "import") {
+      assert.equal(entry.details.fileName, "cells.json");
+      assert.equal(entry.details.conflictCount, 1);
+    }
+    assert.deepEqual(JSON.parse(log.toJsonLines()).details, entry.details);
+    assert.match(statuses.at(-1), /confirmation failed/);
+    await runConfigAction(controller, action, original);
+    assert.notStrictEqual(state.cellConfig, original);
+  });
+}
 
 test("Golden preflight preserves a graph reader failure before serialization", () => {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);

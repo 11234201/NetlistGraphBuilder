@@ -112,6 +112,7 @@ try {
         assert.equal(after.status, before.status, "late Netlist configuration work must preserve the current AIG status");
         assert.equal(after.scene, before.scene);
         assert.deepEqual(dialogs, [], "an inactive Netlist cannot open a configuration conflict dialog");
+        assert.equal(await page.locator("dialog.cell-config-confirmation").count(), 0);
         if (outcome === "success") {
           assert.equal(JSON.parse(after.config).cells.PROBE.gateKind, "BUF", "the requested global configuration still saves");
           await page.locator("#fileInput").setInputFiles(file("configured.v", "module top(input a, output y); PROBE c(.A(a),.Z(y)); endmodule"));

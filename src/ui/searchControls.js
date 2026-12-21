@@ -149,7 +149,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     } catch (error) {
       report(error);
       if (request === owner) {
-        host.innerHTML = '<div class="search-empty">Search unavailable. <button type="button" data-query-restart>Retry</button></div>';
+        host.innerHTML = '<div class="search-empty">Search unavailable. <button type="button" class="mini-button" data-query-restart>Retry</button></div>';
         onChange(state);
       }
     }

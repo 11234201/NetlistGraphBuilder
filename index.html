@@ -276,18 +276,23 @@
     </main>
     <p id="narrowWindowNotice" hidden>Widen this window for the full workbench.</p>
     <dialog id="aigExampleDialog" class="text-input-dialog help-dialog" aria-labelledby="aigExampleTitle">
-      <header class="panel-title"><h2 id="aigExampleTitle">Trace an AIG signal</h2></header>
-      <div class="help-content">
-        <p>Read the drawing from inputs at the bottom to outputs at the top. A dashed edge inverts its signal. Each AND adds one level.</p>
-        <ol>
-          <li>In Navigator, open Analysis → Blocks and select the XOR2 block rooted at <strong>x</strong>.</li>
-          <li>In Inspector, look at its uses. Follow the related MUX2 block at <strong>y</strong>.</li>
-          <li>Press <kbd>F</kbd> to center the selection.</li>
-        </ol>
-        <p>On the canvas, ↑ follows outputs and ↓ follows inputs. Use ← and → to switch connections. Enter or Space selects the focused object. Tab leaves the drawing.</p>
-        <p id="aigExampleDestination"></p>
-        <form method="dialog"><button value="cancel">Cancel</button> <button id="aigExampleStart" value="start" autofocus>Open example</button></form>
-      </div>
+      <form method="dialog" class="text-input-form">
+        <header><h2 id="aigExampleTitle">Trace an AIG signal</h2></header>
+        <div class="help-content">
+          <p>Read the drawing from inputs at the bottom to outputs at the top. A dashed edge inverts its signal. Each AND adds one level.</p>
+          <ol>
+            <li>In Navigator, open Analysis → Blocks and select the XOR2 block rooted at <strong>x</strong>.</li>
+            <li>In Inspector, look at its uses. Follow the related MUX2 block at <strong>y</strong>.</li>
+            <li>Press <kbd>F</kbd> to center the selection.</li>
+          </ol>
+          <p>On the canvas, ↑ follows outputs and ↓ follows inputs. Use ← and → to switch connections. Enter or Space selects the focused object. Tab leaves the drawing.</p>
+          <p id="aigExampleDestination"></p>
+        </div>
+        <footer>
+          <button class="dialog-button" value="cancel">Cancel</button>
+          <button class="dialog-button primary" id="aigExampleStart" value="start" autofocus>Open example</button>
+        </footer>
+      </form>
     </dialog>
     <dialog id="aigDropDialog" class="text-input-dialog help-dialog" aria-labelledby="aigDropTitle" aria-describedby="aigDropDescription">
       <form method="dialog" class="text-input-form">

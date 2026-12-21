@@ -24,7 +24,7 @@ export function mountObjectDetails(container, inspection, options = {}, footer =
   const tables = container.ownerDocument && new Map();
   container.className = "details-block";
   container.innerHTML = renderObjectDetails(inspection, { ...options, blocks, tables, deferLists: true }) + footer +
-    (onOpenInModule ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
+    (onOpenInModule ? '<button type="button" class="mini-button" data-inspector-action="open-in-module">Open in module</button>' : "");
   if (tables) bindInspectionWindows(container, tables, onListFailure, {
     targets: renderTarget, bits: renderBitRow
   });

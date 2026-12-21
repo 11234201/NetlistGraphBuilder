@@ -6,6 +6,43 @@ const settings = "netlistGraphBuilder.cellConfig.v1";
 const readConfig = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), settings);
 const profile = name => readFile(new URL("../fixtures/multibit/" + name + "_cell_config.json", import.meta.url));
 
+async function checkConfirmationFailures(page, requestImport, requestReset, before) {
+  await page.evaluate(() => {
+    const show = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function() {
+      if (!this.matches(".cell-config-confirmation")) return show.call(this);
+      throw new Error("Cell confirmation unavailable", { cause: new Error("Modal host blocked") });
+    };
+    window.restoreModal = () => { HTMLDialogElement.prototype.showModal = show; };
+  });
+  try {
+    const failures = page.locator("#processLogList .level-error").filter({ hasText: "Cell confirmation unavailable" });
+    await requestImport();
+    await failures.first().waitFor();
+    await requestReset();
+    await failures.nth(1).waitFor();
+  } finally {
+    await page.evaluate(() => { window.restoreModal(); delete window.restoreModal; });
+  }
+  const { visible, entries } = await readFailureLog(page, "error", "Cell confirmation unavailable", 2);
+  assert.deepEqual(visible.map(record => record.operation).sort(), ["cell-config.confirm-import", "cell-config.confirm-reset"]);
+  assert.notEqual(visible[0].requestId, visible[1].requestId);
+  for (const record of visible) {
+    assert.equal(record.code, record.operation + ".failed");
+    assert.ok(record.requestId);
+    assert.equal(record.recovery, "kept-definitions");
+    assert.equal(record.view, "single");
+    assert.equal(record.error.cause.message, "Modal host blocked");
+    assert.match(record.error.stack, /Cell confirmation unavailable/);
+  }
+  assert.equal(visible.find(record => record.operation === "cell-config.confirm-import").fileName, "conflict.json");
+  const failures = entries.filter(item => item.level === "error");
+  assert.ok(failures.every(item => item.phase === "render"));
+  assert.deepEqual(failures.map(item => item.details), visible);
+  assert.equal(await page.locator("dialog.cell-config-confirmation").count(), 0);
+  assert.deepEqual(await readConfig(page), before);
+}
+
 async function checkConfig({ page, mount }) {
   const upload = (name, buffer) => page.locator("#cellConfigInput").setInputFiles({ name, mimeType: "application/json", buffer });
   const control = id => changeSetting(page.locator(id), () => page.locator(id).click());
@@ -24,13 +61,32 @@ async function checkConfig({ page, mount }) {
   assert.deepEqual(JSON.parse(await readFile(await (await download).path(), "utf8")), before);
   const changed = JSON.parse(mux);
   changed.operatorProfiles.definitions.OP_MUX.id = "replacement";
-  const confirm = page.waitForEvent("dialog").then(async dialog => {
-    const message = dialog.message();
-    await dialog.dismiss();
-    assert.match(message, /OP_MUX/);
-  });
-  await Promise.all([confirm, upload("conflict.json", Buffer.from(JSON.stringify(changed)))]);
+  const requestImport = () => upload("conflict.json", Buffer.from(JSON.stringify(changed)));
+  const requestReset = () => control("#resetCellConfigButton");
+  const dialog = page.locator("dialog.cell-config-confirmation");
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  const confirm = dialog.locator(".dialog-button.primary");
+  await requestImport();
+  await dialog.waitFor();
+  assert.match(await dialog.locator("li").innerText(), /OP_MUX/);
+  assert.ok(await cancel.evaluate(button => button === document.activeElement));
+  await cancel.click();
+  await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await readConfig(page), before);
+  await requestReset();
+  await dialog.waitFor();
+  assert.ok(await cancel.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.locator("#settingsMenu > summary:focus").waitFor();
+  assert.deepEqual(await readConfig(page), before);
+  await checkConfirmationFailures(page, requestImport, requestReset, before);
+  await requestImport();
+  await confirm.click();
+  await status.filter({ hasText: "Imported Cell Config conflict.json" }).waitFor();
+  const replaced = structuredClone(before);
+  replaced.operatorProfiles.definitions.OP_MUX.id = "replacement";
+  assert.deepEqual(await readConfig(page), replaced);
   await page.reload();
   await mount.locator("svg").waitFor();
   await importDesign(page, "profiles.v", "module Top(input [1:0] a,b,c,d,input s,input [3:0] sel,output [1:0] y,z);" +
@@ -46,16 +102,16 @@ async function checkConfig({ page, mount }) {
     };
     window.restoreStorage = () => { Storage.prototype.setItem = original; };
   });
-  page.once("dialog", dialog => dialog.accept());
-  await control("#resetCellConfigButton");
+  await requestReset();
+  await confirm.click();
   const { visible, entries } = await readFailureLog(page, "error", "profile quota", 1);
   assert.equal(visible[0].operation, "reset-cell-config");
   assert.match(visible[0].error.stack, /profile quota/);
   assert.deepEqual(entries.filter(item => item.details?.error?.code === "TEST_QUOTA").map(item => item.details), visible);
-  assert.deepEqual(await readConfig(page), before);
+  assert.deepEqual(await readConfig(page), replaced);
   await page.evaluate(() => window.restoreStorage());
-  page.once("dialog", dialog => dialog.accept());
-  await control("#resetCellConfigButton");
+  await requestReset();
+  await confirm.click();
   await page.locator("#statusBar").filter({ hasText: "definitions reset" }).waitFor();
   await page.reload();
   await mount.locator("svg").waitFor();

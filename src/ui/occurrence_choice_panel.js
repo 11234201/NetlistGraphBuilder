@@ -77,6 +77,7 @@ export function chooseOccurrence(document, occurrences, moduleName, truncated = 
   dialog.setAttribute("aria-label", "Choose a parent occurrence");
   const cancel = document.createElement("button");
   cancel.type = "button";
+  cancel.className = "dialog-button";
   cancel.textContent = "Cancel";
   return new Promise((resolve, reject) => {
     let selected = null, choices;

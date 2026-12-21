@@ -3,9 +3,9 @@ import { cancelSchematicRender, renderSvgSceneIntoMount } from "../render/progre
 export function renderSearchFirstPlaceholder(mount, graph) {
   const count = Number(graph.view.submoduleCount) || 0;
   const overviewAction = count > 0
-    ? `<button type="button" data-open-hierarchy-overview>Open Hierarchy Overview (${count} ${count === 1 ? "submodule" : "submodules"})</button>` : "";
+    ? `<div class="empty-view-actions"><button class="mini-button primary-action" type="button" data-open-hierarchy-overview>Open Hierarchy Overview <span>(${count} ${count === 1 ? "submodule" : "submodules"})</span></button></div>` : "";
   const hint = graph.view.providerDirectory ? "Browse the live hierarchy or search for a cell or net to open its Focused neighborhood."
-    : `${Number(graph.view.totalNodes) || 0} nodes are indexed. Search for a cell or net to open its Focused neighborhood. Add more roots to trace nearby logic, or choose Whole for an explicit overview.`;
+    : `${Number(graph.view.totalNodes) || 0} nodes are indexed. Search for a cell or net to explore nearby logic in Focused, or choose Whole to see the full module.`;
   mount.innerHTML = `<div class="search-first-empty"><strong>Search-first mode</strong><span>${hint}</span>${overviewAction}</div>`;
 }
 

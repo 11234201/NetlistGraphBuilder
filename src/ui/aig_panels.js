@@ -120,7 +120,7 @@ function renderObjects(workspace, options) {
     ${aigFilter("type", "Type", [["ports", "Inputs / outputs"], ["all", "All objects"], ["pi", "Inputs"], ["po", "Outputs"], ["and", "AND"], ["constant", "Constants"]], type)}
     ${aigFilter("analysisFilter", "Analysis", [["all", "All"], ["critical", "Critical path"], ["fanout", `Fanout ≥ ${threshold}`]], analysisFilter)}
     ${aigFilter("sort", "Sort", [["name", "Name"], ["depth", levelFile ? "Topology level (highest first)" : "Depth (highest first)"], ["fanout", "Fanout (highest first)"]], sort)}
-    ${excluded ? `<p class="details-empty">Current selection is outside the filter. <button type="button" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
+    ${excluded ? `<p class="details-empty">Current selection is outside the filter. <button type="button" class="selection-link" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
     <p>${objects.count} objects${query ? ' of ' + base.length + ' <button type="button" class="selection-link" data-aig-clear="query">Clear filter</button>' : ""}</p>
   </div><div class="aig-nav-scroll">${objects.count ? "" : '<p class="details-empty">No matching objects.</p>'}${rows}</div>`;
 }
@@ -156,7 +156,7 @@ function renderNames(workspace, options) {
   });
   return `<div class="aig-object-filters"><label>Filter names <input type="search" data-aig-filter="nameQuery" value="${escapeAttr(filter)}"></label>
     <p>${names.count} mappings${filter ? ' of ' + all.length + ' <button type="button" class="selection-link" data-aig-clear="nameQuery">Clear filter</button>' : ""}</p>
-    ${current >= 0 && selectedIndex < 0 ? `<p>Current mapping outside the filter. <button type="button" data-aig-show-mapping="${current}">Show selection</button></p>` : ""}</div>
+    ${current >= 0 && selectedIndex < 0 ? `<p>Current mapping outside the filter. <button type="button" class="selection-link" data-aig-show-mapping="${current}">Show selection</button></p>` : ""}</div>
     <div class="aig-nav-scroll">${names.count ? "" : '<p class="details-empty">No matching names.</p>'}${rows}</div>`;
 }
 

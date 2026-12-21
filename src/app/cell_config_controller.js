@@ -2,6 +2,7 @@ import {
   renderCellDefinitionEditor,
   readCellDefinitionEditor
 } from "../ui/cellDefinitionPanel.js";
+import { confirmCellConfigChange } from "../ui/cell_config_confirmation.js";
 import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../domains/netlist/cell_definition_query.js";
 import { findCompareNode, getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { isExpressionNode } from "../domains/netlist/expression_objects.js";
@@ -27,10 +28,12 @@ function sameEditTarget(a, b) {
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createCellConfigController({ state, elements, services, readAnalysisTarget = () => null,
-  readCompareSelection = () => null, readCompareSource, present = (action) => action() }) {
+  readCompareSelection = () => null, readCompareSource, present = (action) => action(),
+  confirmChange = confirmCellConfigChange }) {
   let activeCellDefinition = null;
   let activeDraft = null;
   let inspectedCell, failedSelection;
+  let confirming = false, confirmationId = 0;
   const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, { operatorProfiles: state.cellConfig?.operatorProfiles });
 
   // An omitted argument requests a fresh lookup. Explicit null clears the
@@ -128,23 +131,65 @@ export function createCellConfigController({ state, elements, services, readAnal
       `${cellType}: saved Cell Config deleted`, { cellType }, true);
   }
 
+  async function confirmAndCommit(options, commit) {
+    const original = state.cellConfig;
+    const operation = options.conflicts ? "cell-config.confirm-import" : "cell-config.confirm-reset";
+    const details = {
+      operation, requestId: `cell-config-${++confirmationId}`, scope: "browser-origin",
+      view: state.compare?.active ? "compare" : "single", moduleName: state.currentModule?.name,
+      fileName: options.fileName, conflictCount: options.conflicts?.length, recovery: "kept-definitions"
+    };
+    if (confirming) {
+      // A file selected before this dialog opened may finish reading behind it.
+      if (options.conflicts) writeProcessLogSafely(services.logProcess, "warning", "import",
+        `Another Cell Config confirmation is open. Import ${options.fileName} again after closing it.`,
+        { ...details, code: `${operation}.busy` });
+      return;
+    }
+    let accepted;
+    confirming = true;
+    try {
+      accepted = await present(() => confirmChange(elements.resetCellConfigButton.ownerDocument, options));
+    } catch (error) {
+      if (error?.name !== "AbortError" && error?.code !== "CANCELLED") {
+        reportFailure(error, "render", "Cell Config confirmation failed", { ...details, code: `${operation}.failed` });
+      }
+      return;
+    } finally {
+      confirming = false;
+    }
+    if (accepted === false) return;
+    if (accepted !== true || !present(() => true)) {
+      writeProcessLogSafely(services.logProcess, "warning", options.conflicts ? "import" : "persistence",
+        `Cell Config ${options.fileName || "reset"} requires confirmation in the Netlist workspace. Definitions were not changed.`,
+        { ...details, code: `${operation}.inactive` });
+      return;
+    }
+    // The dialog does not block a remote command or a second file read. An
+    // earlier decision must never replace definitions saved in the meantime.
+    if (state.cellConfig !== original) {
+      const message = "Cell Config changed during confirmation. Review the latest definitions and try again.";
+      writeProcessLogSafely(services.logProcess, "warning", "persistence", message, { ...details, code: `${operation}.stale` });
+      services.setStatus(message);
+      return;
+    }
+    commit();
+  }
+
   async function handleCellConfigImport(event) {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
       const source = await file.text();
       const prepared = services.cellConfigUseCases.prepareImport(state.cellConfig, source);
-      if (prepared.conflicts.length) {
-        const confirmed = present(() => window.confirm(`Replace ${prepared.conflicts.length} existing Cell Config definition(s): ${prepared.conflicts.join(", ")}?`));
-        if (confirmed === undefined) services.logProcess("warning", "import", `Cell Config ${file.name} requires confirmation in the Netlist workspace; definitions were not changed`, { fileName: file.name });
-        if (!confirmed) return;
-      }
-      commitConfigChange("import-cell-config", () => services.cellConfigUseCases.commitImport(prepared),
+      const commit = () => commitConfigChange("import-cell-config", () => services.cellConfigUseCases.commitImport(prepared),
         `Imported Cell Config ${file.name}: ${describeConfig(prepared.incoming)}`, { fileName: file.name });
+      if (prepared.conflicts.length) await confirmAndCommit({ fileName: file.name, conflicts: prepared.conflicts }, commit);
+      else commit();
     } catch (error) {
       reportFailure(error, "import", `Cell Config import failed ${file.name}`, { operation: "prepare-cell-config-import", fileName: file.name });
     } finally {
-      event.target.value = "";
+      if (event.target.files?.[0] === file) event.target.value = "";
     }
   }
 
@@ -163,9 +208,8 @@ export function createCellConfigController({ state, elements, services, readAnal
   function resetAllCellConfig() {
     const summary = summarizeCellConfig(state.cellConfig);
     if (!summary.hasData) return;
-    if (!window.confirm(`Remove all saved Cell Config entries (${describeConfig(state.cellConfig)})?`)) return;
-    commitConfigChange("reset-cell-config", () => services.cellConfigUseCases.reset(),
-      "All saved Cell Config definitions reset", { definitionCount: summary.cells, operators: summary.operators, settings: summary.settings });
+    return confirmAndCommit({ summary }, () => commitConfigChange("reset-cell-config", () => services.cellConfigUseCases.reset(),
+      "All saved Cell Config definitions reset", { definitionCount: summary.cells, operators: summary.operators, settings: summary.settings }));
   }
 
   function reportFailure(error, phase, label, details) {
