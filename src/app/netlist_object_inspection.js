@@ -155,12 +155,13 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
 }
 
 function renderOverviewConnection(details, fullGraph, displayed, edge, side, readOptions, onFocusGlue) {
-  const { kind, signalCount, bitWidth, signals, minGlueDepth, maxGlueDepth, glueCellCount, glueCellSampleIds } = edge.overviewSummary;
+  const { kind, targetPin, signalCount, bitWidth, signals, minGlueDepth, maxGlueDepth, glueCellCount, glueCellSampleIds } = edge.overviewSummary;
   const glue = kind === "glue";
   const name = key => displayed.nodes.find(node => node.id === key)?.label || key;
   const summary = [
     ["Connection", glue ? "Glue-abstracted" : "Direct"],
     ["Source", name(edge.source)], ["Target", name(edge.target)],
+    ...(targetPin ? [["Target pin", targetPin]] : []),
     ["Signals", signalCount], [glue ? "Estimated bit width" : "Bit width", bitWidth]
   ];
   if (glue) summary.push(["Glue levels", `${minGlueDepth}–${maxGlueDepth}`], ["Glue cells", glueCellCount]);
@@ -172,8 +173,9 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
     <ul>${glueCellSampleIds.map(id => `<li><code>${escapeHtml(samples.get(id) || id)}</code></li>`).join("")}</ul>
     ${onFocusGlue && glueCellSampleIds.length ? '<button type="button" class="mini-button" data-focus-hierarchy-glue>Focus glue logic</button>' : ""}</div>`;
   const inspection = { kind: "net", attributeState: "not-queried", summary, connections: [] };
+  const label = !glue && targetPin && bitWidth === 1 ? signals[0].label : edge.label;
   mountObjectDetails(details, inspection, {
-    ...readOptions({ kind: "net", id: edge.net, label: edge.label }, side),
+    ...readOptions({ kind: "net", id: edge.net, label }, side),
     connectionContent: `<div data-hierarchy-overview-connection="${kind}">${signalList}${glueList}</div>`
   });
   details.querySelector("[data-focus-hierarchy-glue]")?.addEventListener("click", async event => {

@@ -7,9 +7,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const padding = Array.from({ length: 510 }, (_, index) =>
   `wire unused_${index}; BUF pad_${index} (.A(a), .Y(unused_${index}));`).join("\n");
 const source = `
-module overview_top(input a, output y);
+module overview_top(input a, input [3:0] data, output y);
   wire q, n;
-  overview_leaf left_child (.a(a), .y(q));
+  overview_leaf left_child (.a(a), .hi(data[2]), .lo(data[0]), .y(q));
   BUF glue (.A(q), .Y(n));
   overview_leaf right_child (.a(n), .y(y));
   ${padding}
@@ -20,7 +20,7 @@ module overview_peer(input a, output y);
   INV peer_glue (.A(q), .Y(n));
   overview_leaf peer_right (.a(n), .y(y));
 endmodule
-module overview_leaf(input a, output y);
+module overview_leaf(input a, input hi, input lo, output y);
   assign y = a;
 endmodule
 `;
@@ -38,6 +38,33 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   const waitMode = (test) => page.waitForFunction(value =>
     new RegExp(value).test(document.querySelector("#workspaceMode").textContent), test);
   const focusGlue = page.getByRole("button", { name: "Focus glue logic" });
+  async function checkBusBranches(mount) {
+    await page.locator("#fitButton").click();
+    await mount.locator('[data-kind="input"][data-label="data [3:0]"]').waitFor();
+    await mount.locator('.edge.bus-wire[data-shared-edge-ids][data-bus-width="4"]').first().waitFor({ state: "attached" });
+    for (const [pin, expected] of [["hi", "data[2]"], ["lo", "data[0]"]]) {
+      const marker = mount.locator(`[data-node-id="cell:left_child"] circle[data-pin-name="${pin}"]`);
+      const point = await marker.evaluate(dot => {
+        const paths = dot.ownerSVGElement.querySelectorAll(".edge:not([data-shared-edge-ids]) .wire-hit-area");
+        for (const path of paths) {
+          const length = path.getTotalLength();
+          const touches = [0, length].some(offset => {
+            const { x, y } = path.getPointAtLength(offset);
+            return Math.hypot(x - dot.cx.baseVal.value, y - dot.cy.baseVal.value) < 0.1;
+          });
+          if (!touches) continue;
+          const { x, y } = path.getPointAtLength(length / 2).matrixTransform(path.getScreenCTM());
+          return { x, y };
+        }
+      });
+      assert.ok(point, `Missing branch to left_child.${pin}`);
+      await page.mouse.click(point.x, point.y);
+      const signal = page.locator('#selectionDetails [data-hierarchy-overview-connection="direct"] li code');
+      assert.equal(await signal.textContent(), expected);
+      const summary = await page.locator("#selectionDetails [data-inspector-summary]").innerText();
+      assert.match(summary, new RegExp(`Target pin\\s*${pin}\\b`));
+    }
+  }
   async function selectGlue(mount, source, target, sample) {
     const wires = mount.locator(".edge.overview-glue .wire-hit-area");
     await wires.first().waitFor({ state: "attached" });
@@ -133,6 +160,7 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   await waitMode("^Search-first$");
   await page.keyboard.press("Alt+ArrowRight");
   await waitMode("^Hierarchy Overview$");
+  await checkBusBranches(single);
   await single.locator('[data-node-id="cell:left_child"] .node-shape').dblclick({ force: true });
   await waitMode("^Whole$");
   assert.match(await page.locator("#workspaceTitle").innerText(), /overview_leaf/);
@@ -179,8 +207,9 @@ const result = await runBrowserTest(async ({ browser, url }) => {
     await waitMode("^A: Hierarchy Overview · B: Hierarchy Overview$");
     await focusGlue.waitFor();
   }
+  await checkBusBranches(left);
   assert.deepEqual(errors, []);
   await page.close();
-  return "Search-first entry, Single drill-down and glue focus history, and scoped Compare Overview and glue focus";
+  return "Search-first entry, Single and Compare bus taps, drill-down, glue focus and history";
 }, { root, chromium, executablePath: process.env.NGB_CHROME });
 console.log(result);

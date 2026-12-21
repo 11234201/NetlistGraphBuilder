@@ -59,8 +59,11 @@ function sceneOptions(graph, options) {
 
 function createOverviewRoutePresentationReader(graph, readAppearance) {
   const byId = new Map(graph.edges.map(edge => [String(edge.id), edge]));
+  const inputBuses = new Map(graph.nodes.filter(node => node.kind === "input" && node.busWidth > 1)
+    .map(node => [node.id, node]));
   return (route, appearance) => {
     if (!route.segmentHitMembership || !(route.logicalEdgeIds?.length > 1)) return null;
+    const bus = inputBuses.get(route.sourceNodeId);
     const labeled = new Set();
     const branches = new Set(route.segments.filter(segment => segment.logicalEdgeIds?.length === 1)
       .map(segment => segment.logicalEdgeIds[0]));
@@ -74,11 +77,15 @@ function createOverviewRoutePresentationReader(graph, readAppearance) {
         const showLabel = edge ? !labeled.has(edge.id) && edge.showLabel !== false
           : index === 0 && !branches.has(route.net) && route.showLabel !== false;
         if (edge) labeled.add(edge.id);
-        const label = edge?.label || route.label;
+        const label = edge?.label || bus?.label || route.label;
         const labelPoint = edge?.labelPoint || route.labelPoint;
         const labelAnchor = edge?.labelAnchor || route.labelAnchor;
+        // The common track leaves the declared bus. Each exclusive branch
+        // has its own width, including a scalar tap on a wide route.
+        const segment = !bus && ids.length === route.logicalEdgeIds.length ? appearance
+          : readAppearance?.({ logicalEdgeIds: ids, net, label, busWidth: edge ? edge.busWidth : bus?.busWidth });
         return { net, displayNet: net, routeSelectionNet: net, label, labelPoint, labelAnchor, showLabel,
-          appearance: ids.length === route.logicalEdgeIds.length ? appearance : readAppearance?.({ logicalEdgeIds: ids, net, label }) };
+          appearance: segment ?? {} };
       }
     };
   };

@@ -136,7 +136,7 @@ function portRoot(node) {
     ? node.ref.parentName : null;
 }
 
-function mergeCellTerminals(node, aliases) {
+export function mergeCellTerminals(node, aliases) {
   if (node.kind !== "cell" || !node.pinEndpoints?.length) return node;
   const endpointByPin = new Map(node.pinEndpoints.map(endpoint => [endpoint.pin, endpoint]));
   const groups = new Map(), formalNames = new Map((node.ref?.pins || []).map((pin) =>

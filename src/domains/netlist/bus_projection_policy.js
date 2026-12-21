@@ -2,7 +2,7 @@ import { DEFAULT_MAXIMUM_MATERIALIZED_BITS } from "../../netlist/connection_reso
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 15;
+export const NETLIST_BUS_PROJECTION_VERSION = 16;
 
 // Projection shares one per-graph allowance across overlap refinement and
 // Split gaps. Label verification bounds a single scan and never spends it.

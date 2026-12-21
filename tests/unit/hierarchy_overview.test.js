@@ -366,6 +366,135 @@ test("primary ports are declaration-level anchors and both measured providers ac
   }
 });
 
+test("a primary bus keeps distinct child pins, repeated taps and one bundled vector input", async () => {
+  const source = `module child(input A, B, C, input [1:0] pair); endmodule
+    module top(input [7:4] data);
+      wire alias_bit;
+      assign alias_bit = data[5];
+      child u(.A(data[6]), .B(alias_bit), .C(data[6]), .pair(data[7:6]));
+    endmodule`;
+  for (const options of [{ connectionMode: "bus" }, { connectionMode: "bits", showAliases: true },
+    { connectionMode: "bus", maximumMaterializedBits: 0 }]) {
+    const { design, fullGraph } = graphFrom(source, options);
+    freeze(fullGraph);
+    const graph = overview(fullGraph, design);
+    assert.equal(graph.view.partial, false);
+    assert.equal(graph.nodes.length, 2);
+    const input = graph.nodes.find(node => node.kind === "input");
+    assert.equal(input.label, "data [7:4]");
+    assert.equal(input.busWidth, 4);
+    assert.equal(graph.view.summaryStats.directEdges, 4);
+    assert.equal(new Set(graph.edges.map(edge => edge.routingNet)).size, 1);
+    const byPin = new Map(graph.edges.map(edge => [edge.targetPin, edge]));
+    for (const [pin, index] of [["A", 6], ["B", 5], ["C", 6]]) {
+      const edge = byPin.get(pin);
+      assert.equal(edge.source, input.id);
+      assert.equal(edge.busWidth, 1);
+      assert.equal(edge.overviewSummary.targetPin, pin);
+      assert.deepEqual(edge.overviewSummary.signals, [{ id: "data", label: `data[${index}]`, bitWidth: 1 }]);
+      assert.equal(edge.label, `[${index}]`);
+      assert.deepEqual(findGraphPinSelection(graph, "cell:u", pin).edgeIds, [edge.id]);
+    }
+    assert.equal(byPin.get("pair").busWidth, 2);
+    assert.deepEqual(overview({ ...fullGraph, nodes: shuffled(fullGraph.nodes, 4),
+      edges: shuffled(fullGraph.edges, 7) }, design).edges, graph.edges);
+    const partial = overview(fullGraph, design, { limits: { maximumSummaryEdges: 2 } });
+    assert.equal(partial.edges.length, 2);
+    assert.equal(partial.view.truncated, true);
+    assert.equal(partial.diagnostics.filter(item => item.operation === "hierarchy.overview" &&
+      item.code === "hierarchy.overview-truncated" && item.limit === "maximumSummaryEdges").length, 1);
+
+    if (options.maximumMaterializedBits === 0 || options.connectionMode === "bits") continue;
+    for (const provider of [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })]) {
+      const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));
+      assert.deepEqual(validateLayoutGraph(positioned), [], provider.id);
+      const { wireItems } = createNetlistScene(positioned).readDisplayScene();
+      assert.ok(wireItems.some(wire => wire.logicalEdgeIds.length === 4 && wire.busWidth === 4), provider.id);
+      for (const edge of graph.edges) {
+        const branches = wireItems.filter(wire => wire.logicalEdgeIds.length === 1 && wire.primaryEdgeId === edge.id);
+        assert.ok(branches.length > 0, provider.id);
+        assert.ok(branches.every(wire => wire.selectionNet === edge.net && (wire.busWidth ?? 1) === edge.busWidth), provider.id);
+      }
+    }
+  }
+});
+
+test("a vector connected to a scalar child input uses the rightmost actual bit in both projections", () => {
+  const source = `module child(input A, B, C); endmodule
+    module top(input [4:7] data, input unused);
+      child u(.A(data), .B(data[4:5]), .C({2{unused,data[5:6]}}));
+    endmodule`;
+  for (const options of [{ connectionMode: "bits" }, { connectionMode: "bus", maximumMaterializedBits: 0 }]) {
+    const { design, fullGraph } = graphFrom(source, options);
+    const graph = overview(fullGraph, design);
+    assert.equal(graph.nodes.find(node => node.ref.name === "data").busWidth, 4);
+    assert.deepEqual(graph.edges.map(edge => [edge.targetPin, edge.busWidth, edge.overviewSummary.signals[0].label]),
+      [["A", 1, "data[7]"], ["B", 1, "data[5]"], ["C", 1, "data[6]"]]);
+    const ports = graph.nodes.find(node => node.id === "cell:u").portDescriptors;
+    assert.deepEqual(ports.map(port => [port.pin, port.busWidth ?? 1, port.actualWidth]), [["A", 1, 4], ["B", 1, 2], ["C", 1, 6]]);
+  }
+});
+
+test("scalar taps keep already resized expressions and only the contributing side of a compact Join", () => {
+  const source = `module child(input A, B); endmodule
+    module producer(output [3:0] Q); endmodule
+    module top(input [3:0] a, b);
+      wire [7:0] data;
+      producer hi(.Q(data[7:4]));
+      producer lo(.Q(data[3:0]));
+      child u(.A(data), .B(a & b));
+    endmodule`;
+  for (const options of [{ connectionMode: "bus" }, { connectionMode: "bits" },
+    { connectionMode: "bus", maximumMaterializedBits: 0 }]) {
+    const { design, fullGraph } = graphFrom(source, options);
+    if (options.maximumMaterializedBits === 0) assert.ok(fullGraph.nodes.some(node => node.signalJoin));
+    const graph = overview(fullGraph, design);
+    assert.equal(graph.view.partial, false);
+    assert.equal(graph.edges.length, 3);
+    assert.deepEqual(graph.edges.filter(edge => edge.targetPin === "A").map(edge => [edge.source, edge.busWidth]),
+      [["cell:lo", 1]]);
+    const glue = graph.edges.filter(edge => edge.overviewSummary.targetPin === "B");
+    assert.equal(glue.length, 2);
+    assert.ok(glue.every(edge => edge.overviewSummary.kind === "glue" && edge.busWidth === 1));
+  }
+});
+
+test("an escaped child bus pin keeps its canonical drill-down target next to a scalar tap", async () => {
+  const { design, fullGraph } = graphFrom(String.raw`
+    module child(input [1:0] \A/B , input D); endmodule
+    module top(input [3:0] \data/in );
+      child u(.\A/B (\data/in [3:2]), .D(\data/in [1]));
+    endmodule`, { connectionMode: "bits" });
+  const graph = overview(fullGraph, design);
+  const tap = graph.edges.find(edge => edge.targetPin === "D");
+  assert.equal(tap.overviewSummary.signals[0].label, "\\data/in [1]");
+  const positioned = await new MeasuredAnchorLayoutProvider().layoutMeasured(measureNetlistGraph(graph));
+  const { nodes, wireItems } = createNetlistScene(positioned).readDisplayScene();
+  assert.ok(wireItems.some(wire => wire.primaryEdgeId === tap.id && wire.showLabel && wire.label === "[1]"));
+  const node = nodes.find(node => node.id === "cell:u");
+  const port = node.ports.find(port => port.pinName === "A/B");
+  const step = resolveStepIntoPinTarget(buildModuleConnectivityTemplates(design), { moduleName: "top" }, "u", port.pinName, port.terminalId);
+  assert.equal(step.ok, true);
+  assert.equal(step.portName, "A/B");
+});
+
+test("missing compact range evidence reports one partial result without inventing scalar taps", () => {
+  const { design, fullGraph } = graphFrom(`module child(input A, B, C); endmodule
+    module top(input [3:0] data, input ready);
+      child u(.A(data), .B(data), .C(ready));
+    endmodule`, { connectionMode: "bus" });
+  const edges = fullGraph.edges.map(edge => edge.signalSpan ? { ...edge, signalSpan: null, busWidth: 4 } : edge);
+  const graph = overview({ ...fullGraph, edges }, design);
+  assert.deepEqual(graph.edges.map(edge => edge.targetPin), ["C"]);
+  assert.equal(graph.view.partial, true);
+  const issues = graph.diagnostics.filter(item => item.operation === "hierarchy.overview");
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].code, "hierarchy.overview-unresolved");
+  assert.equal(issues[0].outcome, "partial-result");
+  assert.deepEqual(issues[0].sampleNodeIds, ["cell:u"]);
+  assert.equal(overview(fullGraph, design).view.partial, false);
+});
+
 test("shared-source Overview summaries route a common tree and each target branch selects its own edge", async () => {
   const { design, fullGraph } = graphFrom(`
     module child(input A, output Q); assign Q = A; endmodule

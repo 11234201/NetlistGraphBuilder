@@ -1,6 +1,9 @@
 import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
+import { connectionKey } from "../../netlist/connection_key.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
-import { NETLIST_BUS_PROJECTION_VERSION, projectPrimaryBusPorts } from "./netlist_bus_projection.js";
+import { mergeCellTerminals, projectPrimaryBusPorts } from "./bus_port_bundling.js";
+import { formatBusRange, formatTapRange, NETLIST_BUS_PROJECTION_VERSION } from "./bus_projection_policy.js";
+import { sliceBusSpan } from "./bus_terminal_ranges.js";
 import { fixedOutput, sourceIndex } from "./reconvergence_scope.js";
 
 export const DEFAULT_HIERARCHY_OVERVIEW_LIMITS = Object.freeze({
@@ -48,10 +51,13 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   if (!hinstCount) return project([], [], [], { emptyReason: "no-submodules" });
 
   const { bundled, displayNodeIds } = projectPrimaryBusPorts(anchors);
-  const anchorById = new Map(anchors.map(node => [node.id, bundled.get(node.id) || node]));
+  const terminalAliases = new Map();
+  const anchorById = new Map(anchors.map(node => [node.id, bundled.get(node.id) || mergeCellTerminals(node, terminalAliases)]));
+  const displayPin = (node, pin) => bundled.get(node.id)?.label || terminalAliases.get(connectionKey(node.id, pin)) || pin;
   const source = sourceIndex(fullGraph);
   const outgoing = new Map(), ports = new Map(), glueNodes = new Set();
   const summaries = new Map(), blackboxes = new Set(), unresolved = new Set();
+  const lastSlots = new Map();
   const readSignals = createOverviewSignalReader(fullGraph, source.nodes);
   for (const anchor of anchors) {
     const levels = [[{ node: anchor, previous: null, first: null, drive: null, narrowest: null }]];
@@ -61,16 +67,16 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
         if (!outgoing.has(state.node.id)) {
           outgoing.set(state.node.id, [...(source.outgoing.get(state.node.id) || [])].sort(compareConnections));
         }
-        for (const edge of outgoing.get(state.node.id)) {
+        for (const connection of outgoing.get(state.node.id)) {
           if (summaryStats.visits >= limits.maximumGlueVisits) {
             exceeded = "maximumGlueVisits";
             break;
           }
           if (summaryStats.visits++ % 128 === 0) signal?.throwIfAborted();
-          const target = source.nodes.get(edge.target);
+          const target = source.nodes.get(connection.target);
           if (!target || tieCell(target) && !anchorById.has(target.id) ||
-              !canUse(state.node, edge.sourcePin, "output") ||
-              !anchorById.has(state.node.id) && fixedOutput(state.node, rawPin(state.node, edge.sourcePin))) continue;
+              !canUse(state.node, connection.sourcePin, "output") ||
+              !anchorById.has(state.node.id) && fixedOutput(state.node, rawPin(state.node, connection.sourcePin))) continue;
           if (unverifiedInterface(target)) {
             unresolved.add(target.id);
             continue;
@@ -79,28 +85,35 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
             blackboxes.add(target.id);
             continue;
           }
-          if (source.uncertain(edge) || !canUse(target, edge.targetPin, "input")) {
+          if (source.uncertain(connection) || !canUse(target, connection.targetPin, "input")) {
             unresolved.add(target.id);
             continue;
           }
 
+          const edge = cellAnchor(target) ? selectChildInput(target, connection, state.joinInput) : connection;
+          if (!edge) continue;
           const first = state.first || edge;
           const drive = transparent(state.node) ? state.drive : edge;
           const prior = transparent(state.node) ? state.narrowest : null;
           const narrowest = prior && edgeWidth(prior) <= edgeWidth(edge) ? prior : edge;
           if (anchorById.has(target.id)) {
             const kind = depth === 0 ? "direct" : "glue";
-            const startId = anchorById.get(anchor.id).id, endId = anchorById.get(target.id).id;
-            const startPin = bundled.get(anchor.id)?.label || first.sourcePin;
-            const endPin = bundled.get(target.id)?.label || edge.targetPin;
-            const id = ["hierarchy-overview", kind, startId, endId].map(encodeURIComponent).join(":");
+            const start = anchorById.get(anchor.id), endId = anchorById.get(target.id).id;
+            const startPin = displayPin(anchor, first.sourcePin), endPin = displayPin(target, edge.targetPin);
+            // Group slots of one formal input, never distinct inputs driven by the same port.
+            const key = ["hierarchy-overview", kind, start.id, endId];
+            const toChild = primary(anchor) && cellAnchor(target);
+            if (toChild) key.push(rawPin(target, edge.targetPin));
+            const id = key.map(encodeURIComponent).join(":");
             let summary = summaries.get(id);
             if (!summary) {
               if (summaries.size >= limits.maximumSummaryEdges) {
                 exceeded = "maximumSummaryEdges";
                 break;
               }
-              summary = { id, kind, source: startId, target: endId, pinPair: [startPin, endPin],
+              summary = { id, kind, source: start.id, target: endId, pinPair: [startPin, endPin],
+                targetPin: toChild ? endPin : null,
+                inputBus: toChild && kind === "direct" && start.busWidth > 1 ? start.ref : null,
                 minGlueDepth: depth, maxGlueDepth: depth, signals: new Map(), glueCells: new Set() };
               summaries.set(id, summary);
             }
@@ -115,7 +128,8 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
             continue;
           }
           if (nextDepth > depth) glueNodes.add(target.id);
-          (levels[nextDepth] ||= []).push({ node: target, previous: state, first, drive, narrowest });
+          (levels[nextDepth] ||= []).push({ node: target, previous: state, first, drive, narrowest,
+            joinInput: target.signalJoin ? edge.signalSpan : null });
         }
       }
     }
@@ -123,7 +137,8 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   }
   signal?.throwIfAborted();
 
-  const edges = [...summaries.values()].map(projectSummary).sort((a, b) => compareText(a.id, b.id));
+  const edges = [...summaries.values()].map(summary => projectSummary(summary, fullGraph.signalConnections))
+    .sort((a, b) => compareText(a.id, b.id));
   const diagnostics = [];
   summaryStats.visitedGlueNodes = glueNodes.size;
   summaryStats.directEdges = edges.filter(edge => edge.overviewSummary.kind === "direct").length;
@@ -149,6 +164,34 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   function terminal(node, pin) {
     if (!ports.has(node.id)) ports.set(node.id, new Map((node.portDescriptors || []).map(port => [port.pin, port])));
     return ports.get(node.id).get(pin);
+  }
+
+  function selectChildInput(target, edge, joinInput) {
+    const port = terminal(target, edge.targetPin);
+    if (!truncatesToBit(port)) return edge;
+    // Sequence positions follow the actual connection from left to right.
+    // A lowered expression can already be scalar despite a wider evaluation.
+    if (!lastSlots.has(target.id)) {
+      const slots = new Map();
+      for (const slot of target.pinEndpoints || []) {
+        const previous = slots.get(slot.rawPin);
+        if (!previous || slot.sequenceIndex > previous.sequenceIndex) slots.set(slot.rawPin, slot);
+      }
+      lastSlots.set(target.id, slots);
+    }
+    const last = lastSlots.get(target.id).get(port.rawPin);
+    if (last && last.pin !== edge.targetPin) return null;
+    const width = edgeWidth(edge);
+    if (width === 1) return edge;
+    const bit = sliceBusSpan(edge.signalSpan, width - 1, 1);
+    if (!bit) {
+      unresolved.add(target.id);
+      return null;
+    }
+    // Only the incoming interval that supplied the retained bit survives a Join.
+    if (joinInput?.signalId === bit.signalId &&
+        (bit.left < Math.min(joinInput.left, joinInput.right) || bit.left > Math.max(joinInput.left, joinInput.right))) return null;
+    return { ...edge, signalSpan: bit, busWidth: 1 };
   }
 
   function rawPin(node, pin) {
@@ -212,7 +255,7 @@ function projectTargetLanes(nodes, edges) {
       return [...trees.entries()].sort(([a], [b]) => compareText(a, b)).map(([, group], index) => {
         const pin = index === 0 ? port.pin : `${prefix}${JSON.stringify([port.pin, index])}`;
         for (const edge of group) edge.targetPin = pin;
-        return { ...port, pin, rawPin: port.rawPin || port.pin, terminalId: port.pin,
+        return { ...port, pin, rawPin: port.rawPin || port.pin, terminalId: port.terminalId ?? port.pin,
           direction: index === 0 ? port.direction : "input" };
       });
     });
@@ -249,19 +292,29 @@ function addConnection(summary, sourcePin, targetPin, depth, state, signals) {
   }
 }
 
-function projectSummary(summary) {
-  const { id, kind, source, target, minGlueDepth, maxGlueDepth, glueCells, pinPair } = summary;
+function projectSummary(summary, facts) {
+  const { id, kind, source, target, minGlueDepth, maxGlueDepth, glueCells, pinPair, inputBus, targetPin } = summary;
   const signals = [...summary.signals].sort(([a], [b]) => compareText(a, b))
     .map(([signalId, signal]) => ({ id: signalId, label: signal.label, bitWidth: unionWidth(signal.intervals) }));
   const signalCount = signals.length;
   const bitWidth = signals.reduce((sum, signal) => sum + signal.bitWidth, 0);
-  const label = kind === "direct" ? `${bitWidth} ${bitWidth === 1 ? "bit" : "bits"}`
-    : `${signalCount} ${signalCount === 1 ? "signal" : "signals"} · ${bitWidth} ${bitWidth === 1 ? "bit" : "bits"} · d${minGlueDepth}..${maxGlueDepth} glue levels`;
+  const widthLabel = `${bitWidth} ${bitWidth === 1 ? "bit" : "bits"}`;
+  let label = widthLabel;
+  if (kind === "glue") {
+    label = `${signalCount} ${signalCount === 1 ? "signal" : "signals"} · ${widthLabel} · d${minGlueDepth}..${maxGlueDepth} glue levels`;
+  } else if (inputBus && bitWidth === 1 && signals[0].id === facts?.signalIds?.[inputBus.name]) {
+    const index = summary.signals.get(signals[0].id).intervals[0][0];
+    // Use the same compact tap notation as Split. The full name can be
+    // much longer than the branch between the trunk and the receiving pin.
+    const tap = { rootDisplayName: inputBus.displayName, rootName: inputBus.name, left: index, right: index };
+    label = formatTapRange(tap);
+    signals[0].label = formatBusRange(tap);
+  }
   // The layout key also includes the source node. Summaries starting at its
   // same physical pin share the departure track while retaining their IDs.
   const routingNet = `hierarchy-overview-pin:${encodeURIComponent(pinPair[0])}`;
   return { id, net: id, routingNet, source, target, sourcePin: pinPair[0], targetPin: pinPair[1], label, busWidth: bitWidth,
-    overviewSummary: { kind, signalCount, bitWidth, signals, minGlueDepth, maxGlueDepth,
+    overviewSummary: { kind, signalCount, bitWidth, signals, ...(targetPin && { targetPin }), minGlueDepth, maxGlueDepth,
       glueCellCount: glueCells.size, glueCellSampleIds: [...glueCells].sort(compareText).slice(0, SAMPLE_LIMIT) } };
 }
 
@@ -278,6 +331,10 @@ function unionWidth(intervals) {
 function edgeWidth(edge) {
   const width = edge.signalSpan?.width ?? edge.busWidth;
   return Number.isSafeInteger(width) && width > 0 ? width : 1;
+}
+
+function truncatesToBit(port) {
+  return port?.direction === "input" && port.formalWidth === 1 && port.connectionConversion?.kind === "truncate";
 }
 
 function createOverviewSignalReader(graph, nodes) {
@@ -397,6 +454,10 @@ function projectAnchor(node, definitions) {
   const { leafCount, hinstCount } = definitions.scale(child);
   const worstSlack = node.timing?.worstSlack;
   return { ...node, title: node.hasExplicitTitle ? node.title : node.referencedModuleDisplayName || child.displayName || child.name,
+    portDescriptors: node.portDescriptors?.map(port => {
+      if (!port.logicalPins && !truncatesToBit(port)) return port;
+      return { ...port, ...(port.logicalPins && { terminalId: port.rawPin }), ...(truncatesToBit(port) && { busWidth: 1 }) };
+    }),
     metadataText: `${leafCount} leaf · ${hinstCount} hinst`,
     hierarchySummary: { leafCount, hinstCount, ...(Number.isFinite(worstSlack) && { worstSlack }) } };
 }
