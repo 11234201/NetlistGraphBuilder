@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { stat, realpath } from "node:fs/promises";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -8,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { createTerminalLog } from "./terminal_log.mjs";
 import { formatPromptStartup } from "./workbench_display.mjs";
 import { httpResponses } from "./http_responses.mjs";
+import { requestUrl } from "./workbench_http.mjs";
 import { createProviderProxy, readProviderToken } from "./provider_proxy.mjs";
 import {
   STARTUP_ENDPOINT,
-  buildStartupUrl,
   createReadyRecord,
   createStartupManifest,
   getLauncherHelp,
@@ -28,7 +29,6 @@ import {
 } from "./launcher-state.mjs";
 
 const root = realpathSync.native(fileURLToPath(new URL("..", import.meta.url)));
-const host = "127.0.0.1";
 const log = createTerminalLog("node");
 process.stderr.on("error", () => {});
 if (process.platform === "linux") process.on("SIGXFSZ", () => {});
@@ -49,7 +49,8 @@ try {
   startupManifest = await createStartupManifest(options);
   if (options.providerUrl) providerToken = readProviderToken({tokenFd:options.providerTokenFd});
 } catch (error) {
-  log.error("startup.failed", error);
+  log.error("startup.failed", error, error.code === "INVALID_BIND_HOST"
+    ? { operation: "server.bind", code: error.code } : {});
   process.exit(error.exitCode || 1);
 }
 
@@ -106,10 +107,10 @@ const mimeTypes = new Map([
 
 const workbench = await remoteHost(options, log, () => shutdown("control"));
 const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
-const server = createServer(async (request, response) => {
-  if (request.url === "/__ngb/workbench" || request.url === "/api/workbench/command")
+async function handleRequest(request, response) {
+  if (started && (request.url === "/__ngb/workbench" || request.url === "/api/workbench/command"))
     return workbench.route(request,response);
-  if (shuttingDown) {
+  if (!started || shuttingDown) {
     response.writeHead(503, { "connection": "close", "cache-control": "no-store" });
     response.end();
     return;
@@ -142,7 +143,8 @@ const server = createServer(async (request, response) => {
   });
   function fail(error) {
     if (response.destroyed && ["ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET", "EPIPE"].includes(error.code)) return;
-    const status = error.code === "ENOENT" || error.code === "ENOTDIR" ? 404 : error instanceof URIError ? 400 : error.status || 500;
+    const invalidUrl = error instanceof URIError || error.code === "ERR_INVALID_URL";
+    const status = error.code === "ENOENT" || error.code === "ENOTDIR" ? 404 : invalidUrl ? 400 : error.status || 500;
     if (status >= 500) report(error);
     if (!response.headersSent && !response.destroyed) {
       response.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
@@ -154,7 +156,7 @@ const server = createServer(async (request, response) => {
     if (/%(?:2f|5c)/i.test(requestPath) || requestPath.includes("\\")) {
       response.writeHead(403); response.end("Forbidden"); return;
     }
-    const url = new URL(request.url || "/", `http://${request.headers.host || `${host}:${options.port}`}`);
+    const url = requestUrl(request);
     if (url.pathname === STARTUP_ENDPOINT) {
       await httpResponses.sendJson(request, response, startupManifest);
       return;
@@ -178,26 +180,33 @@ const server = createServer(async (request, response) => {
     if (responseError) report(responseError);
     if (response.destroyed) reportDisconnect();
   }
-});
+}
 
+const servers = [];
 let launcherState = null;
 let parentCheck = null;
+let started = false;
 let shuttingDown = false;
 
 async function shutdown(reason = "shutdown") {
   if (shuttingDown) return;
   shuttingDown = true;
   log.write("info", "server.stopping", "Stopping preview server", { reason });
+  // A signal can arrive while binding the second socket or writing the state.
+  await startup;
   if (parentCheck) clearInterval(parentCheck);
   await workbench.stopPolling();
   providerProxy.close();
-  if (server.listening) {
-    server.close();
+  await Promise.all(servers.map(server => new Promise(resolveClose => {
+    server.close(resolveClose);
     server.closeIdleConnections?.();
     // The provider streams and workbench jobs were cancelled above. Active
     // keepalive clients must not extend an explicitly requested shutdown.
     server.closeAllConnections?.();
-  }
+  })));
+  await cleanupState();
+  await workbench.close();
+  process.exit(process.exitCode || 0);
 }
 
 async function cleanupState() {
@@ -212,53 +221,71 @@ async function cleanupState() {
 process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 
-server.on("error", (error) => {
-  log.error("server.failed", error);
-  process.exitCode = 1;
-  if (!server.listening) void workbench.close();
-});
-
 log.write("info", "server.starting", "Starting Netlist Graph Builder preview server");
-server.listen(options.port, host, () => {
-  const port = server.address().port;
-  const ready = createReadyRecord(port, startupManifest);
-  if (options.providerUrl) {
-    const url=new URL(ready.url);url.searchParams.set("provider","1");ready.url=url.href;
-  }
-  const finishStart = async () => {
-    try {
-      launcherState = makeLauncherState({port,url:ready.url,stateFile:workbench.state});
-      launcherState.control = workbench.socket;
-      workbench.identify(launcherState);
-      ready.pairUrl = ready.url + "#ngb=" + workbench.pair;
-      ready.stateFile = workbench.state;
-      await writeLauncherState(launcherState);
-    } catch (error) {
-      log.error("session.write_failed",error);
+const startup = start().catch(error => {
+  log.error("startup.failed", error, { operation: "server.start", code: error.code || "STARTUP_FAILED" });
+  process.exitCode = 1;
+});
+await startup;
+if (!started) await shutdown("startup-failed");
+
+async function start() {
+  let port = options.port;
+  for (const host of options.bindHosts) {
+    const server = createServer(handleRequest);
+    const reportFailure = error => {
+      log.error("server.failed", error, { operation: "server.listen", code: error.code || "LISTEN_FAILED", host, port });
       process.exitCode = 1;
-      server.close();
+    };
+    try {
+      server.listen(port, host);
+      await once(server, "listening");
+    } catch (error) {
+      reportFailure(error);
       return;
     }
-    const interactive = options.interactive ?? process.stdin.isTTY;
-    console.log(interactive && process.stdout.isTTY ? formatPromptStartup(ready) : JSON.stringify(ready));
-    log.write("info", "server.ready", "Preview server ready", { port });
-    if (interactive) terminal(workbench, () => shutdown("quit"), log);
-    if (options.openBrowser) openBrowser(ready.pairUrl);
-    if (options.parentDeath) {
-      parentCheck = setInterval(() => {
-        if (process.ppid !== parentPid || !isProcessAlive(parentPid) || callerPid === 0 || !isProcessAlive(callerPid)) shutdown("parent-exited");
-      }, 500);
-    }
-  };
-  void finishStart().catch((error) => { log.error("startup.failed", error); process.exitCode = 1; shutdown("startup-failed"); });
-});
+    servers.push(server);
+    server.on("error", error => {
+      reportFailure(error);
+      void shutdown("server-failed");
+    });
+    if (shuttingDown) return;
+    // With --port 0 the first listener chooses the port for both families.
+    port = server.address().port;
+  }
 
-server.on("close", () => {
-  void cleanupState().then(() => workbench.close()).finally(() => {
-    if (parentCheck) clearInterval(parentCheck);
-    if (shuttingDown || process.exitCode !== undefined) process.exit(process.exitCode || 0);
-  });
-});
+  const { address: host } = servers[0].address();
+  const ready = createReadyRecord(port, startupManifest, host);
+  if (options.providerUrl) {
+    const url = new URL(ready.url);
+    url.searchParams.set("provider", "1");
+    ready.url = url.href;
+  }
+  try {
+    launcherState = makeLauncherState({ host, port, url: ready.url, stateFile: workbench.state });
+    launcherState.control = workbench.socket;
+    workbench.identify(launcherState);
+    ready.pairUrl = ready.url + "#ngb=" + workbench.pair;
+    ready.stateFile = workbench.state;
+    await writeLauncherState(launcherState);
+  } catch (error) {
+    log.error("session.write_failed", error, { operation: "session.write", code: error.code || "STATE_WRITE_FAILED" });
+    process.exitCode = 1;
+    return;
+  }
+  if (shuttingDown) return;
+  const interactive = options.interactive ?? process.stdin.isTTY;
+  console.log(interactive && process.stdout.isTTY ? formatPromptStartup(ready) : JSON.stringify(ready));
+  log.write("info", "server.ready", "Preview server ready", { host, port });
+  if (interactive) terminal(workbench, () => shutdown("quit"), log);
+  if (options.openBrowser) openBrowser(ready.pairUrl);
+  if (options.parentDeath) {
+    parentCheck = setInterval(() => {
+      if (process.ppid !== parentPid || !isProcessAlive(parentPid) || callerPid === 0 || !isProcessAlive(callerPid)) shutdown("parent-exited");
+    }, 500);
+  }
+  started = true;
+}
 
 function openBrowser(url) {
   const command = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";

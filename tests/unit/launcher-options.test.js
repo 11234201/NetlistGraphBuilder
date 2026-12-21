@@ -7,6 +7,7 @@ import {
   createStartupManifest,
   parseLauncherArgs
 } from "../../tools/launcher-options.mjs";
+import { requestUrl } from "../../tools/workbench_http.mjs";
 
 const NETLIST = "module top(input a, output y); BUF u0 (.A(a), .Y(y)); endmodule";
 const CELL_CONFIG = JSON.stringify({
@@ -46,6 +47,30 @@ test("launcher supports the shared session commands", () => {
   assert.equal(parseLauncherArgs(["status", "--state-file", "run/session.json"], {
     cwd: "C:/eda job", env: {}
   }).command, "status");
+});
+
+test("BIND_HOST only selects explicit loopback listeners and never binds a wildcard", () => {
+  const hosts = BIND_HOST => parseLauncherArgs([], { env: { BIND_HOST } }).bindHosts;
+  for (const value of [undefined, "", "127.0.0.1"]) assert.deepEqual(hosts(value), ["127.0.0.1"]);
+  assert.deepEqual(hosts("::1"), ["::1"]);
+  assert.deepEqual(hosts("::"), ["::1", "::ffff:127.0.0.1"]);
+  for (const value of ["0.0.0.0", "192.0.2.1", "localhost", "[::1]", "::ffff:0.0.0.0", " "]) {
+    assert.throws(() => hosts(value), { code: "INVALID_BIND_HOST", exitCode: 2 });
+  }
+  // A mistaken setting must not prevent inspecting or stopping an existing session.
+  for (const arg of ["status", "stop", "--help"]) {
+    assert.doesNotThrow(() => parseLauncherArgs([arg], { env: { BIND_HOST: "bad" } }));
+  }
+});
+
+test("ready records and Host-less requests format the bound address and actual port", () => {
+  const manifest = { inputs: {}, target: { module: "top" } };
+  const ready = createReadyRecord(4321, manifest, "::1");
+  assert.equal(ready.host, "::1");
+  assert.equal(ready.url, "http://[::1]:4321/?startup=1");
+  const socket = { localAddress: "::1", localPort: 4321 };
+  assert.equal(requestUrl({ url: "/?startup=1", headers: {}, socket }).href, ready.url);
+  assert.equal(requestUrl({ url: "/", headers: { host: "127.0.0.1:4173" }, socket }).origin, "http://127.0.0.1:4173");
 });
 
 test("launcher rejects unknown options and invalid numeric ranges", () => {

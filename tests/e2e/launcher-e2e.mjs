@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { workbenchCall } from "../../tools/workbench_ipc.mjs";
+import { verifyLoopbackForwarding } from "./loopback_forwarding.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const env = { ...process.env };
+delete env.BIND_HOST;
+const childOptions = { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env };
+const hasIPv6 = await supportsIPv6Loopback();
 const pythonCommand = process.env.NGB_PYTHON || (process.platform === "win32" ? "python" : "python3");
 const scratch = await mkdtemp(join(tmpdir(), "ngb launcher "));
 const inputs = join(scratch, "inputs with spaces");
@@ -43,6 +50,12 @@ try {
   await verifyLauncher(pythonCommand, ["tools/serve.py"], "python", autoConfigPath);
   await verifySessionLifecycle(process.execPath, ["tools/serve.mjs"], "node");
   await verifySessionLifecycle(pythonCommand, ["tools/serve.py"], "python");
+  await verifyBindFailure("0.0.0.0");
+  if (hasIPv6) {
+    await verifySessionLifecycle(process.execPath, ["tools/serve.mjs"], "node", "::1");
+    await verifySessionLifecycle(process.execPath, ["tools/serve.mjs"], "node", "::");
+    await withReservedPort("127.0.0.1", (port) => verifyBindFailure("::", port));
+  }
   await verifyForceStop();
   await verifyInvalidConfig(process.execPath, ["tools/serve.mjs"], "node");
   await verifyInvalidConfig(pythonCommand, ["tools/serve.py"], "python");
@@ -55,31 +68,73 @@ try {
 
 async function verifyInvalidConfig(command, prefix, label, cellConfigPath = badConfigPath) {
   const logs = join(scratch, `${label} invalid ${basename(cellConfigPath)} logs`);
-  const child = spawn(command, [...prefix, "--cell-config", cellConfigPath, "--no-open"], {
-    cwd: root, env: { ...process.env, NGB_LOG_DIR: logs }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
+  const failure = await verifyFailedStart(command, [...prefix, "--cell-config", cellConfigPath], {
+    logs, event: "startup.failed", exitCode: 2
+  });
+  assert.match(failure.details.error.message, /cell.config|schema|kind/i);
+  assert.equal(failure.details.error.name, label === "python" ? "ValueError" : "LauncherArgumentError");
+  assert.match(failure.details.error.stack, label === "python" ? /validate_cell_config/ : /createStartupManifest/);
+  if (cellConfigPath === badGateKindPath) assert.match(failure.details.error.message, /gate kind/i);
+}
+
+async function withReservedPort(host, check) {
+  const server = createServer();
+  try {
+    server.listen(0, host);
+    await once(server, "listening");
+    return await check(server.address().port);
+  } finally {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function supportsIPv6Loopback() {
+  try {
+    return await withReservedPort("::1", () => true);
+  } catch (error) {
+    if (!["EAFNOSUPPORT", "EADDRNOTAVAIL", "EPROTONOSUPPORT"].includes(error.code)) throw error;
+    console.warn(`IPv6 loopback unavailable (${error.code}), skipping IPv6 launcher cases`);
+    return false;
+  }
+}
+
+async function verifyBindFailure(bindHost, port = 0) {
+  const logs = await mkdtemp(join(scratch, "bind failure "));
+  const state = join(logs, "state.json");
+  const failure = await verifyFailedStart(process.execPath, ["tools/serve.mjs", "--port", String(port), "--state-file", state], {
+    bindHost, logs, event: port ? "server.failed" : "startup.failed", exitCode: port ? 1 : 2
+  });
+  assert.equal(failure.details.operation, port ? "server.listen" : "server.bind");
+  assert.equal(failure.details.code, port ? "EADDRINUSE" : "INVALID_BIND_HOST");
+  assert.ok(failure.details.error.stack);
+  assert.equal(await pathExists(state), false);
+  if (port) {
+    assert.equal(failure.details.error.code, "EADDRINUSE");
+    await assert.rejects(requestHttp10("::1", port), { code: "ECONNREFUSED" });
+  }
+}
+
+async function verifyFailedStart(command, args, { logs, bindHost, event, exitCode }) {
+  const child = spawn(command, [...args, "--no-open"], {
+    ...childOptions, env: { ...env, BIND_HOST: bindHost, NGB_LOG_DIR: logs }, timeout: 8000, killSignal: "SIGKILL"
   });
   let stdout = "", stderr = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const code = await new Promise((resolveExit, rejectExit) => {
-    child.once("error", rejectExit);
-    child.once("close", resolveExit);
-  });
-  assert.equal(code, 2, `${label} invalid config exit code`);
-  assert.equal(stdout, "", `${label} must reject invalid config before ready`);
-  assert.match(stderr, /cell.config|schema|kind/i);
+  const [code] = await once(child, "close");
+  assert.equal(code, exitCode, stderr);
+  assert.equal(stdout, "", "Failed startup must not publish ready");
   const records = stderr.split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
-  const failures = records.filter((row) => row.event === "startup.failed");
-  assert.equal(failures.length, 1, `${label} retains the owning startup error boundary`);
+  const failures = records.filter((row) => ["startup.failed", "server.failed"].includes(row.event));
+  assert.equal(failures.length, 1, stderr);
+  assert.equal(failures[0].event, event);
   assert.equal(failures[0].level, "error");
-  assert.equal(failures[0].details.error.name, label === "python" ? "ValueError" : "LauncherArgumentError");
-  assert.match(failures[0].details.error.stack, label === "python" ? /validate_cell_config/ : /createStartupManifest/);
-  assert.equal(records.some((row) => ["server.ready", "process.uncaught"].includes(row.event)), false);
-  if (cellConfigPath === badGateKindPath) assert.match(failures[0].details.error.message, /gate kind/i);
+  assert.equal(records.some((row) => ["server.ready", "process.uncaught", "process.rejection"].includes(row.event)), false);
   const files = (await readdir(logs)).filter((name) => name.endsWith(".error.jsonl"));
   assert.equal(files.length, 1);
   const exported = (await readFile(join(logs, files[0]), "utf8")).split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(exported.filter((row) => row.event === "startup.failed"), failures);
+  assert.deepEqual(exported.filter((row) => row.event === event), failures);
+  return failures[0];
 }
 
 async function verifyLauncher(command, prefix, label, cellConfigPath = configPath) {
@@ -89,7 +144,7 @@ async function verifyLauncher(command, prefix, label, cellConfigPath = configPat
     "--fanin-depth", "2", "--fanout-depth", "1",
     "--port", "0", "--no-open"
   ];
-  const child = spawn(command, args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(command, args, childOptions);
   try {
     const ready = await waitForReady(child, label);
     assert.equal(ready.event, "ready");
@@ -104,7 +159,7 @@ async function verifyLauncher(command, prefix, label, cellConfigPath = configPat
         ["/src%2Fapp/main.js",403], ["/src%2fmissing.js",403], ["/examples%5Clabel.v",403]])
         assert.equal((await fetch(new URL(path, ready.url))).status, expected);
     }
-    const response = await fetch(`http://127.0.0.1:${ready.port}/__ngb_startup__.json`);
+    const response = await fetch(new URL("/__ngb_startup__.json", ready.url));
     assert.equal(response.status, 200);
     const manifest = await response.json();
     assert.equal(manifest.inputs.netlist.text.includes("BUF u0"), true);
@@ -120,16 +175,59 @@ async function verifyLauncher(command, prefix, label, cellConfigPath = configPat
   }
 }
 
-async function verifySessionLifecycle(command, prefix, label) {
+async function requestHttp10(host, port, headers = "") {
+  const socket = createConnection({ host, port, signal: AbortSignal.timeout(3000) });
+  try {
+    await once(socket, "connect");
+    socket.write(`HEAD / HTTP/1.0\r\n${headers}\r\n`);
+    let response = "";
+    for await (const chunk of socket) response += chunk;
+    return response;
+  } finally {
+    socket.destroy();
+  }
+}
+
+async function verifyLoopback(ready, record, bindHost) {
+  const host = bindHost ? "::1" : "127.0.0.1";
+  const url = bindHost ? `http://[::1]:${ready.port}/?startup=1` : `http://127.0.0.1:${ready.port}/`;
+  assert.equal(ready.host, host);
+  assert.equal(ready.url, url);
+  assert.ok(ready.pairUrl.startsWith(url + "#ngb="));
+  assert.equal(record.host, host);
+  assert.equal(record.url, url);
+  assert.equal(record.port, ready.port);
+  const page = await fetch(url, { signal: AbortSignal.timeout(3000) });
+  assert.equal(page.status, 200);
+  await page.arrayBuffer();
+  for (const address of hasIPv6 ? ["127.0.0.1", "::1"] : ["127.0.0.1"]) {
+    const response = requestHttp10(address, ready.port);
+    if (address === host || bindHost === "::") assert.match(await response, /^HTTP\/1\.\d 200 /);
+    else await assert.rejects(response, { code: "ECONNREFUSED" });
+  }
+  if (bindHost === "::") {
+    assert.match(await requestHttp10("::1", ready.port, "Host: ::1:4173\r\n"), /^HTTP\/1\.\d 400 /);
+    // A dual-stack wildcard would also answer on the rest of Linux's 127/8 loopback range.
+    if (process.platform === "linux") {
+      await assert.rejects(requestHttp10("127.0.0.2", ready.port), { code: "ECONNREFUSED" });
+    }
+    await verifyLoopbackForwarding(ready);
+  }
+}
+
+async function verifySessionLifecycle(command, prefix, label, bindHost) {
   const statePath = join(scratch, `${label}-session.json`);
-  const child = spawn(command, [...prefix, "start", "--port", "0", "--state-file", statePath, "--no-open"], {
-    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
+  const args = [...prefix, "start", "--port", "0", "--state-file", statePath, "--no-open"];
+  if (bindHost) args.push("--module", "top");
+  const child = spawn(command, args, {
+    ...childOptions, env: { ...env, BIND_HOST: bindHost }
   });
   try {
     const ready = await waitForReady(child, `${label} session`);
     assert.ok(ready.port > 0);
     const record = JSON.parse(await readFile(statePath, "utf8"));
     if (label === "node") {
+      await verifyLoopback(ready, record, bindHost);
       await assert.rejects(workbenchCall({...record, pid:process.pid}, {version:1, op:"identity"}));
       const reply = await runLauncherCommand(command, prefix, ["cmd", "--state-file", statePath, "pages", "--json"]);
       assert.equal(JSON.parse(reply.stdout).status, "committed");
@@ -140,6 +238,10 @@ async function verifySessionLifecycle(command, prefix, label) {
     assert.match(stop.stdout, /status=stopped/);
     await waitForExit(child);
     assert.equal(await pathExists(statePath), false);
+    if (bindHost) {
+      await assert.rejects(requestHttp10("::1", ready.port), { code: "ECONNREFUSED" });
+      if (bindHost === "::") await assert.rejects(requestHttp10("127.0.0.1", ready.port), { code: "ECONNREFUSED" });
+    }
     if (record.controlSession) assert.equal(await pathExists(join(tmpdir(), record.controlSession)), false);
     const after = await runLauncherCommand(command, prefix, ["status", "--state-file", statePath]);
     assert.equal(after.stdout.trim(), "status=stopped");
@@ -154,9 +256,7 @@ async function verifySessionLifecycle(command, prefix, label) {
 
 function runLauncherCommand(command, prefix, args) {
   return new Promise((resolveCommand, rejectCommand) => {
-    const child = spawn(command, [...prefix, ...args], {
-      cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
-    });
+    const child = spawn(command, [...prefix, ...args], childOptions);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -182,7 +282,7 @@ async function verifyForceStop() {
       }
     }, 15).unref();`);
   const child = spawn(process.execPath, ["--require", preload, "tools/serve.mjs", "start",
-    "--port", "0", "--state-file", state, "--no-open"], {cwd:root,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+    "--port", "0", "--state-file", state, "--no-open"], childOptions);
   try {
     const ready = await waitForReady(child, "force-stop session");
     const record = JSON.parse(await readFile(state, "utf8"));

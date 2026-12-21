@@ -234,11 +234,17 @@ def verify(command, label, root):
     print(label + ": ready-only stdout, request/error logs, exit status, unavailable storage, rotation passed")
 
 
-def verify_stream_failure(root):
-    preload = root / "fail_stream.cjs"
+def verify_asset_read_failure(root):
+    # Small assets are read through fs.promises.open and FileHandle.read.
+    preload = root / "fail_asset_read.cjs"
     preload.write_text(
-        "const fs = require('node:fs'); const { Readable } = require('node:stream');\n"
-        "fs.createReadStream = () => new Readable({ read() { this.destroy(Object.assign(new Error('injected stream failure'), { code: 'EIO' })); } });\n"
+        "const fs = require('node:fs/promises'), open = fs.open;\n"
+        "fs.open = async (path, ...args) => {\n"
+        "  const file = await open(path, ...args);\n"
+        "  if (require('node:path').basename(path) === 'index.html')\n"
+        "    file.read = async () => { throw Object.assign(new Error('injected asset read failure'), { code: 'EIO' }); };\n"
+        "  return file;\n"
+        "};\n"
         "require('node:module').syncBuiltinESMExports();\n", encoding="utf8")
     logs = root / "node-stream"
     server = Server(["node", "--require", str(preload), "tools/serve.mjs"], logs)
@@ -247,7 +253,10 @@ def verify_stream_failure(root):
         assert request(server.ready["port"], "/__ngb_startup__.json")[0] == 200
     finally:
         server.close()
-    assert any(item["event"] == "http.failed" and item["details"]["error"]["code"] == "EIO" for item in records(logs, "error"))
+    failures = [item["details"] for item in records(logs, "error") if item["event"] == "http.failed"]
+    assert len(failures) == 1
+    assert failures[0]["operation"] == "http.response" and failures[0]["code"] == "EIO"
+    assert failures[0]["error"]["code"] == "EIO" and "fail_asset_read.cjs" in failures[0]["error"]["stack"]
     server.stderr.close()
 
 
@@ -278,6 +287,6 @@ if __name__ == "__main__":
             verify(["python3", "-u", "tools/serve.py"], "python", root)
             verify(["bash", "tools/start-preview.sh"], "bash", root)
             verify_bootstrap(root)
-            verify_stream_failure(root)
+            verify_asset_read_failure(root)
             if args.native:
                 verify([str(Path(args.native).resolve()), "start"], "native", root)

@@ -4,8 +4,10 @@ import { parseDesignSource } from "../src/app/designInput.js";
 import { parseCellConfig } from "../src/infer/cellConfig.js";
 import { parseTimingLog } from "../src/timing/timingParser.js";
 import { parseProviderEndpoint } from "./provider_proxy.mjs";
+import { httpOrigin } from "./workbench_http.mjs";
 
 export const STARTUP_ENDPOINT = "/__ngb_startup__.json";
+const defaultHost = "127.0.0.1";
 
 export class LauncherArgumentError extends Error {
   constructor(message) {
@@ -13,6 +15,16 @@ export class LauncherArgumentError extends Error {
     this.name = "LauncherArgumentError";
     this.exitCode = 2;
   }
+}
+
+function loopbackHosts(value) {
+  if (!value || value === defaultHost) return [defaultHost];
+  if (value === "::1") return [value];
+  // "::" selects both loopbacks. Never pass the wildcard itself to listen().
+  if (value === "::") return ["::1", "::ffff:127.0.0.1"];
+  throw Object.assign(new LauncherArgumentError("BIND_HOST must be 127.0.0.1, ::1 or :: (both loopbacks)"), {
+    code: "INVALID_BIND_HOST"
+  });
 }
 
 export function parseLauncherArgs(argv, options = {}) {
@@ -93,6 +105,7 @@ export function parseLauncherArgs(argv, options = {}) {
   }
   if (result.providerTokenFd !== undefined && !result.providerUrl)
     throw new LauncherArgumentError("--provider-token-fd requires --provider");
+  if (command === "start" && !result.help) result.bindHosts = loopbackHosts(env.BIND_HOST);
   return result;
 }
 
@@ -126,18 +139,18 @@ export async function createStartupManifest(options, readText = (path) => readFi
   return manifest;
 }
 
-export function buildStartupUrl(port, manifest) {
-  const url = new URL(`http://127.0.0.1:${port}/`);
+export function buildStartupUrl(port, manifest, host = defaultHost) {
+  const url = new URL(httpOrigin(host, port));
   if (hasStartupRequest(manifest)) url.searchParams.set("startup", "1");
   return url.href;
 }
 
-export function createReadyRecord(port, manifest) {
+export function createReadyRecord(port, manifest, host = defaultHost) {
   return {
     event: "ready",
-    host: "127.0.0.1",
+    host,
     port,
-    url: buildStartupUrl(port, manifest),
+    url: buildStartupUrl(port, manifest, host),
     startup: {
       netlist: manifest.inputs.netlist?.name || null,
       timing: manifest.inputs.timing?.name || null,
@@ -162,6 +175,7 @@ export function getLauncherHelp(command = "node tools/serve.mjs") {
     "  --fanin-depth <0-99>   focused fanin depth\n" +
     "  --fanout-depth <0-99>  focused fanout depth\n" +
     "  --port <0-65535>       localhost port; 0 selects an idle port (default: 4173)\n" +
+    "  BIND_HOST (env)        127.0.0.1 (default), ::1 or :: (both loopbacks only)\n" +
     "  --provider <url>       literal loopback HTTP Provider address and port\n" +
     "  --provider-token-fd N  consume token descriptor (or NGB_PROVIDER_TOKEN environment)\n" +
     "  --state-file <path>    managed session state file\n" +

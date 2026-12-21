@@ -1,5 +1,6 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { failure } from "./workbench_files.mjs";
+import { requestUrl } from "./workbench_http.mjs";
 
 const endpoint = "/api/workbench/events";
 const maxBytes = 16 * 1024;
@@ -129,7 +130,7 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
   }
   function route(req, res) {
     let parsed;
-    try { parsed = new URL(req.url, "http://127.0.0.1"); } catch { return false; }
+    try { parsed = requestUrl(req); } catch { return false; }
     if (parsed.pathname !== endpoint) return false;
     try {
       const host = new URL("http://" + req.headers.host);

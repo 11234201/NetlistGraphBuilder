@@ -161,12 +161,14 @@ ctest --test-dir build/linux --output-on-failure
 2. 选择 `Netlist Graph Builder: Open View`。
 3. 按下 `F5`。
 
-VS Code 会自动在后台拉起预览服务，并在编辑器右侧的 Integrated Browser 标签页中打开网表工作台。预览服务仅监听 `127.0.0.1:4173`；工作区配置会自动启用 VS Code 远程端口转发代理，无需开放服务器防火墙端口。
+VS Code 会自动在后台拉起预览服务，并在编辑器右侧的 Integrated Browser 标签页中打开网表工作台。预览服务默认仅监听 `127.0.0.1:4173`。工作区配置会自动启用 VS Code 远程端口转发代理，无需开放服务器防火墙端口。
 
-源码预览脚本 `tools/start-preview.sh` 会按以下优先级选择运行时（与单文件二进制 `ngb` 无关）：
+如果 Remote-SSH 转发后页面一直加载，且远端的 `localhost` 解析到 `::1`，可在远端 `.vscode/tasks.json` 的 `Netlist Graph Builder: Serve` 任务中，向 `options.env` 添加 `"NGB_RUNTIME": "node"` 和 `"BIND_HOST": "::1"`，再重启任务。转发目标可能在 IPv4 和 IPv6 间切换时，用 `"BIND_HOST": "::"` 同时监听两个回环地址。本地浏览器仍可通过 `127.0.0.1:4173` 访问转发端口。详见 [SSH 转发排查](docs/guide/08-remote-workbench-and-eda.md#81-ssh-端口转发与服务器文件选择器)。
 
-1. 若 `node` 可正常执行，优先运行 `tools/serve.mjs`；
-2. 否则，若存在 `python3`，自动回退至零第三方依赖的 `tools/serve.py`；
+远端 Linux 任务调用源码入口 `ngb`，默认按以下顺序选择运行时。
+
+1. 优先使用 Node.js 18+ 运行 `tools/serve.mjs`。
+2. 如果 Node.js 不可用，使用 Python 3.6+ 运行 `tools/serve.py`。Python 仍仅监听 IPv4 回环。
 3. 若两者均不可用，则在终端输出明确的诊断提示。
 
 因此，即便在无法运行新版 Node.js 官方二进制的旧版 Linux（如 CentOS 7）环境中，只要具备 Python 3 即可正常启动源码预览：
@@ -196,7 +198,7 @@ node tools/serve.mjs
 python3 -u tools/serve.py
 ```
 
-所有启动器均仅绑定本地回环地址 `127.0.0.1`，默认自动唤起浏览器；传入 `--no-open` 可仅启动后台服务，传入 `--port`（或设置环境变量 `PORT`）可指定监听端口。交互终端逐行显示工作台链接与状态文件路径。脚本、EDA 管道或 `--no-interactive` 启动仍从标准输出读取单行 `ready` JSON。
+所有启动器默认仅绑定本地回环地址 `127.0.0.1` 并自动唤起浏览器。仅 Node.js 支持通过 `BIND_HOST` 选择 IPv6 或双回环，例如 `BIND_HOST=::1 node tools/serve.mjs --no-open`。传入 `--no-open` 可仅启动后台服务，传入 `--port`（或设置环境变量 `PORT`）可指定监听端口。交互终端逐行显示工作台链接与状态文件路径。脚本、EDA 管道或 `--no-interactive` 启动仍从标准输出读取单行 `ready` JSON。
 
 ### EDA 命令行与脚本接口
 

@@ -331,7 +331,8 @@ qa_cleanup
 ## 11.6 安全边界与常见故障排查
 
 - **安全边界**：
-  - 仅监听 `127.0.0.1` 回环地址；`ngb.tcl` 与 `ngb_shell.py` 均拦截以 `<`、`>`、`2>`、`|`、`&` 开头的路径参数，防止 Tcl 管道重定向注入。
+  - `ngb.tcl` 与 `ngb_shell.py` 依赖 `127.0.0.1` 配对地址。由 Shell 托管启动时请保留默认 IPv4 回环设置，避免继承 IDE 任务中的 `BIND_HOST`。
+  - 两个客户端均拦截以 `<`、`>`、`2>`、`|`、`&` 开头的路径参数，防止 Tcl 管道重定向注入。
   - `--provider` 仅接受本机回环 HTTP 地址与端口。上游令牌通过 `NGB_PROVIDER_TOKEN` 或启动器的 `--provider-token-fd N` 传入，与浏览器配对凭证分开。不要将令牌写入 URL、命令参数或日志。
 - **常见报错速查**：
   - `NGB NO_CONNECTION`（`Start a GUI session with gui_start first`）：尚未调用 `gui_start`，或已调用 `gui_stop`。

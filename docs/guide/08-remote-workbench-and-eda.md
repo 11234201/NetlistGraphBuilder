@@ -18,7 +18,7 @@
    /opt/eda/bin/ngb start --no-open --port 4173 --browse-root /work/run
    ```
 2. 将监听端口转发到本地（如 `ssh -L 4173:127.0.0.1:4173 user@host`）。
-3. 复制启动终端打印的配对链接（`pairUrl`），在本地浏览器打开（若映射到本地其他端口，替换端口并保留路径与片段）。
+3. 在本地浏览器打开启动终端打印的配对链接（`pairUrl`）。若本地转发入口与远端不同，只将主机和端口换成本地入口（如 `127.0.0.1:4173`），保留路径、查询参数与 `#ngb=...` 片段。
 4. 每个配对成功的标签页都会在顶部显示自己的页号（如 `p1`、`p2`）。点击 **`File → Open from server…`** 即可浏览服务器目录、切换子目录、按名称过滤、多选文件并选择导入动作：
    - 默认自动识别所选文件（单选主文件，或同时勾选 Verilog + Timing、AIG + Level）。
    - Liberty 库可选 `.lib` 或 `.lib.gz`，也可与网表一起导入；GB 级库会分块读取，无需先手工提取接口。
@@ -26,6 +26,20 @@
    - Compare 模式的 `A files` / `B files` 同样支持从服务器选取文件。
 
 默认模式可以用父目录按钮或 `Edit path` 转到其他目录，文件权限由运行服务的账户决定。显式配置了 `--browse-root` 后，范围外的路径（包括指向范围外的软链接）仍会被拒绝。NGB 的私有会话文件和日志始终不通过文件选择器开放；扩大目录范围需重启服务并重新配对。
+
+### IDE 转发后页面一直加载或接口返回 403
+
+有些 IDE 在远端连接 `localhost`。如果它解析为 `::1`，默认的 IPv4 服务收不到连接。可在远端源码目录按转发目标选择一条命令，临时设置 Node.js 监听地址。
+
+| 远端 TCP 目标 | 启动命令 |
+| --- | --- |
+| 仅 IPv4 回环 `127.0.0.1`（默认） | `node tools/serve.mjs --no-open` |
+| 仅 IPv6 回环 | `BIND_HOST=::1 node tools/serve.mjs --no-open` |
+| IPv4 或 IPv6 回环 | `BIND_HOST=:: node tools/serve.mjs --no-open` |
+
+`BIND_HOST` 未设置或为空时使用 `127.0.0.1`，也可显式指定该值。除表中三种地址外，其他值均会导致启动失败。`::` 在这里表示同端口双回环，服务始终只监听本机。若系统禁用 IPv6 或指定端口在任一回环地址上已被占用，双回环启动失败，不会自动切换为单地址。Tcl 和 Python EDA 客户端依赖 IPv4 配对地址，请保留默认设置，避免全局导出 `BIND_HOST`。
+
+若首页能打开但接口返回 403，请检查 HTTP 请求头。转发器可以用 `localhost` 建立 TCP 连接，但要保留浏览器发送的数字回环 `Host`（如 `127.0.0.1:4173` 或 `[::1]:4173`）。Shell 命令、Provider 和工作台事件流拒绝 `Host: localhost:4173`。浏览器的 `Origin` 与 `Host` 中的主机或端口不一致也会导致同源检查失败。
 
 ---
 
@@ -297,7 +311,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 ```
 
 - `start` 可省略以兼容传统直接传参；`stop` 严格依据状态文件校验目标进程身份后安全终止服务，绝不按端口盲目强杀无关进程（Node 新会话另支持经内核身份核验的 `--force` 强制停止）。
-- **安全与凭据约定**：所有启动器仅绑定 `127.0.0.1`；含空格路径按 Shell 规范加引号。Windows 上请用启动当前会话的同一版启动器执行 `cmd` / `status` / `stop`，控制凭据保存在仅当前用户可读的私有会话目录中，正常 `stop` 时自动清理。
+- **安全与凭据约定**：所有启动器仅绑定本机回环地址。含空格路径按 Shell 规范加引号。Windows 上请用启动当前会话的同一版启动器执行 `cmd` / `status` / `stop`，控制凭据保存在仅当前用户可读的私有会话目录中，正常 `stop` 时自动清理。
 
 ### 标准输出 `ready` JSON 协议
 
@@ -306,6 +320,8 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 ```json
 {"event":"ready","host":"127.0.0.1","port":4173,"url":"http://127.0.0.1:4173/?startup=1","startup":{"netlist":"design.v","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
 ```
+
+Node.js 的 `ready` 与状态文件记录相同的 `host`、`port` 和 `url`。IPv6 与双回环模式均报告 `"host":"::1"`，地址形如 `http://[::1]:4173/?startup=1`。`--port 0` 以实际分配的端口为准。
 
 若文件不可读、参数越界、Cell Config 非法或 `module`/`focus` 不存在（Node 预校验），启动器在绑定端口前向 `stderr` 报错并以非零状态码退出。
 

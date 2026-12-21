@@ -10,6 +10,8 @@ Node、Linux ELF 和 Python 读取同一份版本化命令目录，Windows EXE �
 
 按需 Provider 从顶层目录启动，先按规范对象请求局部图，显式概览与 Whole 才读取不同粒度的模块图。缓存按设计、版本、根、实例路径和粒度隔离。全局搜索分页和忙态由能力协商决定。详见 [Live Provider 契约](design/live_data_provider_contract_v1.md) 和 [Shell 接入指南](guide/11-shell-bidirectional-workflow.md)。
 
+Node 启动器按 `BIND_HOST` 选择回环监听。默认只绑定 `127.0.0.1`，`::1` 只绑定 IPv6 回环，`::` 在同一端口分别绑定 `::1` 和 `::ffff:127.0.0.1`，禁止通配监听。双回环共享请求处理、会话和关闭流程，两端均成功后才发布 `ready`，任一端失败即释放已绑定的端口。两种 IPv6 模式的 `ready` 和状态文件均以 `::1` 为主地址，URL 使用 `[::1]` 和实际端口。
+
 Node 启动器正常退出时拒绝新命令，通过已认证的两路 `poll` 返回 `stopping: true`，最多等候 400 ms 接收页面的 `leave`。页面先释放活动、选中事件和 Provider 订阅，再确认离开。未收到停止通知的传输异常仍按 `workbench.transport` 记录原错误。
 
 服务器文件选择器默认使用启动服务的用户权限访问文件系统，初始位置和相对导入路径基于启动目录。导航根（POSIX `/`、Windows 盘符或当前 UNC 共享根）与初始目录分别保存；导航列表不构成默认访问白名单。显式传入 `--browse-root` 时才将浏览器访问限制在这些目录内，初始位置为第一个根。真实路径检查、系统权限、私有会话文件及日志保护仍生效；终端命令的调用目录规则不变。
@@ -316,7 +318,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **Debug 能力**：`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 一次性读取能力，默认关闭且不持久化。`workbench_controllers.js` 为 Golden 控件、Single/Compare 拖拽、Inspector 编辑和远程导航注入同一窄能力对象。Golden 诊断导出由 UI 与远程入口检查这份能力，无需开启 Adjust；普通 Golden 存取和独立 SVG 导出继续可用。切换 Adjust 会推进编辑代际并取消画布手势；已排队/挂载中的拖拽及旧 Inspector 回调不会在关闭或重新开启后提交。共享路由与 Session/Golden 已有覆盖恢复不受 Debug 开关影响。远程拒绝保持原异常，由 `remote_workbench.js` 拥有命令日志并记录一次 `DEBUG_REQUIRED`。
 - **应用用例与兼容入口**：Single/Compare 的 Debug 节点拖动与尺寸调整仅更新预览，松手后由工作区 Worker 基于自动图和手动覆盖重算路由与 Scene，不调用布局 Provider。无 Worker 时保留 `application/adjusted_view.js` 同步路径。`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。
-- **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环（`127.0.0.1`）静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。
+- **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。
 - **工作台界面偏好与视口桥接**：`contracts/workbench_ui_preferences.js` 定义面板开关、宽度与页签的规范化契约；`persistence/ui_preferences_codec.js` 处理版本化编解码，`platform/ui_preferences_storage.js` 封装 `localStorage`，`app/ui_preferences.js` 负责默认值与失败报告。该存储与网表 session、Cell Config、Golden、ViewHistory 分离，不保存网表或新增领域状态。`app/workbench_viewport_bridge.js` 将 shell 尺寸调整桥接到既有 Single/Compare 会话的 `viewport.set`，不记录视图历史、不重新布局。
 
 `viewportFrame` v1 是 camera transform 的参考元数据：`{version:1,viewBox:{x,y,width,height},viewportSize:{width,height}}`，size 为 CSS px，不含 DPR/client 偏移。transform/frame 经同一 `viewport.set` 原子更新；frame-only 更新不推进 computationRevision、不进入布局缓存或新增用户历史。Session、内存历史、已有 Compare 快照和配对记忆保存有效 frame；模块工作区仍不记 camera，普通 Golden 加载仍 Fit。

@@ -37,10 +37,11 @@ export async function removeLauncherState(stateFile) {
   await rm(stateFile, { force: true });
 }
 
-export function makeLauncherState({ port, url, stateFile }) {
+export function makeLauncherState({ host, port, url, stateFile }) {
   return {
     version: 1,
     pid: process.pid,
+    ...(host && { host }),
     port,
     url,
     stateFile: resolve(stateFile),
