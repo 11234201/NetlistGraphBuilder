@@ -39,6 +39,11 @@ def check_prompt(launcher, scratch):
         startup = until(b"ngb> ")
         assert b"Open workbench: http://" in startup and b"\nState file: " in startup
         assert b'"event":"ready"' not in startup
+        if launcher[0] == "node":
+            record = json.loads(state.read_text())
+            host = "[::1]" if env.get("BIND_HOST") == "::1" else "127.0.0.1"
+            assert f"Open workbench: http://{host}:{record['port']}/#ngb=".encode() in startup
+            assert record["host"] == ("::1" if env.get("BIND_HOST") in ("::", "::1") else "127.0.0.1")
         help_text = run(b"help fs", b"  fs complete ")
         assert b"\n  fs pwd\r\n" in help_text and b'"capability"' not in help_text
         path = ("Path: " + str(scratch)).encode()

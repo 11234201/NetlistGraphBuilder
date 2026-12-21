@@ -9,8 +9,10 @@ function label(key) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function formatPromptStartup({pairUrl, stateFile}) {
-  return "Open workbench: " + safe(pairUrl) + "\nState file: " + safe(stateFile) +
+export function formatPromptStartup({pairUrl, stateFile}, {dualLoopback = false} = {}) {
+  // VS Code's terminal port scanner recognizes IPv4 loopback but misses [::1].
+  const displayUrl = dualLoopback ? pairUrl.replace("http://[::1]:", "http://127.0.0.1:") : pairUrl;
+  return "Open workbench: " + safe(displayUrl) + "\nState file: " + safe(stateFile) +
     "\nType help to list commands. Use ↑ and ↓ for history.";
 }
 

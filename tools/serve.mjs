@@ -275,7 +275,9 @@ async function start() {
   }
   if (shuttingDown) return;
   const interactive = options.interactive ?? process.stdin.isTTY;
-  console.log(interactive && process.stdout.isTTY ? formatPromptStartup(ready) : JSON.stringify(ready));
+  console.log(interactive && process.stdout.isTTY
+    ? formatPromptStartup(ready, { dualLoopback: options.bindHosts.length === 2 })
+    : JSON.stringify(ready));
   log.write("info", "server.ready", "Preview server ready", { host, port });
   if (interactive) terminal(workbench, () => shutdown("quit"), log);
   if (options.openBrowser) openBrowser(ready.pairUrl);
