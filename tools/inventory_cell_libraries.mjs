@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { parseLiberty } from "../src/parser/liberty_parser.js";
 import { createLibertyLexer } from "../src/parser/liberty_lexer.js";
+import { createLibertyStatements } from "../src/parser/liberty_statements.js";
 import { LIBERTY_LIMITS } from "../src/contracts/liberty.js";
 import { buildLibertyModel } from "../src/infer/liberty_model.js";
 import { analyzeLibertyFunction, LIBERTY_FUNCTION_LIMITS, parseLibertyFunction } from "../src/infer/liberty_function.js";
@@ -24,13 +25,17 @@ const metadataAttributes = new Set(["clock_gating_integrated_cell", "is_clock_ga
  * Reuse its lexer/limits; retain only cell/pin attributes, never timing arrays or expressions.
  */
 export function readInventoryMetadata(text, name = "library.lib") {
-  const lexer = createLibertyLexer(text, name), stack = [{ type: "root" }], cells = new Map();
+  const lexer = createLibertyLexer(text, name, () => syntax.lineBreak());
+  const stack = [{ type: "root" }], cells = new Map();
   const opaque = [];
   let statement = [];
+  // A discarded value ending at a newline must not absorb the next inventory flag.
+  const syntax = createLibertyStatements({ fail: lexer.fail, startStatement() { statement = []; } });
   for (;;) {
     const token = lexer.next();
     if (token.kind === "pause") continue;
-    if (token.kind === "eof") return cells;
+    if (token.kind === "eof") { syntax.finish(token.start); return cells; }
+    syntax.token(token.kind, token.value, token.start, token.end);
     for (const frame of opaque) frame.digest.update(JSON.stringify([token.kind, token.value]));
     if (token.kind === "{") {
       const type = statement[0]?.value, parent = stack.at(-1);

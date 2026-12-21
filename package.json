@@ -71,7 +71,7 @@
     "analyze:long-edges": "node tools/inspect_long_edges.mjs",
     "analyze:unroutable": "node tools/inspect_unroutable.mjs",
     "release:windows": "powershell -ExecutionPolicy Bypass -File tools/build-windows-release.ps1",
-    "test:liberty": "node --test tests/unit/liberty.test.js",
+    "test:liberty": "node --test tests/unit/liberty.test.js tests/unit/liberty_extractor_boundaries.test.js tests/unit/liberty_interface_extraction.test.js tests/unit/liberty_statement_compatibility.test.js tests/unit/liberty_stream_import.test.js tests/unit/liberty_input_lifecycle.test.js tests/unit/liberty_compound_kinds.test.js tests/unit/liberty_descriptive_kinds.test.js tests/unit/liberty_truth_cli.test.js tests/unit/liberty_compatibility_cli.test.js tests/unit/cell_library_inventory.test.js",
     "test:liberty-browser": "node tests/e2e/liberty-e2e.mjs",
     "benchmark:liberty": "node --expose-gc tools/benchmark_liberty.mjs",
     "test:liberty-stream-browser": "node tests/e2e/liberty_stream_e2e.mjs",

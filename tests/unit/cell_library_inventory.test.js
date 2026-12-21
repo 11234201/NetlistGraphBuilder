@@ -6,13 +6,26 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { parseLibertyFunction } from "../../src/infer/liberty_function.js";
 import { builtinCellCatalog } from "../../src/infer/builtin_cell_catalog_data.js";
-import { inventoryCellLibraries, runCellLibraryInventory, serializeBuiltinCellCatalog, selectBuiltinCellCatalogFamilies }
+import { inventoryCellLibraries, readInventoryMetadata, runCellLibraryInventory, serializeBuiltinCellCatalog, selectBuiltinCellCatalogFamilies }
   from "../../tools/inventory_cell_libraries.mjs";
 
 const input = (name, extra = "") => `pin(${name}) { direction : input; ${extra} }`;
 const output = (name, expression, extra = "") => `pin(${name}) { direction : output; function : "${expression}"; ${extra} }`;
 const cell = (name, body) => `cell(${name}) { ${body} }`;
 const library = (body) => `library(test) { ${body} }`;
+
+test("vendor metadata without semicolons preserves the following cell and pin flags", () => {
+  const text = library(cell("C", `area :
+    1.2
+    is_macro_cell:true;
+    vendor_table(1,2)
+    pin(CLK) { capacitance:0.1
+      clock_gate_clock_pin:true; direction:input; }
+  `));
+  const entry = readInventoryMetadata(text).get("C");
+  assert.equal(entry.attributes.is_macro_cell, "true");
+  assert.equal(entry.pins.CLK.clock_gate_clock_pin, "true");
+});
 
 test("catalog source admission preserves merged facts and removes only unadmitted evidence", () => {
   const facts = { kind: "and", status: "combinational", category: "gate",

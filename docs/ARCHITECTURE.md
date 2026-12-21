@@ -450,7 +450,9 @@ Process Log 控制器在初始化和实际写入 warning 或 error 时向当前�
 
 ## 可选 Liberty 附件契约（2026-11-10）
 
-`parser/liberty_lexer.js` 与 `liberty_parser.js` 是结构 reader：保留接口组、必要属性与 source span，扫描但不保存 timing/power 数组。`infer/liberty_model.js` 生成冻结 Library IR；`liberty_function.js` 做固定预算的布尔分类。库不嵌入 Verilog IR，不转写用户 Cell Config。
+`parser/liberty_lexer.js` 与 `liberty_parser.js` 保留接口组、必要属性与 source span，扫描时跳过 timing/power 数组。`infer/liberty_model.js` 生成冻结 Library IR，`liberty_function.js` 做固定预算的布尔分类。库不嵌入 Verilog IR，不转写用户 Cell Config。
+
+直接解析、流式接口提取和开发期目录盘点共用 `parser/liberty_statements.js` 判断语句边界。只在丢弃的元数据已有值或调用括号闭合后，才允许未转义换行分隔语句。下一行的 `{` 仍属于前面的组头。接口属性必须有分号，第二个赋值符不能被吞入上个属性。直接解析错误使用 `liberty.syntax-error`，流式扫描错误使用 `liberty.interface-extraction-failed`，两者都携带当前输入的行列。
 
 `infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → builtin（无附件时）→ rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，显式附件的原始 function 保留。
 
@@ -462,7 +464,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 [Liberty 导入](../src/domains/netlist/liberty_import.js)拥有页面生命周期内的不可变附件，通过 generation 和 AbortSignal 拒绝过期结果。解析失败保留旧附件。通用 `application/cooperative_task.js` 驱动迭代，UI 通过窄命令和查询导入、取消或卸载。元素绑定归 `ui/workbench_elements.js`。
 
-`domains/netlist/liberty_source.js` 在同一附件导入生命周期内消费原生 File 或远程源的有界字节流，支持 gzip 解压、协作让出和取消。大文件/压缩文件复用 `parser/liberty_interface_extractor.js`，与开发期提取工具共用词法状态机；只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件保持原解析语义及源位置；提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入/命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
+`domains/netlist/liberty_source.js` 在同一附件导入生命周期内消费原生 File 或远程源的有界字节流，支持 gzip 解压、协作让出和取消。大文件和压缩文件与开发期工具共用 `parser/liberty_interface_extractor.js`，只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件直接解析并保留源位置。提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入或命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
 
 `cellLibrary` 显式传入 workspace/feature 查询。full graph、布局衍生缓存与工作区 identity 使用不可变库引用身份；层次模板缓存同时核对库、配置、覆盖引用。替换/卸载取消旧工作区任务并通过现有 Single/Compare 生命周期重建。库没有 Session/Golden/localStorage 序列化；启动器仅通过上述分块协议传递输入，不拥有库模型。
 

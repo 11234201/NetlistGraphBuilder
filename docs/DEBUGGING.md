@@ -244,6 +244,10 @@ node tests/e2e/local_import_batch_e2e.mjs
 
 ### liberty-stream
 
+引脚、方向或函数丢失时，先查 `createLibertyStatements` 的属性保留、括号深度和换行判断，再分别检查直接词法器和流式提取器。运行 `npm run test:liberty` 覆盖两条入口、分块、导入失败和目录盘点。
+
+离线批量检查可用 `node tools/check_liberty_compatibility.mjs cells.lib corner.lib.gz`。可加 `--inventory-root=/home/wzh/open_source` 复查 [库清单](research/cell_library_inventory_sources.json) 中的 `libraries` 集合、文件与内容哈希、已有接口哈希和单元计数。JSON 的 `compared` 表示同时比较了直接解析和提取后的模型，忽略文件名和源位置。解压后超过 64 MiB 的库只验证流式路径。单个文件失败会记录阶段与原始异常，继续检查其余文件，最终退出码非零。
+
 大库读取或取消异常时，先查 `readLibertySource` 的分块读取、解压和接口提取，再核对 `remote_input_source.js` 中每个块的请求 ID、偏移和长度。扫描阶段取消保留旧库。库已装载后，`liberty_controller.js` 将原信号交给 `library_workspace_refresh.js` 刷新画布，刷新失败需与读取失败区分。浏览器回归运行 `npm run test:liberty-stream-browser`。
 
 ### rtl-always
@@ -367,6 +371,7 @@ npm run test:process-log
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | import-lifecycle | `src/app/workbench_input_bindings.js` | `bindWorkbenchInput` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | liberty-stream | `src/domains/netlist/liberty_source.js` | `readLibertySource` | `tests/unit/liberty_stream_import.test.js`, `tests/unit/liberty_input_lifecycle.test.js` |
+| liberty-stream | `src/parser/liberty_statements.js` | `createLibertyStatements` | `tests/unit/liberty_statement_compatibility.test.js`, `tests/unit/liberty_extractor_boundaries.test.js`, `tests/unit/cell_library_inventory.test.js` |
 | liberty-stream | `src/app/remote_input_source.js` | `createRemoteInputSource` | `tests/unit/liberty_stream_import.test.js`, `tests/unit/remote_workbench_browser.test.js` |
 | import-lifecycle | `src/ui/quick_input_controller.js` | `createQuickInputController` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | render-generation | `src/render/renderGeneration.js` | `createRenderGeneration` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |

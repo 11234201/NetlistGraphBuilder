@@ -1,7 +1,7 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 export { LIBERTY_LIMITS } from "../contracts/liberty.js";
 
-export function createLibertyLexer(text, sourceName = "library.lib") {
+export function createLibertyLexer(text, sourceName = "library.lib", onLineBreak) {
   if (typeof text !== "string") throw new TypeError("Liberty input must be text");
   if (text.length > LIBERTY_LIMITS.maxBytes) throw new Error(`${sourceName}: maxBytes exceeded`);
   let bytes = 0, lastPause = 0;
@@ -17,9 +17,12 @@ export function createLibertyLexer(text, sourceName = "library.lib") {
     return character;
   };
   const fail = (message, start = position()) => {
-    throw new Error(`${sourceName}:${start.line}:${start.column}: ${message}`);
+    throw Object.assign(new Error(`${sourceName}:${start.line}:${start.column}: ${message}`), {
+      code: "liberty.syntax-error", line: start.line, column: start.column
+    });
   };
   let commentStart = null, lineComment = false;
+  const continuation = () => text[offset] === "\\" && /[\r\n]/.test(text[offset + 1] || "");
   function next() {
     for (;;) {
       if (offset - lastPause >= LIBERTY_LIMITS.sliceCharacters) {
@@ -33,12 +36,15 @@ export function createLibertyLexer(text, sourceName = "library.lib") {
       } else if (lineComment) {
         if (offset === text.length || text[offset] === "\n") lineComment = false;
         else advance();
-      } else if (/\s/.test(text[offset] || "") || text[offset] === "\uFEFF") advance();
-      else if (text.startsWith("/*", offset)) {
+      } else if (/\s/.test(text[offset] || "") || text[offset] === "\uFEFF") {
+        if (advance() === "\n") onLineBreak?.();
+      } else if (text.startsWith("/*", offset)) {
         commentStart = position(); advance(); advance();
       } else if (text.startsWith("//", offset)) {
         lineComment = true; advance(); advance();
-      } else if (text[offset] === "\\" && /[\r\n]/.test(text[offset + 1] || "")) {
+      } else if (continuation()) {
+        advance();
+        if (text[offset] === "\r" && text[offset + 1] === "\n") advance();
         advance();
       } else break;
     }
@@ -70,7 +76,7 @@ export function createLibertyLexer(text, sourceName = "library.lib") {
     while (offset < text.length) {
       const character = text[offset];
       if (/\s/.test(character) || "(){};,=".includes(character) || (character === ":" && brackets === 0) ||
-          text.startsWith("/*", offset) || text.startsWith("//", offset)) break;
+          text.startsWith("/*", offset) || text.startsWith("//", offset) || continuation()) break;
       if (offset - start.offset >= LIBERTY_LIMITS.maxToken) fail("maxToken exceeded", start);
       if (character === "[") brackets += 1;
       if (character === "]") brackets -= 1;

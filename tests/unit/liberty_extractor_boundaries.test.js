@@ -57,6 +57,41 @@ test("streamed extraction keeps the existing reader's supported syntax and skips
     assert.deepEqual(structure(parseLiberty(extract(text, size))), expected);
 });
 
+test("discarded calls can end at a newline without breaking multiline group headers", () => {
+  const cell = 'cell(BUF) { pin(A) { direction:input; } pin(Y) { direction:output; function:"A"; } }';
+  const expected = extract(`library(t) { ${cell} }`);
+  const text = `library(t) {
+    wire_load("ZeroWireload")
+    /* group body follows */ {
+      resistance : 0.00001 ;
+      fanout_length(1,0.0000)
+      fanout_length(2,0.0000) // no semicolon
+      fanout_length(3,
+        0.0000)
+    }
+    timing()
+    {
+      cell_rise(table)
+      { values("1,2")
+        ; }
+    }
+    ${cell}
+  }`;
+  for (const input of [text, text.replaceAll("\n", "\r\n")]) {
+    for (const size of [1, 2, 7, input.length]) assert.equal(extract(input, size), expected);
+  }
+});
+
+test("only unescaped line breaks after discarded calls can replace a semicolon", () => {
+  const calls = gap => `library(t){wire_load(w){fanout_length(1,0)${gap}fanout_length(2,0);}}`;
+  const retained = 'library(t){cell(C){bundle(B){members(A,B)\n pin(A){direction:input;}}}}';
+  for (const input of [calls(" "), calls("\\\n"), calls("\\\r\n"), retained]) {
+    for (const size of [1, 7, input.length]) assert.throws(() => extract(input, size), {
+      code: "liberty.interface-extraction-failed", message: /Expected '\{' or ';' after arguments/
+    });
+  }
+});
+
 test("discarded tables still reject unbalanced arguments and unfinished trailing statements", () => {
   for (const text of ['library(t){timing(){values("1"}}', 'library(t){} trailing(', 'library(t){} \\']) {
     assert.throws(() => parseLiberty(text));

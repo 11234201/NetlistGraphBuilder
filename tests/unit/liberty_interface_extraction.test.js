@@ -28,7 +28,7 @@ function filter(text, chunkSize = text.length, options = {}) {
 }
 
 test("streaming extraction preserves pin expressions and ignores omitted metadata semicolons", () => {
-  assert.throws(() => parseLiberty(source), /Expected closed group arguments/);
+  assert.equal(buildLibertyModel(parseLiberty(source)).cells.BUF.pins.X.function, "A");
   const expected = filter(source);
   for (const chunkSize of [1, 2, 7, 64]) assert.equal(filter(source, chunkSize), expected);
   const model = buildLibertyModel(parseLiberty(expected));

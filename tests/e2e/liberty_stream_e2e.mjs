@@ -20,6 +20,20 @@ const large = join(dir, "numeric_128.lib"), compressed = large + ".gz", broken =
 await writeLargeLiberty(large, 128 * 1024 ** 2);
 await pipeline(createReadStream(large), createGzip(), createWriteStream(compressed));
 await writeLargeLiberty(broken, 65 * 1024 ** 2, { broken: true });
+const vendor = join(dir, "vendor.lib"), malformed = join(dir, "missing_semicolon.lib");
+await writeFile(vendor, `library(test) {
+  wire_load("ZeroWireload") {
+    fanout_length(1,0.0000)
+    fanout_length(2,0.0000)
+  }
+  cell(ODD) { area :
+    1.2
+    pin(X,Y) {direction:input;}
+    pin(RESULT) {direction:output; capacitance:0.1
+      function:"!(X Y)";}
+  }
+}`);
+await writeFile(malformed, 'library(t){cell(C){pin(Y){direction:output\nfunction:"A";}}}');
 const design = join(dir, "stream_design.v");
 await writeFile(design, `module top(input a,b,output z); ODD u(.X(a),.Y(b),.RESULT(z)); endmodule
 module feedback(input clk,output q); DFF r(.D(q),.CLK(clk),.Q(q)); endmodule
@@ -77,6 +91,12 @@ try {
   await page.locator("#remotePageLabel").waitFor({ state: "visible" });
   target = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.remote.page")).page);
   await ok("design", "open", design); await ok("module", "open", "top");
+  await ok("--request-id", "vendor-liberty", "liberty", "load", vendor);
+  const initial = await ok("liberty", "status");
+  assert.equal(initial.cellCount, 1);
+  assert.deepEqual(initial.diagnostics, []);
+  assert.match(initial.source, /vendor\.lib$/);
+  report.checks.push("small plain library with newline-terminated calls and split scalar metadata");
   const started = performance.now();
   await ok("--request-id", "large-liberty", "liberty", "load", large);
   report.importMs = performance.now() - started;
@@ -115,8 +135,23 @@ try {
 
   const failed = await command("--request-id", "broken-liberty", "liberty", "load", broken);
   assert.equal(failed.status, "failed");
+  const invalid = await command("--request-id", "invalid-direction", "liberty", "load", malformed);
+  assert.equal(invalid.status, "failed");
   assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
   const logs = await exportLog("process_log.jsonl");
+  const errors = logs.filter(row => row.level === "error" && row.details?.requestId === "invalid-direction");
+  assert.equal(errors.length, 1);
+  const { details, message } = errors[0];
+  assert.equal(details.code, "liberty.syntax-error");
+  assert.equal(details.operation, "liberty");
+  assert.equal(details.result, "previous-library-retained");
+  assert.equal(details.error.line, 2);
+  assert.equal(details.error.column, 9);
+  assert.match(details.error.message, /missing_semicolon\.lib:2:9: Missing semicolon/);
+  const invalidRow = page.locator("#processLogList li").filter({ hasText: message }).first();
+  await invalidRow.locator("summary").click();
+  assert.deepEqual(JSON.parse(await invalidRow.locator("pre").innerText()).error, details.error);
+  report.checks.push("missing interface semicolon reports the same location and original error in Log and JSONL");
   const failures = logs.filter(row => row.level === "error" && row.details?.requestId === "broken-liberty");
   assert.equal(failures.length, 1, JSON.stringify(failures));
   const entry = failures[0];

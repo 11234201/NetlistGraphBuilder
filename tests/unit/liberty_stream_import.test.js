@@ -192,7 +192,7 @@ test("malformed skipped Liberty syntax retains the previous library and logs ext
     refresh:async () => { assert.fail("invalid extraction cannot refresh the workspace"); },setStatus() {},
     logProcess:(level,phase,message,details) => log.append({level,phase,message,details})
   });
-  const broken = gzipSync('library(t){\n timing(){values("1"}}');
+  const broken = gzipSync('library(t){\n wire_load(w){\n  fanout_length(1,0)\n  fanout_length(2,0\n }\n}');
   await assert.rejects(controller.load(undefined, {label:"broken.lib.gz",requestId:"bad-extraction",source:source(broken, 7, true),
     diagnosticContext:{documentId:"old-document",view:"Single"}}), {code:"liberty.interface-extraction-failed"});
   assert.equal(library.read(), old);
@@ -202,8 +202,22 @@ test("malformed skipped Liberty syntax retains the previous library and logs ext
   assert.equal(entry.details.requestId, "bad-extraction");
   assert.equal(entry.details.documentId, "old-document");
   assert.equal(entry.details.result, "previous-library-retained");
-  assert.match(entry.details.error.message, /broken\.lib\.gz:2:\d+: Unclosed statement arguments/);
+  assert.match(entry.details.error.message, /broken\.lib\.gz:5:2: Unclosed statement arguments/);
+  assert.equal(entry.details.error.line, 5);
+  assert.equal(entry.details.error.column, 2);
   assert.ok(entry.details.error.stack);
+});
+
+test("direct and gzip imports reject a missing interface separator at the same original location", async () => {
+  const library = service(), old = await library.importText("library(old){}");
+  const invalid = 'library(t){cell(B){pin(Y){direction:output\r\n/*🙂*/ function:"A";}}}';
+  for (const compressed of [false, true]) {
+    const file = compressed ? gzipSync(invalid) : encode(invalid);
+    const code = compressed ? "liberty.interface-extraction-failed" : "liberty.syntax-error";
+    await assert.rejects(library.importText(undefined, { source:source(file, 1, compressed) }),
+      { code, line:2, column:16, message:/Missing semicolon/ });
+    assert.equal(library.read(), old);
+  }
 });
 
 test("native file selection streams Liberty without calling whole-file text and accepts .lib.gz", async () => {

@@ -155,6 +155,7 @@ endmodule
 
 ### 支持子集与容量边界
 
+- `.lib`、`.lib.gz` 和粘贴文本使用相同的语句边界规则。跳过的 `area`、`capacitance`、`fanout_length(...)`、`values(...)` 等元数据可以用换行代替分号。数值可以写在冒号的下一行，组头后的 `{` 也可以另起一行。`direction`、`function`、`members(...)` 等接口属性仍须用分号结束。若错误指向下一条属性的冒号，请检查上一条语句的分号。
 - 支持标量接口、`pg_pin`、`ff` / `latch` 标记、三态标记，以及带显式 `type` 位范围的同方向 `bus`。常见 `AND` / `NAND` / `OR` / `NOR` / `XOR` / `XNOR` / `BUF` / `INV` / `MUX` 采用有界布尔识别；复杂逻辑、常量、多输出、锁存器与三态单元保持保守展示。面板展示前 20 条告警（完整告警保留在库模型中）。
 - 大于 64 MiB 的文件和 `.lib.gz` 会分块提取接口，保留 cell/pin、原始 `function`、顺序及三态属性，跳过 timing/power 数值表。提取输入的来源以 `[interface]` 标明，诊断中的解析行列针对提取文本，扫描错误则定位原文件；小型未压缩文件沿用原解析输入。
 - 工作台命令 `liberty load`、服务器选择器及 `files import` 中扩展名为 `.lib`/`.lib.gz` 的文件共用有界传输；其它整文本输入仍受命令行单文件 16 MiB、批次 24 MiB 限制。读取期间文件变化会拒绝本次导入并保留旧库，取消可用 `liberty cancel` 或面板 `Cancel import`。
