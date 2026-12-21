@@ -16,7 +16,7 @@
 本方案的目标是：
 - **选定可复现的 ~1M 门级开源基准用例与离线代理语料体系**，建立客观、可重复的大图动态测试基线；
 - **以 EDA 工具开发者视角重构 Shell ↔ NGB 协作流**，实现“冷启动零互等、控制面非阻塞、数据面按需 ROI、读写快照隔离”；
-- **给出严格遵守仓库分层与离线门禁的分阶段实施计划（`Phase S0–S4`，工作包 `LS-01`–`LS-10`）与定量验收标准**。
+- **给出严格遵守仓库分层与离线门禁的分阶段实施计划（`Phase S0–S4`，工作包 `LS-01`–`LS-11`）与定量验收标准**。
 
 ### 1.1 非目标与架构红线
 
@@ -194,7 +194,7 @@
 
 ---
 
-## 6. 分阶段实施计划（`Phase S0 – S4`，工作包 `LS-01` – `LS-10`）
+## 6. 分阶段实施计划（`Phase S0 – S4`，工作包 `LS-01` – `LS-11`）
 
 每个阶段均包含独立可验收的交付物、自动化门禁与失败路径日志验收，按顺序推进、逐阶段收敛。
 
@@ -231,6 +231,13 @@
 
 ---
 
+### S4 补充工作包 LS-11（2026-12-16）
+
+- 从原始层次门级网表并行建立结构索引、运行 OpenSTA。先提供目录与 Overview，完整索引就绪后可查 module、hinst、局部锥。时序就绪后仅刷新仍有效的视图，保留用户手动导入的报告，失败时保留可用结构。
+- 检查桌面首次启动时的目录等待、展开层级和时序请求。慢响应须在数据返回前复用工作区加载框。百万门实测检查索引与 STA 阶段可见、指针可穿透、未显示虚构百分比及完成后收起。保留原有手势和切换延迟门槛。
+- 覆盖实例中导入后重开定义、从父层报告下钻、同定义实例的 A/B 选择与交换。目录按规范路径标识实例。实际 STA 必须绑定物理路径，单独打开子模块定义时提示选择实例。切换作用域后在下一任务发布上下文，保留过期命令保护。
+- [复测记录](../progress/large_shell_1m_2026_12.md)需区分默认调度和固定 CPU、预建库和直接打开、外部预制报告和本次实际计算。保留超限轮次及修复前证据。
+
 ## 7. 定量验收标准、动态测试矩阵与错误日志验收
 
 ### 7.1 四套核心动态测试矩阵
@@ -241,6 +248,18 @@
 | `tests/e2e/large_shell_interaction_performance.mjs` | 1M Provider 下的 10K 热点子模块 Whole（Canvas 2D）+ 局部 200 门 ROI；可选真实 `bp_quad` | ① Shell 发原子 `gui_focus` / `gui_show_path` → 首帧呈现端到端延迟；② 10K Canvas 持续平移/缩放（3s）期间点选触发 SSE `OnSelection` 回传给 Tcl/Python Shell | ① Shell 投递返回 **`< 30 ms`**，ROI 首帧呈现 P95 **`< 400 ms`**；② 手势+SSE 并发帧间隔 P95 **`< 20 ms`**，TBT **`< 50 ms`**，选区事件端到端到达 Shell P95 **`< 100 ms`**，0 `fork` 堆积 |
 | `tests/e2e/large_shell_supersede_storm_e2e.mjs` | 1M Provider（含 10K 子模块 + 可配 `traceDelayMs=800`） | Shell 在 500ms 内连续发出 5 条不同目标的 `gui_focus` / `module open` / `view whole`（带 `--supersede`） | 前 4 条均被取消（Worker 终止 + Provider 收到匹配的 `design.cancelRequest`）；最终画布严格匹配第 5 条目标；**0 `STALE_DOCUMENT`**；**0 `error` 日志**；无迟到旧图覆盖新画布 |
 | `tests/e2e/large_provider_concurrent_pass_e2e.mjs` | 1M Provider + 真实 Yosys `soc_opt_demo_large.v`（并支持真实 `bp_quad`） | 浏览 `rev N` 大图期间，Shell 触发模拟 2s 长耗时 pass（发 `provider.state=busy` 并持写锁），期间前端持续缩放平移并主动发起一次读请求，pass 完成后收 `revision.changed(N+1)` 并显式刷新 | busy 期间画布手势 0 卡顿（帧间隔 P95 `< 20 ms`）；误触读请求记录 1 条 `warning(provider.busy)` 并保留旧画布；`rev N+1` 到达后旧时序标 `Stale`；点击 `Refresh` 仅刷新当前 ROI（`getModuleGraph` 全芯片调用数 = `0`） |
+
+#### 7.1.1 层次浏览、同定义实例对比与时序（2026-12-16）
+
+在四组场景之外，`npm run test:large-shell-real` 加跑下列三组。可用 `npm run test:large-shell-hierarchy` 单跑新增项。每组三轮，独立启动，逐项检查截止时间，任何一轮失败即返回非零。输入按可达实例展开计数，至少 100 万个标准单元，SRAM 宏和未知类型不计入。只打开指定层次和局部图，全芯片 Whole 仍按既有限制处理。
+
+| 场景 | 用户操作与结果 | 核对项 |
+| --- | --- | --- |
+| [真实 bp_quad](../../tests/e2e/large_hierarchy_e2e.mjs) | Tcl 延迟聚焦，浏览器打开层次，后台从 Verilog 重建索引，同时平移缩放、查询、重新聚焦，打开指定 module，展开目录，点选两对同定义 hinst，各走 A→B→A | 在后台任务结束前完成手势与聚焦。新旧索引的设计身份、规模、目标须一致。检查自动加载的实例时序、图上标记、Timing 面板和 Tcl 一致，刷新遭遇忙态保留旧值，恢复后更新，再导入模块报告 |
+| [Yosys 手动 Compare](../../tests/e2e/large_yosys_compare_e2e.mjs) | 同一个 Yosys 进程从读入走到 abc_clean。手选两个父模块，分别进入同一 lane 定义的不同实例，导入外部报告，手动对调 A/B 再进入 | 核对运行中门数、引脚连接、版本、根模块和实例路径。检查同名引脚与输出端口的时序始终跟随实例，交换后不重新导入 |
+| [原始输入与 OpenSTA](../../tests/e2e/large_opensta_e2e.mjs) | Tcl 从 `bp_quad.v`、标准单元库、SRAM 库和 SDC 启动，准备目录与索引，等待时序时打开目标定义并进入实例。刷新、聚焦、手选两对实例并交换左右 | 无预建索引。8 个真实时钟，四个引脚的 AT、RT、Slack 逐值核对[独立报告](../../tests/e2e/opensta_reference.tcl)。校验无串值、无未绑定的假时序、无新告警 |
+
+测试用例、平台要求、各动作上限与证据位置见[准备指南](../../tools/prepare_1m_benchmarks.md#层次浏览与时序专项)。[验收策略](../../tools/large_hierarchy_acceptance.mjs)将后台解析、连续手势、离散切图和 Shell 提交分开判定。前两组使用可控报告。[真实 STA 验收](../../tools/large_opensta_acceptance.mjs)单独检查后台分析、自动标注、作用域和数值，任何一项缺失即失败。
 
 ### 7.2 既有全局门禁延续（不得放松）
 
