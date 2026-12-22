@@ -7,6 +7,8 @@ const inputs = join(dir,"inputs");
 const files = {
  "top.v":"module top(input a, output y); BUF u_buf (.A(a),.Y(y)); endmodule",
  "extra.v":"module extra(input a, output y); assign y = a; endmodule",
+ "net.lib":'library(net){cell(BUF){pin(A){direction:input;}pin(Y){direction:output;function:"A";}}}',
+ "peer.lib":'library(peer){cell(INV){pin(A){direction:input;}pin(Y){direction:output;function:"!A";}}cell(TIE){pin(Y){direction:output;function:"1";}}}',
  "T1.rpt":"@module top\npoint at rt slack\na 0.10 0.20 0.10\n",
  "中文 timing/T2.rpt":"@module top\npoint at rt slack\ny 0.30 0.25 -0.05\n",
  "eco/top.blif":".model eco\n.inputs n0 n1\n.outputs z_eco\n.names n0 n1 z_eco\n11 1\n.end\n",

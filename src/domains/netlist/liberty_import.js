@@ -1,10 +1,24 @@
 import { parseLibertySteps } from "../../parser/liberty_parser.js";
 import { buildLibertyModelSteps } from "../../infer/liberty_model.js";
 import { readLibertySource } from "./liberty_source.js";
+import { readRemoteLibertyModel } from "./liberty_remote_model.js";
 
 export function* prepareLibertyImport(text, options) {
   const parsed = yield* parseLibertySteps(text, options);
   return yield* buildLibertyModelSteps(parsed);
+}
+
+async function prepareLibrary(text, options, signal, execute) {
+  const { name, onProgress, source } = options;
+  if (source?.readFrame) return readRemoteLibertyModel(source, { name, signal, onProgress, execute });
+  const input = source && await readLibertySource(source, { name, signal, onProgress });
+  const parseOptions = input?.extracted ? { ...options, name: `${name || "library.lib"} [interface]` } : options;
+  const model = await execute(prepareLibertyImport(input ? input.text : text, parseOptions), { signal, onProgress });
+  if (!input?.extracted) return model;
+  return Object.freeze({ ...model, sourceProjection: Object.freeze({
+    kind: "interface", fileName: name || "library.lib", rawBytes: input.rawBytes,
+    expandedBytes: input.expandedBytes, retainedBytes: input.retainedBytes
+  }) });
 }
 
 /** Owns the library attachment; callers get immutable data, never mutable state. */
@@ -23,15 +37,7 @@ export function createLibertyLibraryService({ execute }) {
       options.signal?.addEventListener("abort", abort, { once: true });
       if (options.signal?.aborted) abort();
       try {
-        const source = options.source && await readLibertySource(options.source, {
-          name: options.name, signal: controller.signal, onProgress: options.onProgress
-        });
-        const parseOptions = source?.extracted ? { ...options, name: `${options.name || "library.lib"} [interface]` } : options;
-        const model = await execute(prepareLibertyImport(source ? source.text : text, parseOptions), { signal: controller.signal, onProgress: options.onProgress });
-        const prepared = source?.extracted ? Object.freeze({ ...model, sourceProjection: Object.freeze({
-          kind: "interface", fileName: options.name || "library.lib", rawBytes: source.rawBytes,
-          expandedBytes: source.expandedBytes, retainedBytes: source.retainedBytes
-        }) }) : model;
+        const prepared = await prepareLibrary(text, options, controller.signal, execute);
         if (request !== generation || controller.signal.aborted) { const error = new Error("Import cancelled"); error.name = "AbortError"; throw error; }
         snapshot = prepared;
         return snapshot;

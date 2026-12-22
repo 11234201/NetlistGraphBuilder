@@ -8,6 +8,7 @@ export function createLibertyInterfaceExtractor({ name = "library.lib", maxState
   let line = 1, column = 1, emitted = [], text = "", leadingSpaces = 0;
   let word = false, identifier = null, brackets = 0;
   let quoted = false, escaped = false, comment = null, star = false, slash = false, continuation = null;
+  const quotedBoundary = /["\\\n]/g;
   const fail = message => {
     throw Object.assign(new Error(`${name}:${line}:${column}: ${message}`), {
       code: "liberty.interface-extraction-failed", line, column
@@ -124,6 +125,16 @@ export function createLibertyInterfaceExtractor({ name = "library.lib", maxState
       emitted = [];
       // Count UTF-16 code units like the text lexer, even across a split surrogate pair.
       for (let i = 0; i < chunk.length; i++) {
+        // Discarded timing and power tables can contain gigabytes of quoted
+        // numbers. Only an escape, quote or newline can change the state here.
+        if (quoted && !escaped && text === null) {
+          quotedBoundary.lastIndex = i;
+          const match = quotedBoundary.exec(chunk);
+          const end = match ? match.index : chunk.length;
+          column += end - i;
+          if (!match) break;
+          i = end;
+        }
         const value = chunk[i];
         character(value);
         if (value === "\n") { line++; column = 1; } else column++;

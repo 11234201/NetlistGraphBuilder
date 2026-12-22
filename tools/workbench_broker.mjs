@@ -3,6 +3,7 @@ import {randomUUID, createHash} from "node:crypto";
 import {resolve, dirname, basename} from "node:path";
 import {failure} from "./workbench_files.mjs";
 import {createWorkbenchEvents} from "./workbench_events.mjs";
+import {createLibertyIrPool, libraryInputError} from "./liberty_ir_job.mjs";
 
 export const catalogue =
     JSON.parse(await readFile(new URL("../src/contracts/workbench_commands.json", import.meta.url)));
@@ -76,11 +77,13 @@ export function errorInfo(error) {
   return {
     code: error.code || "COMMAND_FAILED",
     message: error.message,
+    ...(error.inputDiagnostic && {inputDiagnostic:error.inputDiagnostic}),
     ...(error.candidates && {candidates: error.candidates}),
     ...(error.files && {files: error.files})
   };
 }
-export function createBroker({files, log}) {
+export function createBroker({files, log, libertyIr = false}) {
+  const attachLibrary = libertyIr && createLibertyIrPool();
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
   let serial = 0, waiting = 0, stopping = false, eventsVersion = 0;
   let onLeave, pendingIntent;
@@ -284,27 +287,48 @@ export function createBroker({files, log}) {
     }
     return scope;
   }
+  function recordInputFailure(event, job, operation, error, fileName) {
+    try {
+      const scope = failureScope(job, operation, error);
+      if (fileName) scope.fileName = fileName;
+      log.error(event, error, scope);
+    } catch { /* Logging must not prevent cleanup or replace the input failure. */ }
+  }
   async function prepareInputs({name, args, opts}, page, cwd, job) {
+    if (libertyIr && (!job.page.libertyIr || !["liberty load", "files import"].includes(name)))
+      throw failure("UNAVAILABLE", "This development server requires a compatible page and Liberty input");
     const inputs = [];
     let bytes = 0;
     for (const [index, arg] of args.entries()) {
       if (job.finished)
         break;
+      if (libertyIr && arg.includes("\0"))
+        throw failure("INVALID_ARGUMENT", "Invalid input name");
       let fileName = basename(arg);
       try {
         const path = opts.text === undefined ? sourcePath(arg, page, cwd) : arg;
         fileName = basename(path);
         let file;
-        if (opts.text === undefined && (name === "liberty load" || name === "files import" && /\.lib(?:\.gz)?$/i.test(fileName))) {
-          const source = await files.openSource(path,Boolean(page),catalogue.inputTransfer);
+        if (libertyIr && name === "files import" && !/\.lib(?:\.gz)?$/i.test(fileName))
+          throw failure("UNAVAILABLE", "Only .lib and .lib.gz are enabled in this development server");
+        if (libertyIr || opts.text === undefined && (name === "liberty load" || name === "files import" && /\.lib(?:\.gz)?$/i.test(fileName))) {
+          const source = opts.text === undefined
+            ? await files.openSource(path,Boolean(page),catalogue.inputTransfer)
+            : inlineLibrary(fileName, opts.text);
           if (job.finished || !job.page.online || job.connection !== job.page.connection) {
             await source.close().catch(() => {});
             throw failure("CANCELLED", "Input job is no longer active");
           }
           const inputId = randomUUID();
           job.sources ??= new Map();
-          job.sources.set(inputId,source);
-          file = {name:source.name,source:{id:inputId,size:source.size,chunkBytes:catalogue.inputTransfer.chunkBytes}};
+          if (libertyIr) {
+            const compressed = opts.text === undefined && /\.gz$/i.test(source.name);
+            job.sources.set(inputId,attachLibrary(source,inputId,compressed));
+            file = {name:source.name,source:{id:inputId,size:source.size,compressed,kind:"liberty",version:1}};
+          } else {
+            job.sources.set(inputId,source);
+            file = {name:source.name,source:{id:inputId,size:source.size,chunkBytes:catalogue.inputTransfer.chunkBytes}};
+          }
         } else file = opts.text === undefined ? await files.read(path, Boolean(page)) : {name: arg, text: opts.text};
         bytes += file.text === undefined ? 0 : Buffer.byteLength(file.text);
         if (bytes > 24 * 1024 * 1024)
@@ -312,11 +336,11 @@ export function createBroker({files, log}) {
         inputs.push(file);
       } catch (error) {
         if (job.finished) break;
-        if (name === "files import" && error.code !== "ACCESS_DENIED" && error.code !== "FILE_LIMIT") {
-          log.error(
-              "workbench.read_failed", error,
-              {...failureScope(job,name,error),fileName});
-          inputs.push({name: fileName, error: errorInfo(error)});
+        const recoverable = name === "files import" && !["ACCESS_DENIED","FILE_LIMIT","UNAVAILABLE"].includes(error.code);
+        const reported = libertyIr && (error.path || recoverable) ? libraryInputError(error,fileName) : error;
+        if (recoverable) {
+          recordInputFailure("workbench.read_failed", job, name, error.path ? reported : error, fileName);
+          inputs.push({name: fileName, error: errorInfo(reported)});
           continue;
         }
         if (name === "aig add" || name === "design add" && job.page.context.mode === "AIG") {
@@ -325,10 +349,17 @@ export function createBroker({files, log}) {
                                    status: i === index ? "failed" : "uncommitted"
                                  }));
         }
-        throw error;
+        throw reported;
       }
     }
     return inputs;
+  }
+  function inlineLibrary(name, text) {
+    let bytes = Buffer.from(text);
+    return {name, size:bytes.length, async close() { bytes = null; }, async readBytes(offset) {
+      const end = Math.min(offset + catalogue.inputTransfer.chunkBytes, bytes.length);
+      return Uint8Array.from(bytes.subarray(offset, end));
+    }};
   }
   function commandSide(row, args, opts) {
     return row.sideArgument === undefined ? opts.side : args[row.sideArgument];
@@ -337,6 +368,10 @@ export function createBroker({files, log}) {
     const options = {...opts};
     delete options.text;
     const row = definitions.get(name);
+    if (libertyIr && inputs.length) {
+      args = args.slice(0, row.inputStart);
+      delete options.name;
+    }
     return {id, name, args, side:commandSide(row,args,opts), opts:options, files:inputs, output:!!row.output, modes:row.modes,
       ...(row.currentContext || navigation(row,opts) ? {currentContext:true} : {})};
   }
@@ -522,7 +557,7 @@ export function createBroker({files, log}) {
       } catch (error) {
         if (j.finished)
           return;
-        log.error("workbench.prepare_failed", error, failureScope(j,name,error));
+        recordInputFailure("workbench.prepare_failed", j, name, error);
         finish(j, "failed", null, errorInfo(error));
       }
     }
@@ -563,7 +598,8 @@ export function createBroker({files, log}) {
         disconnect(p);
       Object.assign(
           p,
-          {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map()});
+          {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map(),
+           libertyIr: libertyIr && b.libertyIr === 1});
       if (pendingIntent) {
         Object.assign(pendingIntent, {page:p, connection:p.connection, scope:p.context});
         pendingIntent = null;
@@ -601,8 +637,10 @@ export function createBroker({files, log}) {
     if (b.op === "import") {
       if (!inputCommands.has(b.argv?.slice(0, 2).join(" ")))
         throw failure("ACCESS_DENIED", "Invalid picker action");
-      const target = parseCommand(b.argv).opts.page;
-      if (target && target !== p.id)
+      const {opts} = parseCommand(b.argv);
+      if (libertyIr && opts.text !== undefined)
+        throw failure("ACCESS_DENIED", "Picker inputs must be server files");
+      if (opts.page && opts.page !== p.id)
         throw failure("ACCESS_DENIED", "Invalid file picker target");
       return command(b, p);
     }
@@ -636,30 +674,32 @@ export function createBroker({files, log}) {
       if (!["delivered","executing"].includes(j.phase)) throw failure("INVALID_STATE","Input delivery no longer active");
       return {files:j.payload.files};
     }
-    if (b.op === "input-chunk") {
+    if (b.op === "input-chunk" || b.op === "input-ir") {
+      if ((b.op === "input-ir") !== libertyIr)
+        throw failure("UNAVAILABLE", "Input protocol not enabled");
       if (j.phase !== "executing" || j.connection !== p.connection)
         throw failure("INVALID_STATE", "Input delivery no longer active");
       const source = typeof b.inputId === "string" && j.sources?.get(b.inputId);
       if (!source) throw failure("ACCESS_DENIED", "Input belongs to another request or expired");
-      if (!Number.isSafeInteger(b.offset) || b.offset < 0 || b.offset > source.size)
+      if (!libertyIr && (!Number.isSafeInteger(b.offset) || b.offset < 0 || b.offset > source.size))
         throw failure("INVALID_ARGUMENT", "Invalid input byte offset");
       try {
-        const result = await source.readChunk(b.offset);
+        const result = libertyIr ? await source.readFrame(b.index) : await source.readChunk(b.offset);
         if (j.finished || !p.online || p.connection !== b.connection || j.sources?.get(b.inputId) !== source)
           throw failure("CANCELLED", "Input job is no longer active");
         return result;
       } catch (error) {
         if (j.finished || !p.online || p.connection !== b.connection || j.sources?.get(b.inputId) !== source)
           throw failure("CANCELLED", "Input job is no longer active");
-        if (error.code === "INVALID_STATE") throw error;
-        try { log.error("workbench.input_failed",error,{...failureScope(j,"input-chunk",error),fileName:source.name}); }
-        catch { /* Logging must not replace the input failure. */ }
+        if (error.code === "INVALID_STATE" || error.code === "INVALID_ARGUMENT") throw error;
+        const reported = libertyIr ? libraryInputError(error,source.name) : error;
+        recordInputFailure("workbench.input_failed", j, b.op, error.path ? reported : error, source.name);
         // The browser owns the batch result: other inputs may still commit.
         // Revoke only this source so retries cannot reread or relog its failure.
         j.sources.delete(b.inputId);
         try { void Promise.resolve(source.close()).catch(() => {}); }
         catch { /* Cleanup cannot replace the original input error. */ }
-        throw error;
+        throw reported;
       }
     }
     if (b.op === "picker-files") {

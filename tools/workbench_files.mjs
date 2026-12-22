@@ -75,7 +75,21 @@ export async function createWorkbenchFiles(paths, protectedFile) {
         throw failure("FILE_LIMIT", "Input exceeds the streamed file limit");
       let closing, busy = false;
       const close = () => closing ||= file.close();
-      return {name:basename(path), size, close, async readChunk(offset) {
+      // A descriptor can stay unchanged when the selected name or one of
+      // its parents is redirected. Check the name at publication, without
+      // reopening the input or following a replacement for another read.
+      async function verifyUnchanged() {
+        let current;
+        try {
+          if (await allowed(path, browser) === canonical) current = await stat(canonical, {bigint:true});
+        } catch (error) {
+          if (error.code === "ACCESS_DENIED") throw error;
+          throw failure("FILE_CHANGED", "File unavailable after reading", {cause:error});
+        }
+        if (!current || fingerprint(current) !== stamp)
+          throw failure("FILE_CHANGED", "File changed before publishing the result");
+      }
+      async function readBytes(offset) {
         if (!Number.isSafeInteger(offset) || offset < 0 || offset > size)
           throw failure("INVALID_ARGUMENT", "Invalid input byte offset");
         if (closing || busy) throw failure("INVALID_STATE", "Input source is not available for reading");
@@ -91,8 +105,12 @@ export async function createWorkbenchFiles(paths, protectedFile) {
           }
           if (used !== bytes.length || fingerprint(await file.stat({bigint:true})) !== stamp)
             throw failure("FILE_CHANGED", "File changed while reading");
-          return {offset,data:bytes.toString("base64"),eof:offset+used === size};
+          return bytes;
         } finally { busy = false; }
+      }
+      return {name:basename(path), size, close, readBytes, verifyUnchanged, async readChunk(offset) {
+        const bytes = await readBytes(offset);
+        return {offset,data:bytes.toString("base64"),eof:offset+bytes.length === size};
       }};
     } catch (error) { await file.close().catch(() => {}); throw error; }
   }

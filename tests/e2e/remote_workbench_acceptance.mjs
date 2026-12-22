@@ -65,13 +65,15 @@ async function run(adapter) {
       term.stdin.write("\t");
       try { await until(()=>clean(output.slice(pos)).includes(tabPath),"Tab completion for "+line,5000); }
       catch (error) { throw new Error(error.message+"; terminal output: "+JSON.stringify(clean(output.slice(pos)).slice(-300))); }
-      term.stdin.write("\n");
-    } else term.stdin.write(line+"\n");
+      term.stdin.write(" --json\r");
+    } else term.stdin.write(line+" --json\r");
     return until(()=>{for(const line of clean(output.slice(pos)).split("\n")){const i=line.indexOf('{"');if(i>=0)try{const v=JSON.parse(line.slice(i));if(v.status)return v;}catch{}}},"terminal "+line);
   }
   try{
-    const ready=await until(()=>{const x=clean(output).split("\n").find(l=>l.startsWith('{"event":"ready"'));return x&&JSON.parse(x);},"ready");
-    const url=new URL(ready.pairUrl);url.port=String(localPort);
+    // With ssh -tt the launcher prints its interactive banner. Only redirected
+    // stdout carries a JSON ready event, and each prompt command opts into JSON.
+    const pairUrl=await until(()=>clean(output).match(/^Open workbench: (http:\/\/\S+#ngb=\S+)\n/m)?.[1],"interactive pairing link");
+    const url=new URL(pairUrl);url.port=String(localPort);
     const net=await ctx.newPage(), graph=await ctx.newPage();
     for(const p of [net,graph])p.on("pageerror",e=>console.error("pageerror",e.message));
     await Promise.all([net.goto(url.href),graph.goto(url.href)]);
@@ -263,9 +265,31 @@ async function run(adapter) {
       return svgDoc.documentElement.localName === "svg" && !svgDoc.querySelector("parsererror") && svgDoc.documentElement.textContent.includes("u_buf");
     },svgBytes.toString("utf8"));
     assert.equal(designVisible,true,"Both exports contain the top module's buffer");
+    // Two Single workspaces share one SSH tunnel and service. Check both after
+    // concurrent writes so the last command cannot conceal a cross-page update.
+    await ok("--page",pg,"design","open",inp+"/extra.v");
+    async function loadAndSelect(target,file,node) {
+      await ok("--page",target,"liberty","load",inp+"/"+file);
+      await ok("--page",target,"selection","set",node);
+    }
+    async function workspace(target,page) {
+      const modules=await ok("--page",target,"module","list");
+      const {selection}=await ok("--page",target,"selection","get");
+      const {source,cellCount}=await ok("--page",target,"liberty","status");
+      assert.equal((await surface(page)).selection,selection.id);
+      assert.ok((await page.locator("#libertySummary").textContent()).includes(source));
+      return {modules:modules.map(m=>m.name).sort(),active:modules.find(m=>m.active)?.name,selection:selection.id,source,cellCount};
+    }
+    await Promise.all([loadAndSelect(pn,"net.lib","input:a"),loadAndSelect(pg,"peer.lib","output:y")]);
+    const [primary,peer]=await Promise.all([workspace(pn,net),workspace(pg,graph)]);
+    assert.deepEqual(primary,{modules:["extra","top"],active:"top",selection:"input:a",source:"net.lib",cellCount:1});
+    assert.deepEqual(peer,{modules:["extra"],active:"extra",selection:"output:y",source:"peer.lib",cellCount:2});
     assert.equal((await repl("use "+pg)).page,pg);await graph.close();
     await until(async()=>(await ok("pages")).length===1,"disconnect");
     const closed=await repl("add "+inp+"/shared_cone.dot");assert.equal(closed.error.code,"PAGE_UNAVAILABLE");
+    const survivor=await workspace(pn,net);
+    assert.deepEqual(survivor,primary,"Closing the peer must preserve the surviving page");
+    step("page-isolation",{primary,peer,survivor});
     const retained = await checkNet();
     await ok("--page",pn,"design","open",inp+"/extra.v");
     const reopened=(await ok("--page",pn,"module","list")).map(m=>m.name);
@@ -295,7 +319,7 @@ try{
         graphs[role]={source:graph.name,format:graph.format,fingerprint:graph.fingerprint,
           active:graph.active,selected:A5.views[id].selectedId};
       }
-      return {targetRequired:A1.unselected,modules:A2.mods,slack:A2.slack,graphs,
+      return {targetRequired:A1.unselected,modules:A2.mods,slack:A2.slack,graphs,isolation:byId["page-isolation"],
         ambiguous:A3.ambiguous,addLayouts:A3.addLayouts,failedLayout:A3.failedLayout,
         files:A4.files,conflict:A4.conflict,added:A4.once.added.map(({name,format,fingerprint})=>({name,format,fingerprint})),
         graphCount:A4.graphCount,closed:A5.closed,reopened:A5.reopened,retainedAfterClose:[A5.mods,A5.slack]};

@@ -16,6 +16,20 @@ function structure(value) {
   return value;
 }
 
+test("discarded quoted rows preserve escapes, UTF-16 location and the following interface", () => {
+  const row = "0.12,".repeat(3000) + 'a\\"b\\\\c\n中文😀';
+  const prefix = 'library(t){cell(C){pin(A){direction:input;timing(){values("' + row;
+  const text = prefix + '");}}pin(Y){direction:output;function:"A";}}}';
+  const expected = extract(text, 1);
+  assert.doesNotMatch(expected, /0\.12|中文/);
+  assert.match(expected, /function:"A"/);
+  for (const size of [3, 257, 15063, text.length]) {
+    assert.equal(extract(text, size), expected);
+    assert.throws(() => extract(prefix, size), { code: "liberty.interface-extraction-failed",
+      line: 2, column: "中文😀".length + 1 });
+  }
+});
+
 test("standalone LF and CRLF continuations preserve cells and pins at every chunk boundary", () => {
   const text = 'library(test) {\\\n cell(BUF) {\\\r\n pin(A) {\\\n direction:input;} pin(Y) { direction:output; \\\r\n function:"A";} } }';
   const expected = structure(parseLiberty(text));

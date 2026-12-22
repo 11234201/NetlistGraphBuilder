@@ -1,8 +1,17 @@
 const commandFailure = (code, message, details = {}) => Object.assign(new Error(message), { code, ...details });
 
 /** Job-scoped lazy bytes; no paths or file handles enter the browser. */
-export function createRemoteInputSource(file, jobId, readChunk) {
+export function createRemoteInputSource(file, jobId, readChunk, readFrame) {
   const source = file.source;
+  if (source?.kind !== undefined || source?.version !== undefined) {
+    if (source.kind !== "liberty" || source.version !== 1 || typeof source.compressed !== "boolean" ||
+        typeof source.id !== "string" || typeof readFrame !== "function" || source.chunkBytes !== undefined)
+      throw commandFailure("INVALID_INPUT_SOURCE", "Invalid file IR descriptor");
+    return {
+      id: source.id, size: source.size, compressed: source.compressed,
+      readFrame: (index, signal) => readFrame({ id: jobId, inputId: source.id, index }, signal)
+    };
+  }
   if (!source || typeof source.id !== "string" || !Number.isSafeInteger(source.size) || source.size < 0 ||
       !Number.isInteger(source.chunkBytes) || source.chunkBytes < 1 || source.chunkBytes > 1024 * 1024 ||
       typeof readChunk !== "function")

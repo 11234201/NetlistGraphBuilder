@@ -13,6 +13,7 @@ import { requestUrl } from "./workbench_http.mjs";
 import { createProviderProxy, readProviderToken } from "./provider_proxy.mjs";
 import {
   STARTUP_ENDPOINT,
+  LauncherArgumentError,
   createReadyRecord,
   createStartupManifest,
   getLauncherHelp,
@@ -46,6 +47,10 @@ try {
     console.log(getLauncherHelp());
     process.exit(0);
   }
+  // The development IR route has no startup attachment codec yet. Never
+  // silently include the v1 text manifest in a server-IR session.
+  if (process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1" && Object.values(options.inputs).some(Boolean))
+    throw new LauncherArgumentError("Startup files are unavailable in the Liberty IR prototype");
   startupManifest = await createStartupManifest(options);
   if (options.providerUrl) providerToken = readProviderToken({tokenFd:options.providerTokenFd});
 } catch (error) {

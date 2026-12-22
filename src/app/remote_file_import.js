@@ -1,15 +1,11 @@
 import { batchNeedsNetlist, detectQuickInputKind, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
 import { createRemoteInputSource } from "./remote_input_source.js";
+import { classifyFileInput } from "../contracts/file_input.js";
 import { createNetlistImportBatch, parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
 
 export function commandFailure(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
 }
-
-const fixedKinds = new Map([
-  ["aig open", "aig"], ["level open", "level"], ["timing open", "timing"], ["timing add", "timing"],
-  ["golden load", "golden"], ["liberty load", "liberty"], ["cell-config import", "cell-config"]
-]);
 
 export function compareSideFor(mode, side, allowed) {
   if (!side) return null;
@@ -23,7 +19,7 @@ function errorRecord(error) {
   return { code: error.code || "IMPORT_FAILED", message: error.message };
 }
 
-export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readChunk }) {
+export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readChunk, readFrame }) {
   return async function importFiles(job) {
     let request;
     const ensureRequest = () => request ??= importRequests.begin({
@@ -82,7 +78,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             entries.push({ index, file, name:file.name, kind:detectQuickInputKind("", { name:file.name }) });
           throw commandFailure(file.error.code, file.error.message);
         }
-        let kind = fixedKinds.get(name) || detectQuickInputKind(file.text, { name: file.name, deferJson: mixed });
+        let kind = classifyFileInput(name, file.name, file.text, { deferJson: mixed });
         let prepared;
         if (kind === "attachment-json") {
           const ticket = ensureRequest();
@@ -188,7 +184,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
               const target = context();
               options.diagnosticContext = { page:target.page, documentId:target.documentId,
                 documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
-              if (file.source) options.source = createRemoteInputSource(file, id, readChunk);
+              if (file.source) options.source = createRemoteInputSource(file, id, readChunk, readFrame);
             }
             if (view) {
               options.deferLayout = view === "search-first";

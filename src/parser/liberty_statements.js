@@ -11,6 +11,7 @@ const attributes = new Set([
   "clocked_on", "next_state", "clear", "preset", "enable", "data_in",
   "nom_process", "nom_voltage", "nom_temperature", "time_unit", "voltage_unit"
 ]);
+export function isLibertyAttribute(name) { return attributes.has(name); }
 // Inventory also fingerprints opaque groups and extra state/cell metadata.
 // These must survive projection but do not extend the runtime Library IR.
 const sequential = new Set(["ff", "latch", "ff_bank", "latch_bank"]);
@@ -69,7 +70,7 @@ export function createLibertyStatements({ fail, maxDepth = LIBERTY_LIMITS.maxDep
       if (name === "include_file") fail("include_file is not supported; extraction requires a self-contained library", position);
       const group = parent.keep && !parent.opaque && Boolean(groups[parent.type]?.has(name));
       const opaque = parent.opaque || (parent.type === "cell" && (name === "statetable" || name === "memory"));
-      const recognized = parent.keep && !opaque && attributes.has(name);
+      const recognized = parent.keep && !opaque && isLibertyAttribute(name);
       const keep = parent.keep && (opaque || group || sequential.has(parent.type) || recognized || inventory.has(name));
       current = { name, start: position, mode: null, depth: 0, closed: false, hasValue: false, group, opaque, recognized, keep };
       startStatement?.();

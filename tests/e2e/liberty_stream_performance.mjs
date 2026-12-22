@@ -6,10 +6,16 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
+import { createFileIrReader } from "../../src/foundation/file_ir_frames.js";
 
 // Reuse a fully materialized source. This test never synthesizes or skips bytes.
 const source = resolve(process.env.NGB_LIBERTY_STREAM_SOURCE || "missing-source.lib");
 const sourceBytes = (await stat(source)).size;
+const useIr = process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1";
+const dataDelayMs = Number(process.env.NGB_LIBERTY_DATA_DELAY_MS || 0);
+assert.ok(Number.isFinite(dataDelayMs) && dataDelayMs >= 0);
+const python = process.env.NGB_LIBERTY_PYTHON;
+if (python && process.env.NGB_LIBERTY_HOST_BINARY) throw new Error("Choose only one benchmark host");
 const project = fileURLToPath(new URL("../..", import.meta.url));
 const output = process.env.NGB_LIBERTY_STREAM_OUTPUT || join(project, "dc_runs/focused_liberty/review_16g");
 await mkdir(output, { recursive: true });
@@ -18,22 +24,34 @@ const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwrig
 const initial = join(dir, "previous.lib"), design = join(dir, "design.v");
 await writeFile(initial, 'library(previous){cell(ODD){pin(X){direction:input;}pin(Y){direction:input;}pin(RESULT){direction:output;function:"!(X Y)";}}}');
 await writeFile(design, 'module top(input a,b,output z); ODD u(.X(a),.Y(b),.RESULT(z)); endmodule');
-const launcher = join(project, "tools/serve.mjs"), state = join(dir, "host.json");
-const hostBinary = process.env.NGB_LIBERTY_HOST_BINARY ? resolve(process.env.NGB_LIBERTY_HOST_BINARY) : process.execPath;
+const launcher = join(project, python ? "tools/serve.py" : "tools/serve.mjs"), state = join(dir, "host.json");
+const hostBinary = resolve(process.env.NGB_LIBERTY_HOST_BINARY || python || process.execPath);
 const hostArgs = process.env.NGB_LIBERTY_HOST_BINARY ? [] : [launcher];
-const server = spawn(hostBinary, [...hostArgs, "start", "--no-open", "--port", "0", "--interactive",
+const server = spawn(hostBinary, [...hostArgs, "start", "--no-open", "--port", "0", "--no-interactive",
   "--state-file", state, "--browse-root", dir, "--browse-root", dirname(source)],
 { cwd: project, env: { ...process.env, NGB_LOG_DIR: join(dir, "host_logs") } });
 server.stderr.on("data", chunk => process.stderr.write(chunk));
 const lines = createInterface({ input: server.stdout }), readyLine = once(lines, "line");
 const tickHz = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }));
 let browser, page, target, failure, sampler, progress, sampling = false;
-const report = { source, sourceBytes, artifacts: dir, host: hostArgs.length ? "node" : "native", hostBinary,
+const report = { source, sourceBytes, artifacts: dir, host: python ? "python" : hostArgs.length ? "node" : "native", hostBinary,
   metadata: { measuredAt: new Date().toISOString(), nodeVersion: process.version,
     hostBinarySha256: execFileSync("sha256sum", [hostBinary], { encoding: "utf8" }).split(/\s+/)[0],
     cpuModel: (await readFile("/proc/cpuinfo", "utf8")).match(/^model name\s*:\s*(.+)$/m)?.[1] },
-  transport: {}, pageErrors: [], checks: [] };
+  useIr, dataDelayMs, transport: {}, pageErrors: [], checks: [] };
 const cpuByPid = new Map(), initialCpu = new Map();
+const responses = [];
+let peakParserRss = 0;
+async function parserChildren(pid) {
+  const root = "/proc/" + pid + "/task";
+  const children = new Set();
+  const { readdir } = await import("node:fs/promises");
+  for (const thread of await readdir(root)) {
+    const group = await readFile(root + "/" + thread + "/children", "utf8").catch(() => "");
+    for (const child of group.trim().split(/\s+/)) if (child) children.add(Number(child));
+  }
+  return Promise.all([...children].map(async id => ({ id, ...await processStats(id) })));
+}
 let peakBrowserRss = 0, peakBrowserMainRss = 0, peakRendererRss = 0, peakHostRss = 0, peakCombinedRss = 0, peakRendererHeap = 0;
 async function run(args, timeout) {
   const child = spawn(hostBinary, [...hostArgs, "cmd", "--state-file", state, "--page", target,
@@ -69,14 +87,51 @@ try {
   page.on("request", request => {
     if (request.method() !== "POST" || !request.url().endsWith("/__ngb/workbench")) return;
     const packet = request.postDataJSON();
-    if (packet.op === "input-chunk") {
+    if (packet.id === "complete-source" && ["input-ir", "input-chunk"].includes(packet.op)) {
+      responses.push((async () => {
+        const response = await request.response();
+        assert.ok(response?.ok());
+        const frame = packet.op === "input-ir" ? (await response.json()).frame : undefined;
+        const sizes = await request.sizes();
+        return { frame, sizes };
+      })().catch(error => ({ error })));
+    }
+    if (packet.op === "input-ir") {
+      const sample = report.transport[packet.id] ||= { requests: 0 };
+      sample.requests++;
+    } else if (packet.op === "input-chunk") {
       const sample = report.transport[packet.id] ||= { requests: 0, lastOffset: 0 };
       sample.requests++; sample.lastOffset = packet.offset;
     }
   });
   await page.goto(ready.pairUrl); await page.locator("#remotePageLabel").waitFor({ state: "visible" });
   target = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.remote.page")).page);
-  await ok("design", "open", design); await ok("liberty", "load", initial);
+  await page.evaluate(delay => {
+    const send = window.fetch;
+    window.libertyMeasurements = { raw: 0, frames: 0, decodedBytes: 0 };
+    window.fetch = async (url, options) => {
+      const body = url === "/__ngb/workbench" && options?.body ? JSON.parse(options.body) : null;
+      if (!body || !["input-ir", "input-chunk"].includes(body.op)) return send(url, options);
+      const metrics = window.libertyMeasurements;
+      if (body.op === "input-chunk") metrics.raw++;
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const response = await send(url, options);
+      if (body.id === "complete-source" && body.op === "input-ir") {
+        const bytes = await response.clone().arrayBuffer();
+        const packet = JSON.parse(new TextDecoder().decode(bytes));
+        if (packet.frame) {
+          metrics.frames++;
+          metrics.decodedBytes += bytes.byteLength;
+        }
+      }
+      return response;
+    };
+  }, dataDelayMs);
+  if (useIr) {
+    await page.locator("#fileInput").setInputFiles(design);
+    await page.locator('#schematicMount [data-node-id="cell:u"]').first().waitFor({state:"attached"});
+  } else await ok("design", "open", design);
+  await ok("liberty", "load", initial);
   const timeoutCheck = await run(["--request-id", "cancel-after-timeout", "liberty", "load", source], 1000);
   assert.equal(timeoutCheck.error?.code, "WAIT_TIMEOUT");
   assert.equal(timeoutCheck.jobStatus, "executing");
@@ -100,8 +155,12 @@ try {
       peakBrowserMainRss = Math.max(peakBrowserMainRss, byType("browser"));
       peakRendererRss = Math.max(peakRendererRss, byType("renderer"));
       for (const item of processInfo) cpuByPid.set(item.id, Math.max(cpuByPid.get(item.id) || 0, item.cpuTime));
-      const host = await processStats(server.pid); peakHostRss = Math.max(peakHostRss, host.rss);
-      peakCombinedRss = Math.max(peakCombinedRss, host.rss + browserRss);
+      const host = await processStats(server.pid), children = await parserChildren(server.pid);
+      const childRss = children.reduce((sum, item) => sum + item.rss, 0);
+      for (const item of children) cpuByPid.set("parser-" + item.id, item.cpuSeconds);
+      peakParserRss = Math.max(peakParserRss, childRss);
+      peakHostRss = Math.max(peakHostRss, host.rss);
+      peakCombinedRss = Math.max(peakCombinedRss, host.rss + childRss + browserRss);
       cpuByPid.set("host", Math.max(cpuByPid.get("host") || 0, host.cpuSeconds));
       const metrics = await pageCdp.send("Performance.getMetrics");
       peakRendererHeap = Math.max(peakRendererHeap, metrics.metrics.find(item => item.name === "JSHeapUsedSize")?.value || 0);
@@ -122,7 +181,8 @@ try {
   const started = performance.now();
   progress = setInterval(() => console.log(JSON.stringify({ kind: "liberty-browser-progress", elapsedMs: performance.now() - started,
     transport: report.transport["complete-source"], peakHostRss, peakBrowserRss, peakRendererHeap })), 10000);
-  const firstWait = run(["--request-id", "complete-source", "liberty", "load", source]);
+  const firstWait = run(["--request-id", "complete-source", "liberty", "load", source],
+    process.env.NGB_LIBERTY_SHORT_WAIT === "1" ? 1000 : undefined);
   await until(() => report.transport["complete-source"]?.requests >= 2, "full source transport");
   const interacting = performance.now();
   await page.locator("#settingsMenu > summary").click(); await page.locator("#libertyMenuSummary").click();
@@ -147,11 +207,30 @@ try {
   const loaded = await ok("liberty", "status"); assert.equal(loaded.cellCount, 2);
   assert.ok(loaded.source.includes(basename(source)));
   const transport = report.transport["complete-source"];
-  assert.equal(transport.requests, Math.ceil(sourceBytes / 1024 ** 2));
-  assert.equal(transport.lastOffset, Math.floor((sourceBytes - 1) / 1024 ** 2) * 1024 ** 2);
+  report.data = await page.evaluate(() => window.libertyMeasurements);
+  const received = await Promise.all(responses);
+  assert.equal(received.length, transport.requests);
+  for (const item of received) if (item.error) throw item.error;
+  report.data.responseBodyBytes = received.reduce((sum, item) => sum + item.sizes.responseBodySize, 0);
+  report.data.dataExchangeBytes = received.reduce((sum, item) => sum + Object.values(item.sizes).reduce((a,b) => a+b, 0), 0);
+  if (useIr) {
+    assert.equal(report.data.raw, 0);
+    const frames = received.filter(item => item.frame);
+    report.data.frameBodyBytes = frames.reduce((sum, item) => sum + item.sizes.responseBodySize, 0);
+    assert.ok(frames.length && frames.length === report.data.frames);
+    const read = createFileIrReader({ kind: "liberty", id: frames[0].frame.id });
+    const model = frames.map(item => read(item.frame)).at(-1);
+    assert.deepEqual(Object.keys(model.cells).sort(), ["ODD", "TAIL"]);
+    assert.equal(model.cells.TAIL.pins.R.function, "X ^ Y");
+    report.data.tail = true;
+  } else {
+    assert.equal(transport.requests, Math.ceil(sourceBytes / 1024 ** 2));
+    assert.equal(transport.lastOffset, Math.floor((sourceBytes - 1) / 1024 ** 2) * 1024 ** 2);
+  }
   report.cpu = { hostSeconds: cpuByPid.get("host") - initialCpu.get("host"),
-    browserSeconds: [...cpuByPid].filter(([pid]) => pid !== "host").reduce((sum, [pid, seconds]) => sum + seconds - (initialCpu.get(pid) || 0), 0) };
-  report.memory = { peakHostRss, peakBrowserMainRss, peakRendererRss, peakBrowserRss, peakCombinedRss, peakRendererHeap,
+    parserSeconds: [...cpuByPid].filter(([pid]) => String(pid).startsWith("parser-")).reduce((sum, [,s]) => sum+s, 0),
+    browserSeconds: [...cpuByPid].filter(([pid]) => typeof pid === "number").reduce((sum, [pid, seconds]) => sum + seconds - (initialCpu.get(pid) || 0), 0) };
+  report.memory = { peakHostRss, peakParserRss, peakBrowserMainRss, peakRendererRss, peakBrowserRss, peakCombinedRss, peakRendererHeap,
     note: "One-second RSS sampling; browser and combined totals include shared pages; OS file cache not cleared; same-host loopback" };
   report.ui = await page.evaluate(() => {
     const { timer, observer, ...data } = window.ngbStreamMetrics; clearInterval(timer); observer.disconnect();
@@ -159,7 +238,7 @@ try {
     return { ...data, gapP95Ms: sorted[Math.floor(sorted.length * 0.95)] };
   });
   assert.deepEqual(report.pageErrors, []); assert.equal(report.samplingError, undefined);
-  report.checks.push("Complete source delivered and parsed; two cells including final tail; UI heartbeat and menu remained active");
+  report.checks.push("Complete library parsed, two cells including final tail, UI heartbeat and menu remained active");
   await page.screenshot({ path: join(dir, "completed.png") });
 } catch (error) { failure = error; }
 clearInterval(progress); clearInterval(sampler);

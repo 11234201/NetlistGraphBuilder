@@ -8,6 +8,7 @@ import { createLiveProviderInput } from "./live_provider_input.js";
 import { createRemoteActivity } from "./remote_activity.js";
 import { createRemoteContextSync } from "./remote_context_sync.js";
 import { runProviderNavigation } from "./remote_provider_navigation.js";
+import { restoreWorkerError } from "../foundation/worker_error.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -79,11 +80,16 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       body:JSON.stringify({version:1, op, page:identity?.page, connection:identity?.connection, ...fields})
     });
     const result = await response.json();
+    if (!response.ok && op === "input-ir" && result.error?.inputDiagnostic) {
+      const error = restoreWorkerError(result.error.inputDiagnostic);
+      error.workbenchResponse = true;
+      throw error;
+    }
     if (!response.ok) throw commandFailure(result.error.code, result.error.message, {...result.error, workbenchResponse:true});
     return result;
   }
   try {
-    identity = await call("join", { token, page:hash.get("page") || previous?.page,
+    identity = await call("join", { token, libertyIr:1, page:hash.get("page") || previous?.page,
       resume:hash.get("resume") || previous?.resume,
       reload:w.performance.getEntriesByType("navigation")[0]?.type === "reload" });
   } catch (error) { log(error, "workbench.join"); promptPairing(); return; }
@@ -104,7 +110,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   label.title = identity.page;
   const runFileImport = createRemoteFileImport({
     context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log,
-    readChunk:(fields, signal) => call("input-chunk", fields, false, signal)
+    readChunk:(fields, signal) => call("input-chunk", fields, false, signal),
+    readFrame:(fields, signal) => call("input-ir", fields, false, signal)
   });
   // Retry policy stays on this page; host protocols continue to carry ordinary file commands.
   const pickerContinuations = new Map();
