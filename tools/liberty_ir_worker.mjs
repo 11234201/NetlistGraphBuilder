@@ -5,6 +5,7 @@ import { runCooperativeTask } from "../src/application/cooperative_task.js";
 import { encodeFileIrFrames } from "../src/foundation/file_ir_frames.js";
 import { serializeWorkerError } from "../src/foundation/worker_error.js";
 import { parseTextInput } from "../native/file_ir/parse_text.js";
+import { decompressSingleGzip } from "./single_member_gzip.mjs";
 
 // The broker retains the authorised file descriptor. Only this worker sees
 // the byte stream. At most one read and one result frame can be outstanding.
@@ -34,7 +35,7 @@ async function parseLibrary() {
   const library = createLibertyLibraryService({ execute: runCooperativeTask });
   let lastProgress = 0;
   return library.importText(null, {
-    name, source: { open, size, compressed },
+    name, source: { open, size, compressed, decompress: decompressSingleGzip },
     onProgress(update) {
       if (performance.now() - lastProgress < 200) return;
       lastProgress = performance.now();

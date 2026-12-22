@@ -104,7 +104,8 @@ assertEquivalentInput(check({ ...library, text }), await parseBrowserInput({ ...
 const syntax = check({ ...library, text: "library(bad) {\n " }, { failure: true });
 assert.equal(syntax.code, "liberty.syntax-error");
 assert.ok(syntax.line && syntax.column && /liberty/.test(syntax.stack));
-for (const broken of [data.subarray(0, -1), Buffer.concat([data, Buffer.alloc(1)])]) {
+for (const broken of [data.subarray(0, -1), Buffer.concat([data, Buffer.alloc(1)]),
+  Buffer.concat([gzipSync(""), data]), Buffer.concat([data, gzipSync("/*extra*/")])]) {
   check(library, { data: broken, compressed: true, failure: true });
 }
 for (const size of [1, data.length + 1, 16 * 1024 ** 3 + 1]) check(library, { size, failure: true });

@@ -252,7 +252,7 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty status
 
 中止当前库导入时，在 `ngb>` 内输入 `liberty cancel`；独立 shell 执行 `ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty cancel`。也可在页面点击 `Settings → Liberty → Cancel import`。收起菜单不会取消导入；取消、读取中源文件变化或解析失败均保留此前成功加载的库，只有新库成功后才替换。
 
-`liberty load` 及服务器选择器和 `files import` 识别出的 `.lib`、`.lib.gz` 在服务端分块处理。源文件和解压后数据各限 **16 GiB**，提取的接口限 **64 MiB**。普通服务器文件每个上限 **16 MiB**，一批合计上限 **24 MiB**。详见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
+`liberty load` 及服务器选择器和 `files import` 识别出的 `.lib`、`.lib.gz` 在服务端分块处理。`.lib.gz` 应为单个 gzip 成员。若文件由多份压缩流拼接而成，请先解压合并，再压缩一次。源文件和解压后数据各限 **16 GiB**，提取的接口限 **64 MiB**。普通服务器文件每个上限 **16 MiB**，一批合计上限 **24 MiB**。详见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
 
 ---
 

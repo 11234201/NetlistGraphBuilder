@@ -29,7 +29,7 @@ export async function readLibertySource(source, { name = "library.lib", signal, 
     throw failure("liberty.invalid-source", "Invalid Liberty file source");
   if (source.size > limits.maxSourceBytes)
     throw failure("liberty.source-limit", "Liberty source exceeds the 16 GiB limit");
-  if (source.compressed && typeof DecompressionStream !== "function")
+  if (source.compressed && !source.decompress && typeof DecompressionStream !== "function")
     throw failure("liberty.gzip-unavailable", "This browser cannot decompress .lib.gz files");
   const extracted = source.compressed || source.size > limits.maxBytes;
   const extractor = extracted ? createLibertyInterfaceExtractor({ name }) : null;
@@ -50,7 +50,10 @@ export async function readLibertySource(source, { name = "library.lib", signal, 
     }
   }));
   if (source.compressed) {
-    stream = stream.pipeThrough(new DecompressionStream("gzip"));
+    // The Node host needs a strict single-member decoder. Its default gzip
+    // stream also accepts concatenated members and trailing zero padding.
+    stream = source.decompress ? source.decompress(stream, source.size)
+      : stream.pipeThrough(new DecompressionStream("gzip"));
   }
   const reader = stream.getReader();
   const abort = () => { void reader.cancel(signal.reason).catch(() => {}); };

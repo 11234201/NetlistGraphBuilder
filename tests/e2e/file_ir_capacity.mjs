@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { createWorkbenchFiles } from "../../tools/workbench_files.mjs";
 import { createBroker, catalogue } from "../../tools/workbench_broker.mjs";
 import { createLibertyIrPool } from "../../tools/liberty_ir_job.mjs";
+import { decompressSingleGzip } from "../../tools/single_member_gzip.mjs";
 import { LIBERTY_LIMITS } from "../../src/contracts/liberty.js";
 import { readLibertySource } from "../../src/domains/netlist/liberty_source.js";
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
@@ -24,7 +25,7 @@ const marker = 'cell(TAIL){pin(A){direction:input;}pin(Y){direction:output;funct
 const bytes = Buffer.alloc(MiB, 0x31);
 
 function stream(buffer) {
-  return { size: buffer.length, compressed: true, async *open() {
+  return { size: buffer.length, compressed: true, decompress: decompressSingleGzip, async *open() {
     for (let i = 0; i < buffer.length; i += MiB) yield buffer.subarray(i, i + MiB);
   } };
 }

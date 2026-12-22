@@ -101,6 +101,46 @@ test("server parses gzip after grant, binds the result to a page and retransmits
   assert.equal(f.logs.length, 0);
 });
 
+test("invalid gzip members revoke the result, log once and retain the previous library", async t => {
+  const valid = gzipSync(sample);
+  for (const bytes of [Buffer.concat([gzipSync(""), valid]), Buffer.concat([valid, gzipSync("/*more*/")]),
+    Buffer.concat([valid, Buffer.alloc(1)]), valid.subarray(0, -1)]) {
+    const f = await fixture(t);
+    const active = service();
+    const previous = await active.importText("library(previous){}");
+    await writeFile(join(f.root, "bad.lib.gz"), bytes);
+    const { id, source, name, pull } = await f.queue(["liberty", "load", "bad.lib.gz"]);
+    await f.send("grant", { id });
+    await assert.rejects(active.importText(null, { source, name }), error => {
+      assert.equal(error.code, "liberty.invalid-gzip");
+      assert.match(error.inputDiagnostic.stack, /single_member_gzip\.mjs/);
+      assert.doesNotMatch(JSON.stringify(error.inputDiagnostic), /98765\.4321|file:\/\/\//);
+      return true;
+    });
+    await assert.rejects(pull(0), { code: "ACCESS_DENIED" });
+    assert.equal(active.read(), previous);
+    assert.equal(f.logs.length, 1);
+    assert.equal(f.logs[0][0], "workbench.input_failed");
+    assert.equal(f.logs[0][2].requestId, id);
+  }
+});
+
+test("retiring file results on acknowledgement does not shorten ten-minute receipt retention", async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.root, "cell.lib"), sample);
+  const { id, name, source, pull } = await f.queue(["liberty", "load", "cell.lib"]);
+  await f.send("grant", { id });
+  await service().importText(null, { source, name });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const receipt = await f.send("ack", { id, result: { loaded: true } });
+  await assert.rejects(pull(0), { code: "INVALID_STATE" });
+  now += 600000;
+  assert.deepEqual(await f.command(["job", "status", id]), receipt);
+  now++;
+  await assert.rejects(f.command(["job", "status", id]), { code: "REQUEST_EXPIRED" });
+});
+
 test("unsupported modes refuse text fallback and inline libraries never enter control payloads", async t => {
   const f = await fixture(t);
   const old = await f.joinPage(undefined);

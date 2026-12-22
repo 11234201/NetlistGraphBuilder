@@ -179,6 +179,20 @@ class RemoteLibrary(unittest.TestCase):
         self.assertEqual(len(self.children), 2)
         self.assertTrue(all(child.returncode == 0 for child in self.children))
 
+    def test_ack_releases_results_but_receipt_survives_ten_minutes(self):
+        fields = self.begin("receipt.lib")
+        rid = fields["id"]
+        self.send("grant", id=rid)
+        self.read(fields, 0)
+        self.read(fields, 1)
+        receipt = self.send("ack", id=rid, result={"loaded": True})
+        self.failure("INVALID_STATE", lambda: self.read(fields, 0))
+        completed = self.service.jobs[rid].at
+        with patch("workbench_service.time.monotonic", return_value=completed + 600):
+            self.assertEqual(self.issue("job", "status", rid), receipt)
+        with patch("workbench_service.time.monotonic", return_value=completed + 600.001):
+            self.failure("REQUEST_EXPIRED", lambda: self.issue("job", "status", rid))
+
     def test_disconnect_cancels_a_blocked_writer_and_reaps_child(self):
         fields = self.begin("stall.lib", b"x" * 2000003)
         self.send("grant", id=fields["id"])

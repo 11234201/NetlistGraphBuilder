@@ -157,6 +157,7 @@ class Distribution(unittest.TestCase):
                 self.assertIn(b"FILE_IR_UNAVAILABLE", failed.stderr)
         finally:
             saved.replace(parser)
+        self.exercise(["./ngb"], python)
         self.exercise(["bash", "ngb"], python)
         self.exercise(["python3", "tools/serve.py"], python)
         (path / "node").symlink_to(shutil.which("node"))

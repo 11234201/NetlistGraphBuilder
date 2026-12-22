@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { createGzip } from "node:zlib";
+import { createGzip, gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
@@ -19,6 +19,8 @@ const dir = await mkdtemp(join(output, "stream_browser_"));
 const large = join(dir, "numeric_128.lib"), compressed = large + ".gz", broken = join(dir, "broken_65.lib");
 await writeLargeLiberty(large, 128 * 1024 ** 2);
 await pipeline(createReadStream(large), createGzip(), createWriteStream(compressed));
+const concatenated = join(dir, "concatenated.lib.gz");
+await writeFile(concatenated, Buffer.concat([gzipSync("/*private-member*/"), gzipSync("library(other){}")]));
 await writeLargeLiberty(broken, 65 * 1024 ** 2, { broken: true });
 const vendor = join(dir, "vendor.lib"), malformed = join(dir, "missing_semicolon.lib");
 await writeFile(vendor, `library(test) {
@@ -117,6 +119,9 @@ try {
   await ok("--request-id", "gzip-liberty", "files", "import", compressed);
   assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
   report.checks.push("files import gzip source descriptor and decompression");
+  const rejected = await command("--request-id", "gzip-members", "liberty", "load", concatenated);
+  assert.equal(rejected.status, "failed");
+  assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
 
   // Hold a result request while the independent cancellation lane runs.
   await page.route("**/__ngb/workbench", async route => {
@@ -141,6 +146,14 @@ try {
   assert.equal(invalid.status, "failed");
   assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
   const logs = await exportLog("process_log.jsonl");
+  const gzipFailures = logs.filter(row => row.level === "error" && row.details?.requestId === "gzip-members");
+  assert.equal(gzipFailures.length, 1);
+  const gzipDetails = gzipFailures[0].details;
+  assert.equal(gzipDetails.code, "liberty.invalid-gzip");
+  assert.equal(gzipDetails.result, "previous-library-retained");
+  assert.ok(gzipDetails.error.stack);
+  assert.doesNotMatch(JSON.stringify(gzipDetails), /private-member/);
+  report.checks.push("multi-member gzip rejected once without changing the active library");
   const errors = logs.filter(row => row.level === "error" && row.details?.requestId === "invalid-direction");
   assert.equal(errors.length, 1);
   const { details, message } = errors[0];

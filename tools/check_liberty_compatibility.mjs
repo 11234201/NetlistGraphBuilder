@@ -10,6 +10,7 @@ import { createGunzip } from "node:zlib";
 import { createProcessLog, writeProcessLogSafely } from "../src/app/processLog.js";
 import { LIBERTY_LIMITS } from "../src/contracts/liberty.js";
 import { readLibertySource } from "../src/domains/netlist/liberty_source.js";
+import { decompressSingleGzip } from "./single_member_gzip.mjs";
 import { buildLibertyModel } from "../src/infer/liberty_model.js";
 import { createLibertyInterfaceExtractor } from "../src/parser/liberty_interface_extractor.js";
 import { parseLiberty } from "../src/parser/liberty_parser.js";
@@ -76,7 +77,7 @@ async function expand(fileName, expectedBytes) {
 async function checkFile({ fileName, expected }, context) {
   const hash = createHash("sha256"), compressed = /\.gz$/i.test(fileName);
   const input = await readLibertySource({
-    size: (await stat(fileName)).size, compressed,
+    size: (await stat(fileName)).size, compressed, decompress: decompressSingleGzip,
     async *open() {
       for await (const chunk of createReadStream(fileName)) {
         hash.update(chunk);
