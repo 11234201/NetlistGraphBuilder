@@ -1,19 +1,25 @@
 import { normalizeStartupManifest, STARTUP_MANIFEST_VERSION } from "../persistence/startup_codec.js";
 import { startupParameters } from "./startup_parameters.js";
+import { fetchStartupIr, isPreparedStartup, startupToken } from "./startup_ir.js";
 
 export { normalizeStartupManifest, STARTUP_MANIFEST_VERSION };
 export const STARTUP_MANIFEST_ENDPOINT = "./__ngb_startup__.json";
 
-export async function fetchStartupManifest(search, fetchImpl = globalThis.fetch, { signal } = {}) {
+export async function fetchStartupManifest(search, fetchImpl = globalThis.fetch, { signal, windowTarget = globalThis } = {}) {
   const parameters = startupParameters(search);
   if (parameters.get("startup") !== "1") return null;
+  const token = startupToken(windowTarget);
+  if (token != null) return fetchStartupIr(token, fetchImpl, signal);
   const response = await fetchImpl(STARTUP_MANIFEST_ENDPOINT, { cache: "no-store", ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`Startup manifest request failed: HTTP ${response.status}`);
-  return normalizeStartupManifest(await response.json());
+  const value = await response.json();
+  if (value?.version === 2) throw Object.assign(
+    new Error("Startup files require authorization. Reopen the launch link or reselect the files."), {code:"ACCESS_DENIED"});
+  return normalizeStartupManifest(value);
 }
 
 export async function executeStartupManifest(manifest, handlers, { signal } = {}) {
-  const normalized = normalizeStartupManifest(manifest);
+  const normalized = isPreparedStartup(manifest) ? manifest : normalizeStartupManifest(manifest);
   const invoke = (name, ...args) => {
     if (signal?.aborted) throw Object.assign(new Error("Startup import cancelled"), { name: "AbortError" });
     return handlers[name]?.(...args);

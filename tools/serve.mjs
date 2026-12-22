@@ -7,13 +7,13 @@ import { promisify } from "node:util";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTerminalLog } from "./terminal_log.mjs";
+import { createStartupIr } from "./workbench_startup_ir.mjs";
 import { formatPromptStartup } from "./workbench_display.mjs";
 import { httpResponses } from "./http_responses.mjs";
 import { requestUrl } from "./workbench_http.mjs";
 import { createProviderProxy, readProviderToken } from "./provider_proxy.mjs";
 import {
   STARTUP_ENDPOINT,
-  LauncherArgumentError,
   createReadyRecord,
   createStartupManifest,
   getLauncherHelp,
@@ -40,6 +40,7 @@ import { cli, remoteHost, terminal } from "./workbench_terminal.mjs";
 if (process.argv[2] === "cmd") process.exit(await cli(process.argv.slice(3), log));
 let options;
 let startupManifest;
+let startupIr;
 let providerToken;
 try {
   options = parseLauncherArgs(process.argv.slice(2));
@@ -47,11 +48,16 @@ try {
     console.log(getLauncherHelp());
     process.exit(0);
   }
-  // The development IR route has no startup attachment codec yet. Never
-  // silently include the v1 text manifest in a server-IR session.
-  if (process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1" && Object.values(options.inputs).some(Boolean))
-    throw new LauncherArgumentError("Startup files are unavailable in the Liberty IR prototype");
-  startupManifest = await createStartupManifest(options);
+  if (process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1" && Object.values(options.inputs).some(Boolean)) {
+    try {
+      startupIr = await createStartupIr(options, path => log.contains(path) ||
+        Boolean(options.stateFile && path === resolve(options.stateFile)));
+      startupManifest = startupIr.manifest;
+    } catch (error) {
+      log.error("startup.failed", error, {operation:"startup.parse", code:error.code || "INPUT_PARSE_FAILED"});
+      process.exit(2);
+    }
+  } else startupManifest = await createStartupManifest(options);
   if (options.providerUrl) providerToken = readProviderToken({tokenFd:options.providerTokenFd});
 } catch (error) {
   log.error("startup.failed", error, error.code === "INVALID_BIND_HOST"
@@ -110,7 +116,7 @@ const mimeTypes = new Map([
   [".sv", "text/plain; charset=utf-8"]
 ]);
 
-const workbench = await remoteHost(options, log, () => shutdown("control"));
+const workbench = await remoteHost(options, log, () => shutdown("control"), startupIr);
 const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
 async function handleRequest(request, response) {
   if (started && (request.url === "/__ngb/workbench" || request.url === "/api/workbench/command"))
@@ -163,7 +169,7 @@ async function handleRequest(request, response) {
     }
     const url = requestUrl(request);
     if (url.pathname === STARTUP_ENDPOINT) {
-      await httpResponses.sendJson(request, response, startupManifest);
+      await httpResponses.sendJson(request, response, startupIr ? {version:2} : startupManifest);
       return;
     }
     const pathname = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^[/\\]+/, "");
@@ -270,7 +276,8 @@ async function start() {
     launcherState = makeLauncherState({ host, port, url: ready.url, stateFile: workbench.state });
     launcherState.control = workbench.socket;
     workbench.identify(launcherState);
-    ready.pairUrl = ready.url + "#ngb=" + workbench.pair;
+    if (startupIr) ready.url += "#startupIr=" + startupIr.token;
+    ready.pairUrl = ready.url + (startupIr ? "&" : "#") + "ngb=" + workbench.pair;
     ready.stateFile = workbench.state;
     await writeLauncherState(launcherState);
   } catch (error) {

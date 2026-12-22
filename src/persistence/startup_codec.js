@@ -12,12 +12,16 @@ export function normalizeStartupManifest(value) {
     inputs: Object.fromEntries(["cellConfig", "netlist", "timing"]
       .filter((kind) => inputs[kind] !== undefined)
       .map((kind) => [kind, normalizeInput(inputs[kind], kind)])),
-    target: {
-      ...(target.module === undefined ? {} : { module: String(target.module) }),
-      ...(target.focus === undefined ? {} : { focus: normalizeFocusTargets(target.focus) }),
-      ...(target.faninDepth === undefined ? {} : { faninDepth: normalizeDepth(target.faninDepth, "faninDepth") }),
-      ...(target.fanoutDepth === undefined ? {} : { fanoutDepth: normalizeDepth(target.fanoutDepth, "fanoutDepth") })
-    }
+    target: normalizeStartupTarget(target)
+  };
+}
+
+export function normalizeStartupTarget(target) {
+  return {
+    ...(target.module === undefined ? {} : { module: String(target.module) }),
+    ...(target.focus === undefined ? {} : { focus: normalizeFocusTargets(target.focus) }),
+    ...(target.faninDepth === undefined ? {} : { faninDepth: normalizeDepth(target.faninDepth, "faninDepth") }),
+    ...(target.fanoutDepth === undefined ? {} : { fanoutDepth: normalizeDepth(target.fanoutDepth, "fanoutDepth") })
   };
 }
 

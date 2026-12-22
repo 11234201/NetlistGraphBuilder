@@ -4,10 +4,12 @@ import { cloneNetRoutingOverrides } from "./net_routing.js";
 import { normalizeLayoutPolicy, normalizeLegacyNetlistLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundation/view_policy.js";
 import { parseJsonAttachmentText } from "../../foundation/json_error_location.js";
-import { isObjectRef } from "../../contracts/object_ref.js";
+import { createObjectRef, isObjectRef } from "../../contracts/object_ref.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "./netlist_bus_projection.js";
 
 const COMPACT_BUS_ADAPTER_PROJECTION_VERSION = 2;
+const NODE_PROPERTIES = ["label", "title", "subtitle", "gateKind", "inferenceSource"];
+const PRESENTATION_FIELDS = ["gateSymbolMode", "connectionMode"];
 
 export function createLayoutGolden(graph, options = {}) {
   const identity = options.identity || {};
@@ -94,7 +96,8 @@ export function parseLayoutGolden(value) {
 export function getLayoutGoldenState(value) {
   const golden = parseLayoutGolden(value);
   const projection = golden.version >= 5 && isRecord(golden.projection) ? {
-    connectionMode: golden.projection.connectionMode, version: golden.projection.version
+    connectionMode: typeof golden.projection.connectionMode === "string" ? golden.projection.connectionMode : undefined,
+    version: Number.isInteger(golden.projection.version) ? golden.projection.version : undefined
   } : { connectionMode: "legacy", version: 0 };
   const nodePositions = new Map();
   const nodeSizes = new Map();
@@ -122,14 +125,12 @@ export function getLayoutGoldenState(value) {
   }
 
   const layoutOptions = isRecord(golden.layoutOptions) ? golden.layoutOptions : {};
-  const display = isRecord(layoutOptions.display) ? layoutOptions.display : {};
-  const focusedRootNodeIds = normalizeRootIds(display.focusedRootNodeIds, display.coneRootNodeId);
-  const focusedRootRefs = normalizeFocusedRootRefs(display.focusedRootRefs);
-  const graphOverrides = isRecord(layoutOptions.graphOverrides)
-    ? layoutOptions.graphOverrides
-    : {};
-  const nodeProperties = cloneJsonRecord(graphOverrides.nodeProperties);
-  for (const nodeId of ambiguousGeometry) delete nodeProperties[nodeId];
+  const layoutPolicy = normalizeLegacyNetlistLayoutPolicy(layoutOptions.layoutPolicy);
+  if (typeof layoutPolicy.name !== "string") layoutPolicy.name = normalizeLayoutPolicy().name;
+  if ((golden.domainId && typeof golden.domainId !== "string") || (golden.unitId && typeof golden.unitId !== "string"))
+    throw new Error("Invalid Golden identity");
+  const settings = copyGoldenSettings(layoutOptions, Number(golden.version));
+  for (const nodeId of ambiguousGeometry) delete settings.graphOverrides.nodeProperties[nodeId];
 
   return {
     golden,
@@ -151,22 +152,35 @@ export function getLayoutGoldenState(value) {
     nodeSizes,
     ...(ambiguousGeometry.size ? { skippedAmbiguousGeometry: ambiguousGeometry.size } : {}),
     ...(legacyBusAdapters.size ? { skippedBusAdapterGeometry: legacyBusAdapters.size } : {}),
-    layoutPolicy: normalizeLegacyNetlistLayoutPolicy(layoutOptions.layoutPolicy),
+    layoutPolicy,
+    ...settings
+  };
+}
+
+// Both the file reader and the receiver need private, editable override and
+// badge tables. Archive migrations and geometry filtering happen only once.
+export function copyGoldenSettings(layoutOptions, version = 5) {
+  const display = isRecord(layoutOptions.display) ? layoutOptions.display : {};
+  const focusedRootNodeIds = normalizeRootIds(display.focusedRootNodeIds, display.coneRootNodeId);
+  const graphOverrides = isRecord(layoutOptions.graphOverrides) ? layoutOptions.graphOverrides : {};
+  const groups = display.expandedGroupIds;
+  return {
     graphOverrides: {
       ...cloneNetRoutingOverrides(graphOverrides),
-      nodeProperties,
-      cellPinDirections: cloneJsonRecord(graphOverrides.cellPinDirections)
+      nodeProperties: copyTable(graphOverrides.nodeProperties, item => cloneStringRecord(item, NODE_PROPERTIES)),
+      cellPinDirections: copyTable(graphOverrides.cellPinDirections, cloneStringRecord)
     },
-    timingBadgeChoices: cloneJsonRecord(layoutOptions.timingBadgeChoices),
+    timingBadgeChoices: copyTable(layoutOptions.timingBadgeChoices, cloneBadgeChoices),
     timingBadgePositions: cloneStringRecord(layoutOptions.timingBadgePositions),
     display: {
-      ...(golden.version >= 5 && isRecord(display.presentationPolicy) ? { presentationPolicy: display.presentationPolicy } : {}),
-      ...(golden.version >= 4 ? { showPath: normalizeShowPath(display.showPath),
+      ...(version >= 5 && isRecord(display.presentationPolicy)
+        ? { presentationPolicy: cloneStringRecord(display.presentationPolicy, PRESENTATION_FIELDS) } : {}),
+      ...(version >= 4 ? { showPath: normalizeShowPath(display.showPath),
         occurrenceContext: readGoldenOccurrence(display.occurrenceContext) } : {}),
       viewMode: normalizeViewMode(display.viewMode),
       coneRootNodeId: typeof display.coneRootNodeId === "string" ? display.coneRootNodeId : null,
       focusedRootNodeIds,
-      focusedRootRefs,
+      focusedRootRefs: normalizeFocusedRootRefs(display.focusedRootRefs),
       activeFocusedRootNodeId: focusedRootNodeIds.includes(display.activeFocusedRootNodeId)
         ? display.activeFocusedRootNodeId
         : focusedRootNodeIds[0] || null,
@@ -175,8 +189,8 @@ export function getLayoutGoldenState(value) {
       fanoutDepth: nonNegativeInteger(display.fanoutDepth),
       useFanoutHubs: optionalBoolean(display.useFanoutHubs),
       collapseLargeGroups: optionalBoolean(display.collapseLargeGroups),
-      expandedGroupIds: Array.isArray(display.expandedGroupIds)
-        ? new Set(display.expandedGroupIds.filter((id) => typeof id === "string"))
+      expandedGroupIds: Array.isArray(groups) || groups instanceof Set
+        ? new Set([...groups].filter((id) => typeof id === "string"))
         : null
     }
   };
@@ -197,12 +211,7 @@ function normalizeRootIds(value, legacyRootNodeId = null) {
 }
 
 function normalizeFocusedRootRefs(value) {
-  return (Array.isArray(value) ? value : [])
-    .filter((ref) => isObjectRef(ref))
-    .map((ref) => ({
-      ...ref,
-      ...(Array.isArray(ref.occurrencePath) ? { occurrencePath: [...ref.occurrencePath] } : {})
-    }));
+  return (Array.isArray(value) ? value : []).filter(isObjectRef).map(createObjectRef);
 }
 
 export function compareLayoutGraphs(baseGraph, adjustedGraph) {
@@ -328,20 +337,23 @@ function normalizeViewMode(value) {
   return ["whole", "focused", "search-first", "hierarchy-overview", "fanin", "fanout"].includes(value) ? value : null;
 }
 
-function cloneJsonRecord(value) {
+// Copy only the fields the workspace can apply. A diagnostics archive may
+// include arbitrary application data even beneath an otherwise valid table.
+function copyTable(value, copy) {
   if (!isRecord(value)) return {};
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneJsonValue(item)]));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]));
 }
 
-function cloneJsonValue(value) {
-  if (Array.isArray(value)) return value.map(cloneJsonValue);
-  if (isRecord(value)) return cloneJsonRecord(value);
-  return value;
+function cloneBadgeChoices(value) {
+  const valid = choice => typeof choice?.pin === "string" && typeof choice.metric === "string";
+  const copy = ({ pin, metric }) => ({ pin, metric });
+  if (Array.isArray(value)) return value.filter(valid).map(copy);
+  return valid(value) ? copy(value) : [];
 }
 
-function cloneStringRecord(value) {
+function cloneStringRecord(value, fields) {
   if (!isRecord(value)) return {};
   return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
+    Object.entries(value).filter(([key, item]) => (!fields || fields.includes(key)) && typeof item === "string")
   );
 }

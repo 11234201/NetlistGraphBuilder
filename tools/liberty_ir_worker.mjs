@@ -4,8 +4,7 @@ import { createLibertyLibraryService } from "../src/domains/netlist/liberty_impo
 import { runCooperativeTask } from "../src/application/cooperative_task.js";
 import { encodeFileIrFrames } from "../src/foundation/file_ir_frames.js";
 import { serializeWorkerError } from "../src/foundation/worker_error.js";
-import { parseVerilog } from "../src/parser/verilogParser.js";
-import { createSourceIdentity } from "../src/persistence/source_identity.js";
+import { parseTextInput } from "../native/file_ir/parse_text.js";
 
 // The broker retains the authorised file descriptor. Only this worker sees
 // the byte stream. At most one read and one result frame can be outstanding.
@@ -21,17 +20,14 @@ async function* open() {
   }
 }
 
-async function parseNetlist() {
-  if (compressed || size > 16 * 1024 ** 2) throw Object.assign(new Error("Invalid netlist size"), {code:"FILE_LIMIT"});
+async function parseText() {
+  if (compressed || size > 16 * 1024 ** 2) throw Object.assign(new Error("Invalid text input size"), {code:"FILE_LIMIT"});
   const decoder = new TextDecoder();
   let text = "";
   for await (const chunk of open()) text += decoder.decode(chunk, { stream: true });
   text += decoder.decode();
   parentPort.postMessage({ progress: { phase: "parse" } });
-  const parsed = parseVerilog(text);
-  if (!parsed.modules.length)
-    throw Object.assign(new Error("No module declarations found"), { code: "netlist.empty" });
-  return { name, size: text.length, parsed, identity: createSourceIdentity(name, text) };
+  return parseTextInput(kind, text, name, workerData.target);
 }
 
 async function parseLibrary() {
@@ -50,7 +46,7 @@ async function parseLibrary() {
 }
 
 try {
-  const model = kind === "netlist" ? await parseNetlist() : await parseLibrary();
+  const model = kind === "liberty" ? await parseLibrary() : await parseText();
   for (const frame of encodeFileIrFrames(model, { id, kind })) {
     parentPort.postMessage({ frame });
     if (!frame.done) {

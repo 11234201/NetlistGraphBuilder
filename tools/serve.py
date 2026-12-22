@@ -19,10 +19,11 @@ from urllib.parse import unquote, urlsplit
 from terminal_log import TerminalLog
 from workbench_client import cli, terminal
 from workbench_display import format_prompt_startup
-from workbench_protocol import CommandError, Grammar
+from workbench_protocol import CommandError, Grammar, error_info
 from workbench_server_files import WorkbenchFiles, canonical, inside, opened_path
 from workbench_service import WorkbenchService
 from liberty_ir_job import resolve_runtime
+from workbench_startup_ir import STARTUP_OPS, StartupSnapshot
 from workbench_transport import BrowserServer, ControlEndpoint, control_call, handle_post
 from http_responses import RESPONSES
 from provider_proxy import ProviderProxy, ProviderProxyError, parse_provider_endpoint, read_provider_token
@@ -377,6 +378,15 @@ def validate_cell_config(text):
             raise ValueError("Invalid --cell-config pin direction for {}".format(cell_type))
 
 
+def startup_target(args):
+    target = {}
+    for key in ["module", "focus", "fanin_depth", "fanout_depth"]:
+        value = getattr(args, key)
+        if value is not None:
+            target[{"fanin_depth": "faninDepth", "fanout_depth": "fanoutDepth"}.get(key, key)] = value
+    return target
+
+
 def create_manifest(args):
     inputs = {}
     if args.cell_config:
@@ -386,12 +396,7 @@ def create_manifest(args):
         inputs["netlist"] = read_input(args.netlist, "--netlist")
     if args.timing:
         inputs["timing"] = read_input(args.timing, "--timing")
-    target = {}
-    for key in ["module", "focus", "fanin_depth", "fanout_depth"]:
-        value = getattr(args, key)
-        if value is not None:
-            target[{"fanin_depth": "faninDepth", "fanout_depth": "fanoutDepth"}.get(key, key)] = value
-    return {"version": 1, "inputs": inputs, "target": target}
+    return {"version": 1, "inputs": inputs, "target": startup_target(args)}
 
 
 def main(argv=None):
@@ -415,11 +420,25 @@ def main(argv=None):
             return 1 if status == "running" else 0
         liberty_runtime = None
         if os.environ.get("NGB_EXPERIMENTAL_LIBERTY_IR") == "1":
-            if args.netlist or args.timing or args.cell_config:
-                raise ValueError("Startup files are unavailable on the experimental Liberty IR server")
             liberty_runtime = resolve_runtime(ROOT, WINDOWS_PACKAGE)
         provider_token = read_provider_token(token_fd=args.provider_token_fd) if args.provider else None
-        manifest = create_manifest(args)
+        startup = None
+        if liberty_runtime and (args.netlist or args.timing or args.cell_config):
+            # Validate before replacing an existing session or publishing ready.
+            paths = dict(netlist=args.netlist, timing=args.timing, cellConfig=args.cell_config)
+            try:
+                with tempfile.TemporaryDirectory(prefix="ngb-preflight-") as scratch:
+                    files = WorkbenchFiles(args.roots, args.state_file or os.path.join(scratch, "state.json"), scratch, LOG)
+                    startup = StartupSnapshot(files, paths, startup_target(args), liberty_runtime,
+                                              grammar.catalogue["inputTransfer"])
+            except Exception as error:
+                info = error_info(error)
+                LOG.write("error", "startup.failed", "Could not prepare startup inputs", error=error,
+                          operation="startup.parse", code=info["code"], inputDiagnostic=info.get("inputDiagnostic"))
+                return 2
+            manifest = dict(version=2, inputs=startup.inputs, target=startup.target)
+        else:
+            manifest = create_manifest(args)
         parent_pid = os.getppid()
         caller_pid = parent_pid
         if args.parent_death and os.name == "nt" and not WINDOWS_PACKAGE and os.environ.get("NGB_LAUNCHER_CMD") == "1":
@@ -453,7 +472,8 @@ def main(argv=None):
     except (ValueError, ProviderProxyError) as error:
         LOG.write("error", "startup.failed", str(error), error=error)
         return 2
-    PreviewHandler.startup_json = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"))
+    PreviewHandler.startup_json = json.dumps({"version": 2} if startup else manifest,
+                                             ensure_ascii=False, separators=(",", ":"))
     LOG.write("info", "server.starting", "Starting Netlist Graph Builder preview server")
     try:
         attempts = 20 if WINDOWS_PACKAGE and not args.explicit_port else 1
@@ -492,6 +512,10 @@ def main(argv=None):
         service = WorkbenchService(grammar,server.files,LOG,liberty_runtime)
         server.provider = ProviderProxy(args.provider, provider_token, service.pair, LOG)
         def dispatch(body, admin):
+            if not admin and body.get("op") in STARTUP_OPS:
+                if not startup:
+                    raise CommandError("UNAVAILABLE", "Startup data is unavailable")
+                return startup.handle(body)
             if admin and isinstance(body,dict) and body.get("version") == 1:
                 if body.get("op") == "identity":
                     return {key:state[key] for key in ("version","pid","owner","stateFile")}
@@ -505,7 +529,9 @@ def main(argv=None):
         state["control"] = endpoint.path
         write_state(state)
         ready["stateFile"] = state["stateFile"]
-        ready["pairUrl"] = url + "#ngb=" + service.pair
+        if startup:
+            ready["url"] = url + "#startupIr=" + startup.secret
+        ready["pairUrl"] = ready["url"] + ("&" if startup else "#") + "ngb=" + service.pair
     except Exception as error:
         LOG.write("error","session.write_failed","Could not initialize workbench session",error=error)
         server.server_close()
@@ -547,6 +573,8 @@ def main(argv=None):
         while RUNNING and not stop_event.is_set():
             server.handle_request()
             service.expire_inactive()
+            if startup:
+                startup.expire()
             if args.parent_death and (os.getppid() != parent_pid or not process_exists(parent_pid) or
                                       caller_pid == 0 or not process_exists(caller_pid)):
                 RUNNING = False

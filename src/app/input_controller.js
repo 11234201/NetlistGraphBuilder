@@ -45,16 +45,16 @@ export function createInputController({ state, elements, services, activity, rea
         elements.fanoutDepthInput.value = String(state.fanoutDepth);
       },
       loadCellConfig(input) {
-        state.cellConfig = parseCellConfig(input.text);
+        state.cellConfig = input.preparedAttachment ?? parseCellConfig(input.text);
         emitImportLog("info", "launcher", `Applied Cell Config ${input.name}`, {
           definitionCount: Object.keys(state.cellConfig.cells).length
         });
       },
       loadNetlist(input, target) {
-        return loadDesign(input.text, input.name, { moduleName: target.module }, { signal });
+        return loadDesign(input.text, input.name, { moduleName: target.module }, { signal, preparedNetlist: input.preparedNetlist });
       },
       loadTiming(input) {
-        return loadTimingText(input.text, input.name, { signal });
+        return loadTimingText(input.text, input.name, { signal, preparedAttachment: input.preparedAttachment });
       },
       ensureDesign() {
         if (state.currentModule) return undefined;

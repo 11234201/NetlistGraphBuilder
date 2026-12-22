@@ -70,6 +70,17 @@ inline bool NetlistInput(const WorkbenchCommand &command, const std::string &lab
     if (design && command.m_options.contains("text") && !command.m_options.contains("name")) return true;
     return (design || name == "files import") && (InputSuffix(label, ".v") || InputSuffix(label, ".sv"));
 }
+inline std::string AttachmentInputKind(const std::string &command, const std::string &label) {
+    if (command == "timing open" || command == "timing add") return "timing";
+    if (command == "golden load") return "golden";
+    if (command == "cell-config import") return "cell-config";
+    if (command == "files import") {
+        if (InputSuffix(label, ".json")) return "attachment-json";
+        for (const auto *suffix : {".timing", ".rpt", ".log", ".sta"})
+            if (InputSuffix(label, suffix)) return "timing";
+    }
+    return {};
+}
 inline Json PublicArguments(const WorkbenchCommand &command, bool hideFiles) {
     if (!hideFiles) return command.m_args;
     // Compare retains its leading A/B selector. File paths stay in the host.
@@ -171,7 +182,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     struct Job;
     struct Page {
         std::string m_id, m_name, m_resume, m_connection;
-        bool m_online = false, m_libertyIr = false, m_netlistIr = false;
+        bool m_online = false, m_libertyIr = false, m_netlistIr = false, m_attachmentIr = false;
         long long m_seen = 0;
         Json m_context = Json::object();
         std::deque<std::string> m_handleOrder;
@@ -604,8 +615,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                                name.find('\0') != std::string::npos))
                 throw WorkbenchError("INVALID_ARGUMENT", "Invalid input name");
             const bool library = StreamedFileCommand(c.m_name, label);
-            const bool netlist = libertyIr_ && !library;
-            if (netlist && (!pages_.at(job.m_page).m_netlistIr || !NetlistInput(c, label)))
+            const bool netlist = libertyIr_ && pages_.at(job.m_page).m_netlistIr && NetlistInput(c, label);
+            const auto attachment = libertyIr_ && pages_.at(job.m_page).m_attachmentIr ?
+                AttachmentInputKind(c.m_name, label) : std::string{};
+            if (libertyIr_ && !library && !netlist && attachment.empty())
                 throw WorkbenchError("UNAVAILABLE", "Unsupported command, input kind or page capability");
             Json file;
             try {
@@ -615,14 +628,14 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     std::shared_ptr<WorkbenchInput> source;
                     lock.unlock();
                     try {
-                        if (library || netlist) {
+                        if (library || libertyIr_) {
                             const auto &policy = CommandCatalogue().at("inputTransfer");
                             const auto chunk = policy.at("chunkBytes").get<size_t>();
                             if (c.m_options.contains("text"))
                                 source = std::make_shared<WorkbenchInput>(label, Field(c.m_options, "text"), chunk);
                             else {
                                 try {
-                                    const auto maximum = netlist ? ordinaryInputBytes : policy.at("maxBytes").get<uint64_t>();
+                                    const auto maximum = library ? policy.at("maxBytes").get<uint64_t>() : ordinaryInputBytes;
                                     source = files_.OpenInput(cwd / name, browser, maximum, chunk);
                                 } catch (const fs::filesystem_error &error) {
                                     if (!libertyIr_) throw;
@@ -640,12 +653,12 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     lock.lock();
                     if (job.m_finished) return Json::array();
                     if (source) {
-                        if (netlist) size += source->Size();
+                        if (!library) size += source->Size();
                         const auto inputId = WorkbenchToken();
                         Json descriptor = {{"id", inputId}, {"size", source->Size()}};
 #ifdef NGB_FILE_IR
                         if (libertyIr_) {
-                            const auto kind = netlist ? "netlist" : "liberty";
+                            const auto kind = library ? "liberty" : netlist ? "netlist" : attachment;
                             const bool compressed = library && !c.m_options.contains("text") && InputSuffix(label, ".gz");
                             descriptor.update(Json{{"kind",kind}, {"version",1}, {"compressed",compressed}});
                             if (netlist) {
@@ -1233,6 +1246,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             const bool acceptsFileIr = b.contains("libertyIr") && b.at("libertyIr") == 1;
             p.m_libertyIr = libertyIr_ && acceptsFileIr;
             p.m_netlistIr = p.m_libertyIr && b.contains("netlistIr") && b.at("netlistIr") == 1;
+            p.m_attachmentIr = p.m_libertyIr && b.contains("attachmentIr") && b.at("attachmentIr") == 1;
             p.m_context = Json::object();
             p.m_connection = WorkbenchToken();
             p.m_seen = now_();

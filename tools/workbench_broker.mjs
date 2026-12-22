@@ -83,7 +83,7 @@ export function errorInfo(error) {
     ...(error.files && {files: error.files})
   };
 }
-export function createBroker({files, log, libertyIr = false}) {
+export function createBroker({files, log, libertyIr = false, startupIr}) {
   const attachLibrary = libertyIr && createLibertyIrPool();
   const restore = createInputRestore(files, attachLibrary, catalogue.inputTransfer, recordInputFailure);
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
@@ -299,8 +299,11 @@ export function createBroker({files, log, libertyIr = false}) {
   }
   async function prepareInputs({name, args, opts}, page, cwd, job) {
     const design = ["design open", "design add", "compare design"].includes(name);
+    const explicit = job.page.attachmentIr && ({
+      "timing open":"timing", "timing add":"timing", "golden load":"golden", "cell-config import":"cell-config"
+    })[name];
     if (libertyIr && (!job.page.libertyIr || !(name === "liberty load" || name === "files import" ||
-        design && job.page.netlistIr)))
+        design && job.page.netlistIr || explicit)))
       throw failure("UNAVAILABLE", "Unsupported file command or incompatible page");
     const inputs = [];
     const candidates = [];
@@ -317,11 +320,13 @@ export function createBroker({files, log, libertyIr = false}) {
         let file;
         const netlist = libertyIr && job.page.netlistIr && (design || name === "files import") &&
           (/\.(?:sv|v)$/i.test(fileName) || design && opts.text !== undefined && !opts.name);
-        if (libertyIr && !netlist && (design || name === "files import" && !/\.lib(?:\.gz)?$/i.test(fileName)))
+        const attachment = explicit || (name === "files import" && job.page.attachmentIr &&
+          (/\.json$/i.test(fileName) ? "attachment-json" : /\.(?:rpt|log|timing|sta)$/i.test(fileName) && "timing"));
+        if (libertyIr && !netlist && !attachment && (design || name === "files import" && !/\.lib(?:\.gz)?$/i.test(fileName)))
           throw failure("UNAVAILABLE", "Unsupported file type or incompatible page");
         if (libertyIr || opts.text === undefined && (name === "liberty load" || name === "files import" && /\.lib(?:\.gz)?$/i.test(fileName))) {
           const source = opts.text === undefined
-            ? await files.openSource(path,Boolean(page),netlist ? netlistLimits(catalogue.inputTransfer) : catalogue.inputTransfer)
+            ? await files.openSource(path,Boolean(page),netlist || attachment ? netlistLimits(catalogue.inputTransfer) : catalogue.inputTransfer)
             : inlineLibrary(fileName, opts.text);
           if (job.finished || !job.page.online || job.connection !== job.page.connection) {
             await source.close().catch(() => {});
@@ -330,12 +335,12 @@ export function createBroker({files, log, libertyIr = false}) {
           const inputId = randomUUID();
           job.sources ??= new Map();
           if (libertyIr) {
-            const compressed = !netlist && opts.text === undefined && /\.gz$/i.test(source.name);
-            const kind = netlist ? "netlist" : "liberty";
+            const compressed = !netlist && !attachment && opts.text === undefined && /\.gz$/i.test(source.name);
+            const kind = netlist ? "netlist" : attachment || "liberty";
             job.sources.set(inputId,attachLibrary(source,inputId,compressed,kind));
             file = {name:source.name,source:{id:inputId,size:source.size,compressed,kind,version:1}};
+            if (netlist || attachment) bytes += source.size;
             if (netlist) {
-              bytes += source.size;
               const ref = file.source.serverRef = randomUUID();
               if (source.fileIdentity) candidates.push([ref, {name:source.name, path, connection:job.connection,
                 ...source.fileIdentity()}]);
@@ -602,6 +607,10 @@ export function createBroker({files, log, libertyIr = false}) {
       }
       throw failure("INVALID_ARGUMENT", "Unknown control operation");
     }
+    if (["startup-open","startup-ir","startup-close"].includes(b.op)) {
+      if (!startupIr) throw failure("UNAVAILABLE", "Startup data is unavailable");
+      return startupIr.read(b);
+    }
     if (b.op === "join") {
       if (b.token !== pair)
         throw failure("ACCESS_DENIED", "Pair this browser");
@@ -617,7 +626,8 @@ export function createBroker({files, log, libertyIr = false}) {
           p,
           {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map(),
            libertyIr: libertyIr && b.libertyIr === 1,
-           netlistIr: libertyIr && b.libertyIr === 1 && b.netlistIr === 1});
+           netlistIr: libertyIr && b.libertyIr === 1 && b.netlistIr === 1,
+           attachmentIr: libertyIr && b.libertyIr === 1 && b.attachmentIr === 1});
       if (pendingIntent) {
         Object.assign(pendingIntent, {page:p, connection:p.connection, scope:p.context});
         pendingIntent = null;

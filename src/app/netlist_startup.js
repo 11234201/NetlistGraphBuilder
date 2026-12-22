@@ -75,6 +75,10 @@ export async function initializeNetlist(session, { request, loadDesign, createSt
     writeProcessLogSafely(logProcess, "error", "launcher", `Startup failed: ${errorMessage(error)}`, {
       operation: "startup.apply", code: "startup.failed", error
     }, { onlyIfUnreported: true });
+    if (readErrorField(error, "code") === "ACCESS_DENIED") {
+      setStatus("Startup files unavailable. Reopen the launch link or reselect the files.");
+      return;
+    }
     if (!hasModule() && !openingSample && !session) {
       try { await openSample(); }
       catch (fallbackError) {

@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
 import { writeLargeLiberty } from "./liberty_stream_fixture.mjs";
 import { verifyNetlistPages } from "./netlist_ir_pages.mjs";
+import { prepareAttachmentFiles, verifyAttachmentPages } from "./attachment_ir_pages.mjs";
 
 // NGB_ADAPTERS=node,python,elf node tests/e2e/workbench_page_isolation.mjs
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -19,7 +20,8 @@ const launchers = {
   elf: [resolve(process.env.NGB_NATIVE_BINARY || join(project, "build/native/ngb"))],
   windows: [process.env.NGB_WINDOWS_EXE]
 };
-const experimental = process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1";
+const attachments = process.env.NGB_TEST_ATTACHMENT_IR === "1";
+const experimental = attachments || process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1";
 const adapters = (process.env.NGB_ADAPTERS || (experimental ? "node" : "node,python")).split(",").map(value => value.trim());
 if (experimental) assert.ok(adapters.every(name => ["node", "python", "windows", "elf"].includes(name)),
   "Experimental Liberty IR requires a supported host with the parser enabled");
@@ -30,7 +32,7 @@ await mkdir(output, { recursive: true });
 const dir = await mkdtemp(join(output, "page_isolation_"));
 const shared = join(dir, "shared.lib");
 const malformed = join(dir, "invalid.lib");
-const large = await writeLargeLiberty(shared, 65 * 1024 ** 2);
+const large = attachments ? undefined : await writeLargeLiberty(shared, 65 * 1024 ** 2);
 await writeFile(malformed, 'library(t){cell(C){pin(Y){direction:output\nfunction:"A";}}}');
 
 // Identical basenames make page- or path-insensitive result reuse observable.
@@ -350,8 +352,15 @@ async function verify(adapter) {
   const [exe, ...prefix] = launchers[adapter];
   const state = join(dir, adapter + ".state");
   const options = { cwd: project, windowsHide: true, env: { ...process.env, NGB_LOG_DIR: join(dir, adapter + "-logs") } };
+  if (attachments) options.env.NGB_EXPERIMENTAL_LIBERTY_IR = "1";
+  async function put(name, text) {
+    const file = join(dir, name);
+    await writeFile(file, text);
+    return file;
+  }
+  const files = attachments && await prepareAttachmentFiles(put);
   const server = spawn(exe, [...prefix, "start", "--no-open", "--port", "0", "--no-interactive",
-    "--state-file", state, "--browse-root", dir], options);
+    "--state-file", state, "--browse-root", dir, ...(files?.args || [])], options);
   const lines = createInterface({ input: server.stdout });
   server.stderr.on("data", data => process.stderr.write(data));
   const report = { adapter, large, checks: [], pageErrors: [] };
@@ -379,15 +388,13 @@ async function verify(adapter) {
       executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     context.setDefaultTimeout(20000);
-    if (process.env.NGB_TEST_NETLIST_IR === "1") {
+    const command = ({id}, ...args) => cli("--page", id, ...args);
+    if (attachments) {
+      await verifyAttachmentPages({context, url:ready.url, pairUrl:ready.pairUrl, report, command, files});
+      report.checks.push("Startup authorization, refresh, isolated attachments and partial import over IR");
+    } else if (process.env.NGB_TEST_NETLIST_IR === "1") {
       assert.ok(experimental);
-      await verifyNetlistPages({context,url:ready.pairUrl, report,
-        command:({id},...args) => cli("--page",id,...args),
-        async put(name, text) {
-          const file = join(dir, name);
-          await writeFile(file,text);
-          return file;
-        }});
+      await verifyNetlistPages({context, url:ready.pairUrl, report, command, put});
       report.checks.push("Server netlists, Compare, mixed recovery and changed-file refusal across two pages");
     } else {
       await exerciseLocal(context, ready.url, cli, report);
@@ -402,6 +409,10 @@ async function verify(adapter) {
   } catch (error) { failure = error; }
   try { await closeBrowserTestResources({ browser, server }); }
   catch (error) { failure = failure ? new AggregateError([failure, error], "Test and cleanup failed") : error; }
+  if (attachments && failure) {
+    const location = failure.stack?.match(/(?:attachment_ir_pages|workbench_page_isolation)\.mjs:\d+:\d+/)?.[0];
+    failure = new Error([report.phase, failure.name, location].filter(Boolean).join(" "));
+  }
   report.failure = failure?.message || null;
   await writeFile(join(dir, adapter + ".json"), JSON.stringify(report, null, 2) + "\n");
   if (failure) throw failure;

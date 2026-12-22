@@ -37,7 +37,9 @@ export function createTimingInput({ state, services, compareSideActions, activit
     const shared = state.timing?.builtInSample ? null : state.timing;
     const existingTiming = append && (side ? state.compare.sideTiming?.[compareSide] : shared);
     writeTimingLog(services.logProcess, "info", `Parsing timing ${label}`, { ...context, code: "timing.parse-started" });
-    return parseInput(() => preparedAttachment ?? importTimingText(text, { name: label, signal, existingTiming, onProgress: task?.update }),
+    return parseInput(() => importTimingText(text, {
+      name: label, signal, existingTiming, preparedAttachment, onProgress: task?.update
+    }),
       ready, error => {
         if (error?.name === "AbortError" || signal?.aborted) throw error;
         writeTimingLog(services.logProcess, "error", `Timing parse failed: ${errorMessage(error)}`,

@@ -14,6 +14,8 @@ from workbench_protocol import CommandError, error_info
 FRAME_BYTES = 256 * 1024
 TOTAL_BYTES = 256 * 1024 * 1024
 FRAMES = 8192
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_BATCH_BYTES = 24 * 1024 * 1024
 MAX_WORKERS = 4
 POLL_SECONDS = 0.5
 IDLE_SECONDS = 45
@@ -108,9 +110,10 @@ def check(valid):
 
 
 class FileIrJob:
-    def __init__(self, pool, source, input_id, kind, compressed=False):
+    def __init__(self, pool, source, input_id, kind, compressed=False, target=None):
         self.pool, self.source, self.name = pool, source, source.name
         self.metadata = dict(version=1, kind=kind, id=input_id, size=source.size, compressed=compressed)
+        self.target = target
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.started = self.closed = self.waiting = False
@@ -200,7 +203,7 @@ class FileIrJob:
     def feed(self, pipe):
         try:
             with pipe:
-                pipe.write(json.dumps(dict(self.metadata, name=self.name)).encode("utf8") + b"\n")
+                pipe.write(self.header)
                 offset = 0
                 while not self.stop.is_set():
                     data = self.source.read_bytes(offset)
@@ -266,6 +269,12 @@ class FileIrJob:
         try:
             if self.stop.is_set():
                 return
+            header = dict(self.metadata, name=self.name)
+            if self.target is not None:
+                header["target"] = self.target
+            self.header = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf8") + b"\n"
+            if len(self.header) > 65535:
+                raise CommandError("FILE_LIMIT", "File parser header exceeds 65535 bytes")
             self.broken_pipe = False
             # Drain both pipes concurrently. Neither blocked I/O thread owns a
             # service lock or the cancellation path. Reap before final publish.

@@ -10,13 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 from workbench_protocol import CommandError, InterruptedWorkbenchPoll, completed, error_info, navigation, token
 from workbench_events import WorkbenchEvents
-from liberty_ir_job import IDLE_SECONDS, InlineInput, FileIrJob, FileIrPool, input_error
+from liberty_ir_job import IDLE_SECONDS, MAX_FILE_BYTES, MAX_BATCH_BYTES, InlineInput, FileIrJob, FileIrPool, input_error
 
 
-MAX_NETLIST_BYTES = 16 * 1024 * 1024
-MAX_BATCH_BYTES = 24 * 1024 * 1024
 MAX_FILE_REFERENCES = 256
 NETLIST_COMMANDS = ("design open", "design add", "compare design")
+ATTACHMENT_COMMANDS = {"timing open": "timing", "timing add": "timing", "golden load": "golden",
+                       "cell-config import": "cell-config"}
 
 
 class Page:
@@ -27,6 +27,7 @@ class Page:
         self.connection = None
         self.liberty_ir = False
         self.netlist_ir = False
+        self.attachment_ir = False
         self.references = OrderedDict()
         self.restore = None
         self.seen = 0
@@ -496,17 +497,26 @@ class WorkbenchService:
             if page.netlist_ir and (name in NETLIST_COMMANDS or name == "files import") and (
                     implicit or re.search(r"\.s?v$", path, re.I)):
                 return "netlist"
+            if page.attachment_ir:
+                if name in ATTACHMENT_COMMANDS:
+                    return ATTACHMENT_COMMANDS[name]
+                if name == "files import":
+                    if path.lower().endswith((".timing", ".rpt", ".log", ".sta")):
+                        return "timing"
+                    if path.lower().endswith(".json"):
+                        return "attachment-json"
             raise CommandError("UNAVAILABLE", "This page or file type does not support server IR")
         return None
 
     def input_limits(self, kind):
         limits = self.grammar.catalogue["inputTransfer"]
-        return dict(limits, maxBytes=MAX_NETLIST_BYTES) if kind == "netlist" else limits
+        return limits if kind == "liberty" else dict(limits, maxBytes=MAX_FILE_BYTES)
 
     def inputs(self, job, row, name, args, opts, cwd, browser):
-        if self.ir_pool and (not job.page.liberty_ir or
-                             name not in ("liberty load", "files import") and
-                             not (job.page.netlist_ir and name in NETLIST_COMMANDS)):
+        if self.ir_pool and not (job.page.liberty_ir and (
+                name in ("liberty load", "files import") or
+                job.page.netlist_ir and name in NETLIST_COMMANDS or
+                job.page.attachment_ir and name in ATTACHMENT_COMMANDS)):
             raise CommandError("UNAVAILABLE", "This development server requires a compatible page")
         inputs, size = [], 0
         paths = args[row["inputStart"]:]
@@ -532,6 +542,7 @@ class WorkbenchService:
                         descriptor = dict(source_file.metadata)
                         if kind == "netlist":
                             descriptor["serverRef"] = token()
+                        if kind != "liberty":
                             size += descriptor["size"]
                     else:
                         descriptor = {"id":input_id,"size":source_file.size,
@@ -654,6 +665,7 @@ class WorkbenchService:
                 p.event_versions.clear()
                 p.liberty_ir = bool(self.ir_pool and type(b.get("libertyIr")) is int and b["libertyIr"] == 1)
                 p.netlist_ir = p.liberty_ir and type(b.get("netlistIr")) is int and b["netlistIr"] == 1
+                p.attachment_ir = p.liberty_ir and type(b.get("attachmentIr")) is int and b["attachmentIr"] == 1
                 p.connection = token()
                 p.seen = time.monotonic()
                 if self.pending_intent:

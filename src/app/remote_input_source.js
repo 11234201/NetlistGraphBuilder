@@ -1,5 +1,6 @@
 import { readNetlistResult } from "../domains/netlist/remote_netlist.js";
 import { runCooperativeTask } from "../application/cooperative_task.js";
+import { isAttachmentDescriptor } from "./remote_attachment_input.js";
 
 const commandFailure = (code, message, details = {}) => Object.assign(new Error(message), { code, ...details });
 
@@ -14,7 +15,7 @@ export function checkInputFiles(protocol, files) {
   for (const file of files) {
     if (!file || typeof file.name !== "string" || !file.name ||
         Object.keys(file).some(key => key !== "name" && key !== (file.error ? "error" : "source")) ||
-        (!file.error && !isLibraryDescriptor(file.source) && !isNetlistDescriptor(file.source)))
+        (!file.error && !isLibraryDescriptor(file.source) && !isNetlistDescriptor(file.source) && !isAttachmentDescriptor(file.source)))
       throw commandFailure("INVALID_INPUT_SOURCE", "Expected an authorized file IR descriptor");
   }
 }

@@ -37,7 +37,7 @@ const progressIntervalMs = 500;
 const maxWorkers = 4;
 export function createLibertyIrPool({ idleMs = 45_000 } = {}) {
   const active = new Set();
-  return function attach(input, id, compressed, kind = "liberty") {
+  return function attach(input, id, compressed, kind = "liberty", target) {
     let worker, closed = false, next = 0, previous, ready, problem, wake, lease;
     let reading = false, released = false;
     let progress = { phase: "read", bytes: 0 };
@@ -71,7 +71,7 @@ export function createLibertyIrPool({ idleMs = 45_000 } = {}) {
     function start() {
       if (active.size >= maxWorkers) throw failure("QUEUE_FULL", "All library parsers are busy");
       const running = new Worker(new URL("./liberty_ir_worker.mjs", import.meta.url), {
-        workerData: { id, name: input.name, size: input.size, compressed, kind },
+        workerData: { id, name: input.name, size: input.size, compressed, kind, target },
         resourceLimits: { maxOldGenerationSizeMb: 1024 }
       });
       worker = running;

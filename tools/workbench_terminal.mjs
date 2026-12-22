@@ -13,7 +13,7 @@ import {createWorkbenchFiles, failure} from "./workbench_files.mjs";
 import {httpResponses} from "./http_responses.mjs";
 
 const wait = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
-export async function remoteHost(options, log, onStop) {
+export async function remoteHost(options, log, onStop, startupIr) {
   if (typeof onStop !== "function") throw new TypeError("A workbench shutdown callback is required");
   const dir = await mkdtemp(join(tmpdir(), "ngb-session-"));
   const socket = process.platform === "win32" ? "\\\\.\\pipe\\ngb-" + randomUUID() : join(dir, "control");
@@ -22,7 +22,7 @@ export async function remoteHost(options, log, onStop) {
   try {
     guard = privatePathGuard(state, dir, log);
     broker = createBroker({files: await createWorkbenchFiles(options.browseRoots || [], guard), log,
-      libertyIr: process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1"});
+      libertyIr: process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1", startupIr});
     control = await createControlServer(dir, (req, res) => void route(req, res, true));
     control.on("tlsClientError", error => log.error("workbench.access_denied", error,
       {operation:"control.connect", code:"ACCESS_DENIED"}));

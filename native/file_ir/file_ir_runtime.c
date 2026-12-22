@@ -172,7 +172,7 @@ static JSValue read_input(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 }
 
 static int run_parser(JSContext *ctx, struct input *in) {
-    char header[4096];
+    char header[65536];
     if (!fgets(header, sizeof(header), stdin) || !strchr(header, '\n')) return 2;
     JS_SetContextOpaque(ctx, in);
     JSValue global = JS_GetGlobalObject(ctx);

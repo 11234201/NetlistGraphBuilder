@@ -24,12 +24,12 @@ assert.equal(licenses.status, 0);
 assert.match(licenses.stdout, /QUICKJS-NG-LICENSE/);
 assert.match(licenses.stdout, /ZLIB-LICENSE/);
 const id = "test";
-function header(kind, name, size, compressed) {
-  return Buffer.from(JSON.stringify({ version: 1, id, kind, name, size, compressed }) + "\n");
+function header(kind, name, size, compressed, target) {
+  return Buffer.from(JSON.stringify({ version: 1, id, kind, name, size, compressed, target }) + "\n");
 }
 function check({ kind, name, text }, { data = Buffer.from(text), size = data.length,
-  compressed = false, failure = false } = {}) {
-  const input = Buffer.concat([header(kind, name, size, compressed), data]);
+  compressed = false, failure = false, target } = {}) {
+  const input = Buffer.concat([header(kind, name, size, compressed, target), data]);
   const result = spawnSync(binary, [], { ...options, input });
   assert.ifError(result.error);
   assert.equal(result.status, failure ? 1 : 0, result.stderr + result.stdout.slice(-600));
@@ -64,6 +64,19 @@ for (const sample of samples) {
   console.log("PASS", sample.kind, sample.name);
 }
 
+for (const sample of samples.filter(s => s.name.endsWith(".json") && s.kind !== "cell-config")) {
+  const result = check({...sample, kind:"attachment-json"});
+  assert.equal(result.kind, sample.kind);
+  assertEquivalentInput(result.model, await parseBrowserInput(sample));
+  assert.ok(!JSON.stringify(result).includes("discard-me"));
+}
+const badConfig = check({kind:"cell-config", name:"bad.json", text:"PRIVATE_CONFIG_SOURCE"}, {failure:true});
+assert.ok(!JSON.stringify(badConfig).includes("PRIVATE_CONFIG_SOURCE"));
+assert.ok(badConfig.line && badConfig.column);
+const design = samples.find(s => s.kind === "netlist");
+assert.equal(check(design, {target:{module:"missing"}, failure:true}).code, "startup.module-not-found");
+assert.equal(check(design, {target:{module:"top",focus:"missing"}, failure:true}).code, "startup.focus-not-found");
+assertEquivalentInput(check(design, {target:{module:"top"}}), await parseBrowserInput(design));
 const library = samples.find(s => s.kind === "liberty");
 // Source parsing must precede workspace-specific name disambiguation.
 const duplicate = { kind: "netlist", name: "same.v", text: "module foo(); endmodule module foo(); endmodule" };

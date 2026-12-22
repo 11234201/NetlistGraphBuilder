@@ -155,7 +155,15 @@ export function indexNetlistDocument(document, options = {}) {
 }
 
 export function importTimingText(text, options = {}) {
-  return parse({ kind: "timing", text, name: options.name, existingTiming: options.existingTiming }, options);
+  // A prepared file is a single dataset, never the result of an append.
+  // Reuse it directly for open, and let the Worker handle large merges.
+  const { preparedAttachment, existingTiming } = options;
+  if (preparedAttachment && !existingTiming) {
+    if (options.signal?.aborted) throw workerAbortError();
+    return preparedAttachment;
+  }
+  const input = preparedAttachment ? { preparedAttachment } : { text, name: options.name };
+  return parse({ kind: "timing", ...input, existingTiming }, options);
 }
 
 export function parseGoldenInput(text, options = {}) {

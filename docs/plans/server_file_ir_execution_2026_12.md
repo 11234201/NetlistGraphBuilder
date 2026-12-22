@@ -234,6 +234,8 @@ npm run test:ux -- session_selection compare_sample_import local_import_batch
 
 ## P3　附件、启动参数与重新授权
 
+在 P1 的开发环境中单独设置 `NGB_TEST_ATTACHMENT_IR=1`，同机用 `npm run test:page-isolation`，真实转发用 `npm run test:remote-liberty-ir`，详见 [P3 复查记录](../reports/server_file_ir_p3_2026_12.md)。专项结束后清除该变量以恢复通常的双页用例。
+
 ### 3.1 Timing
 
 拆开 [timing_import](../../src/domains/netlist/timing_import.js) 的单文件规范化与已有数据集合并。[时序控制器](../../src/app/timing_input_controller.js) 先取指定侧或共享的旧附件，再显式执行追加。避免 `preparedAttachment` 跳过合并。校验单位、路径、无作用域、特殊键、摘要、引用与原对象不变性。点名匹配、驱动端追溯和指标显示留在浏览器。

@@ -6,6 +6,7 @@
 #include "ProviderProxy.h"
 
 #ifdef NGB_FILE_IR
+#include "StartupIr.h"
 extern "C" int NgbRunFileIr(void);
 extern "C" void NgbPrintFileIrLicenses(void);
 #endif
@@ -80,6 +81,9 @@ struct StateRecord {
 
 struct ServerContext {
     std::string startupJson;
+#ifdef NGB_FILE_IR
+    std::unique_ptr<ngb::StartupIr> m_startupIr;
+#endif
     std::shared_ptr<ngb::WorkbenchBroker> workbench;
     std::shared_ptr<ngb::ProviderProxy> m_provider;
     std::atomic<int> m_activeClients{0};
@@ -248,6 +252,15 @@ bool readInput(const std::string& path, InputFile* result, std::string* error) {
     return true;
 }
 
+ngb::Json StartupTarget(const StartOptions &options) {
+    auto target = ngb::Json::object();
+    if (!options.module.empty()) target["module"] = options.module;
+    if (!options.focus.empty()) target["focus"] = options.focus;
+    if (options.faninDepth >= 0) target["faninDepth"] = options.faninDepth;
+    if (options.fanoutDepth >= 0) target["fanoutDepth"] = options.fanoutDepth;
+    return target;
+}
+
 std::string createStartupManifest(const StartOptions& options, bool* hasStartup, std::string* error) {
     InputFile netlist;
     InputFile timing;
@@ -287,29 +300,9 @@ std::string createStartupManifest(const StartOptions& options, bool* hasStartup,
         output << "\"timing\":{\"name\":\"" << jsonEscape(timing.name)
                << "\",\"text\":\"" << jsonEscape(timing.text) << "\"}";
     }
-    output << "},\"target\":{";
-    first = true;
-    if (!options.module.empty()) {
-        output << "\"module\":\"" << jsonEscape(options.module) << "\"";
-        first = false;
-    }
-    if (!options.focus.empty()) {
-        if (!first) output << ',';
-        output << "\"focus\":\"" << jsonEscape(options.focus) << "\"";
-        first = false;
-    }
-    if (options.faninDepth >= 0) {
-        if (!first) output << ',';
-        output << "\"faninDepth\":" << options.faninDepth;
-        first = false;
-    }
-    if (options.fanoutDepth >= 0) {
-        if (!first) output << ',';
-        output << "\"fanoutDepth\":" << options.fanoutDepth;
-    }
-    output << "}}";
-    *hasStartup = hasNetlist || hasTiming || hasCellConfig || !options.module.empty() ||
-        !options.focus.empty() || options.faninDepth >= 0 || options.fanoutDepth >= 0;
+    const auto target = StartupTarget(options);
+    output << "},\"target\":" << target.dump() << "}";
+    *hasStartup = hasNetlist || hasTiming || hasCellConfig || !target.empty();
     return output.str();
 }
 
@@ -757,7 +750,15 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
         try {
             if (method != "POST") throw ngb::WorkbenchError("ACCESS_DENIED","Invalid method");
             message = ngb::ReadWorkbenchRequest(descriptor,header,admin,shellCommand ? &context->workbench->m_pair : nullptr);
-            body = context->workbench->Handle(message,admin,shellCommand);
+#ifdef NGB_FILE_IR
+            if (!admin && !shellCommand && ngb::StartupIr::Handles(message)) {
+                if (!context->m_startupIr) throw ngb::WorkbenchError("UNAVAILABLE","Startup data is unavailable");
+                body = context->m_startupIr->Handle(message,ngb::WorkbenchNow());
+            } else
+#endif
+            {
+                body = context->workbench->Handle(message,admin,shellCommand);
+            }
         } catch (const std::exception& e) {
             body = ngb::WorkbenchFailure(e);
             interruptedPoll = dynamic_cast<const ngb::InterruptedWorkbenchPoll *>(&e) != nullptr;
@@ -765,7 +766,8 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
             const auto &error = body.at("error");
             const auto code = ngb::Field(error, "code");
             status = code == "ACCESS_DENIED" ? 403 : 400;
-            const bool files = op == "list" || op == "picker-files";
+            const bool files = op == "list" || op == "picker-files" ||
+                               op == "startup-open" || op == "startup-ir" || op == "startup-close";
             const bool events = op == "events-publish" || op == "events-status";
             const bool invalidMessage = code == "INVALID_ARGUMENT" && (op == "poll" || op == "grant" || op == "ack");
             if (code != "CANCELLED" && (shellCommand || op == "context-update" || invalidMessage ||
@@ -1018,21 +1020,16 @@ bool parseStartOptions(int argc, char** argv, int first, StartOptions* options, 
 
 int runStart(const StartOptions& options) {
     const char* experimental = std::getenv("NGB_EXPERIMENTAL_LIBERTY_IR");
-    if (experimental && std::strcmp(experimental, "1") == 0) {
-        const char* reason = nullptr;
-#ifdef NGB_FILE_IR
-        if (!options.netlistPath.empty() || !options.timingPath.empty() || !options.cellConfigPath.empty())
-            reason = "Startup files are unavailable on the experimental Liberty IR server";
-#else
-        reason = "This executable was built without NGB_FILE_IR";
-#endif
-        if (reason) {
-            ngb::TerminalLog::Instance().Write("error", "input.start-failed", reason,
-                ngb::Json{{"operation","input.start"},{"code","UNAVAILABLE"},
-                    {"error",{{"name","InputConfigurationError"},{"message",reason}}}}.dump());
-            return 2;
-        }
+    const bool fileIr = experimental && std::strcmp(experimental, "1") == 0;
+#ifndef NGB_FILE_IR
+    if (fileIr) {
+        const char* reason = "This executable was built without NGB_FILE_IR";
+        ngb::TerminalLog::Instance().Write("error", "input.start-failed", reason,
+            ngb::Json{{"operation","input.start"},{"code","UNAVAILABLE"},
+                {"error",{{"name","InputConfigurationError"},{"message",reason}}}}.dump());
+        return 2;
     }
+#endif
     const auto providerDetails = [](const ngb::ProviderProxyError &failure, const std::string &operation) {
         ngb::Json original = {{"name","ProviderProxyError"},{"code",failure.m_code},{"message",failure.what()}};
         if (failure.m_errorNumber) original["cause"] = {{"name","SystemError"},{"code",failure.m_errorNumber},
@@ -1059,10 +1056,39 @@ int runStart(const StartOptions& options) {
     }
     bool hasStartup = false;
     std::string error;
-    const std::string startupJson = createStartupManifest(options, &hasStartup, &error);
-    if (!error.empty()) {
-        std::cerr << error << std::endl;
-        return 2;
+    ngb::WorkbenchEndpoint endpoint;
+    const auto statePath = options.stateFile.empty() ? endpoint.Directory()+"/state.json" : options.stateFile;
+    const auto logs = ngb::fs::weakly_canonical(ngb::TerminalLog::Instance().Directory());
+    std::string startupJson;
+#ifdef NGB_FILE_IR
+    std::unique_ptr<ngb::StartupIr> startupIr;
+    if (fileIr && (!options.netlistPath.empty() || !options.timingPath.empty() || !options.cellConfigPath.empty())) {
+        // Validate all launch inputs before replacing a running session.
+        signal(SIGCHLD, SIG_DFL);
+        try {
+            const ngb::StartupIr::Paths paths = {{"netlist",options.netlistPath},{"timing",options.timingPath},
+                                                 {"cellConfig",options.cellConfigPath}};
+            startupIr = std::make_unique<ngb::StartupIr>(
+                ngb::WorkbenchFiles({},statePath,endpoint.Directory(),logs),paths,StartupTarget(options));
+        } catch (const std::exception &failure) {
+            auto detail = ngb::WorkbenchFailure(failure).at("error");
+            if (dynamic_cast<const ngb::fs::filesystem_error *>(&failure)) detail["message"] = "Cannot access startup files";
+            const ngb::Json diagnostic = {{"operation","input.start"},{"code",detail.at("code")},
+                                          {"error",detail.value("inputDiagnostic",detail)}};
+            ngb::TerminalLog::Instance().Write("error","input.start-failed",ngb::Field(detail,"message"),
+                diagnostic.dump(-1,' ',false,ngb::Json::error_handler_t::replace));
+            return 2;
+        }
+        hasStartup = true;
+        startupJson = R"({"version":2})";
+    } else
+#endif
+    {
+        startupJson = createStartupManifest(options, &hasStartup, &error);
+        if (!error.empty()) {
+            std::cerr << error << std::endl;
+            return 2;
+        }
     }
     if (options.replaceExisting && stopState(options.stateFile, false, false) != 0) return 3;
     ngb::StateFileLock stateLock;
@@ -1097,10 +1123,8 @@ int runStart(const StartOptions& options) {
     state.port = actualPort;
     state.url = buildUrl(actualPort, hasStartup);
     if (provider->Enabled()) state.url += (state.url.find('?') == std::string::npos ? "?" : "&") + std::string("provider=1");
-    ngb::WorkbenchEndpoint endpoint;
-    state.stateFile = options.stateFile.empty() ? endpoint.Directory()+"/state.json" : options.stateFile;
+    state.stateFile = statePath;
     state.control = endpoint.Path();
-    const auto logs = ngb::fs::weakly_canonical(ngb::TerminalLog::Instance().Directory());
     std::shared_ptr<ngb::WorkbenchBroker> broker;
     try {
         state.owner = ngb::WorkbenchToken();
@@ -1125,14 +1149,19 @@ int runStart(const StartOptions& options) {
     installSignalHandlers();
     if (options.watchParent) enableParentDeathCleanup();
     ngb::TerminalLog::Instance().Write("info", "server.starting", "Starting Netlist Graph Builder preview server");
+    std::string readyUrl = state.url;
+#ifdef NGB_FILE_IR
+    if (startupIr) readyUrl += "#startupIr=" + startupIr->Activate(ngb::WorkbenchNow());
+#endif
+    const auto pairUrl = readyUrl + (readyUrl.find('#') == std::string::npos ? "#ngb=" : "&ngb=") + broker->m_pair;
     if (options.interactive && isatty(STDOUT_FILENO)) {
-        std::cout << "Open workbench: " << ngb::TerminalText(state.url + "#ngb=" + broker->m_pair)
+        std::cout << "Open workbench: " << ngb::TerminalText(pairUrl)
                   << "\nState file: " << ngb::TerminalText(state.stateFile)
                   << "\nType help to list commands. Use ↑ and ↓ for history." << std::endl;
     } else {
         std::cout << "{\"event\":\"ready\",\"host\":\"127.0.0.1\",\"port\":"
-              << actualPort << ",\"url\":\"" << jsonEscape(state.url)
-              << "\",\"pairUrl\":\"" << jsonEscape(state.url + "#ngb=" + broker->m_pair) << "\",\"stateFile\":\"" << jsonEscape(state.stateFile)
+              << actualPort << ",\"url\":\"" << jsonEscape(readyUrl)
+              << "\",\"pairUrl\":\"" << jsonEscape(pairUrl) << "\",\"stateFile\":\"" << jsonEscape(state.stateFile)
               << "\",\"startup\":{"
               << "\"netlist\":" << (options.netlistPath.empty() ? "null" : "\"" + jsonEscape(basenameOf(options.netlistPath)) + "\"")
               << ",\"timing\":" << (options.timingPath.empty() ? "null" : "\"" + jsonEscape(basenameOf(options.timingPath)) + "\"")
@@ -1145,11 +1174,14 @@ int runStart(const StartOptions& options) {
     }
     ngb::TerminalLog::Instance().Write("info", "server.ready", "Preview server ready", "{\"port\":" + std::to_string(actualPort) + "}");
 
-    pid_t browserPid = options.openBrowser ? openBrowser(state.url + "#ngb=" + broker->m_pair) : -1;
+    pid_t browserPid = options.openBrowser ? openBrowser(pairUrl) : -1;
     ngb::WorkbenchTerminalMode terminalMode(options.interactive);
     if (options.interactive) std::thread(ngb::WorkbenchTerminal,broker,[] { raise(SIGTERM); },terminalMode.Enabled()).detach();
     const std::shared_ptr<ServerContext> context(new ServerContext);
     context->startupJson = startupJson;
+#ifdef NGB_FILE_IR
+    context->m_startupIr = std::move(startupIr);
+#endif
     context->workbench = broker;
     context->m_provider = provider;
     for (;;) {
@@ -1172,6 +1204,9 @@ int runStart(const StartOptions& options) {
             }
         }
         broker->ExpireInactive();
+#ifdef NGB_FILE_IR
+        if (context->m_startupIr) context->m_startupIr->Expire(ngb::WorkbenchNow());
+#endif
         pollfd ready[] = {{listener,POLLIN,0},{endpoint.Descriptor(),POLLIN,0}};
         const int readyCount = poll(ready, 2, 250);
         if (readyCount <= 0) {

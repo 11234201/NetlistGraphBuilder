@@ -29,8 +29,8 @@ export function parseNetlistRequest(request, report, parseSource) {
       report({ phase: "parse", detail: "Parsing Golden" });
       return getLayoutGoldenState(request.text);
     case "timing": {
-      report({ phase: "parse", detail: "Parsing timing" });
-      const imported = importTimingSource(request.text, { name: request.name });
+      if (!request.preparedAttachment) report({ phase: "parse", detail: "Parsing timing" });
+      const imported = request.preparedAttachment ?? importTimingSource(request.text, { name: request.name });
       if (!request.existingTiming) return imported;
       report({ phase: "index", detail: "Merging timing reports" });
       return { ...imported, timing: mergeImportedTiming(request.existingTiming, imported.timing) };

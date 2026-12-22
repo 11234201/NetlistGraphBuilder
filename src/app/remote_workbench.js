@@ -84,7 +84,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     storage?.setItem("ngb.remote.page", JSON.stringify({page:identity.page, resume:identity.resume}));
     storage?.setItem("ngb.remote.token", token);
   } catch { /* The page is paired in memory for its lifetime. */ }
-  if (hash.has("ngb")) w.history.replaceState(null, "", w.location.pathname + w.location.search);
+  if (hash.has("ngb")) w.history.replaceState(w.history.state ?? null, "", w.location.pathname + w.location.search);
   const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
     publish: event => call("events-publish", {event}), readSelectionSource: providerPort?.readSelectionSource,
     logProcess, windowTarget: w });

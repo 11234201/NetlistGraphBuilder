@@ -32,13 +32,16 @@ const zlib = dependency("NGB_ZLIB_DIR", "da607da739fa6047df13e66a2af6b8bec7c2a49
 const entry = "native/file_ir/parse_input.js";
 const sources = new Map([...readModuleSources(join(root, "src"))].map(([key, text]) => ["src/" + key, text]));
 sources.set(entry, readFileSync(join(root, entry), "utf8"));
+const sharedParser = "native/file_ir/parse_text.js";
+sources.set(sharedParser, readFileSync(join(root, sharedParser), "utf8"));
 const { graph, diagnostics } = buildModuleGraph(sources);
 const include = new Set([entry]);
 for (const name of include) {
   const error = diagnostics.find(value => value.startsWith(name + ":"));
   if (error) throw new Error(error);
   for (const { target, kind } of graph.get(name)) {
-    if (!/^src\/(?!app\/|ui\/|platform\/)/.test(target) || !/^(?:Import|Export\w+)Declaration$/.test(kind))
+    if ((target !== sharedParser && !/^src\/(?!app\/|ui\/|platform\/)/.test(target)) ||
+        !/^(?:Import|Export\w+)Declaration$/.test(kind))
       throw new Error("Unexpected dependency in offline parser: " + name + " -> " + target);
     include.add(target);
   }

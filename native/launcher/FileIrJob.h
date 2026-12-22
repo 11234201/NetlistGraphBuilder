@@ -93,6 +93,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     std::shared_ptr<WorkbenchInput> source_;
     std::string id_, name_, kind_;
     bool compressed_;
+    Json target_;
     std::mutex mutex_;
     pid_t live_ = -1;
     std::condition_variable changed_;
@@ -219,9 +220,11 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     }
     void Run() {
         const auto source = source_;
-        std::string outgoing = Json{{"version",1}, {"kind",kind_}, {"id", id_}, {"name", name_},
-                                   {"size", source->Size()}, {"compressed", compressed_}}.dump() + '\n';
-        if (outgoing.size() >= 4096) throw WorkbenchError("INVALID_INPUT_SOURCE", "File input name too long");
+        Json descriptor = {{"version",1}, {"kind",kind_}, {"id", id_}, {"name", name_},
+                           {"size",source->Size()}, {"compressed",compressed_}};
+        if (kind_ == "netlist" && target_.is_object()) descriptor["target"] = target_;
+        std::string outgoing = descriptor.dump() + '\n';
+        if (outgoing.size() >= 65536) throw WorkbenchError("INVALID_INPUT_SOURCE", "File descriptor too long");
         CheckRunning();
         FileIrProcess child(mutex_, live_);
         std::string line;
@@ -312,9 +315,9 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
 
   public:
     FileIrJob(std::shared_ptr<std::atomic<unsigned>> active, std::shared_ptr<WorkbenchInput> source,
-              std::string id, std::string kind, bool compressed)
+              std::string id, std::string kind, bool compressed, Json target = nullptr)
         : active_(std::move(active)), source_(std::move(source)), id_(std::move(id)),
-          name_(source_->Name()), kind_(std::move(kind)), compressed_(compressed) {}
+          name_(source_->Name()), kind_(std::move(kind)), compressed_(compressed), target_(std::move(target)) {}
     const std::string &Name() const { return name_; }
     // The pump enforces its own deadline up to final delivery. Afterwards the
     // page can remain online without acknowledging or ever pulling again.

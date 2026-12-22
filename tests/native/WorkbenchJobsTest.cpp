@@ -1,4 +1,7 @@
 #include "WorkbenchTransport.h"
+#ifdef NGB_FILE_IR
+#include "StartupIr.h"
+#endif
 #include <atomic>
 #include <cstdarg>
 #include <future>
@@ -162,16 +165,25 @@ static int TestParser() {
     std::getline(std::cin, header);
     auto input = Json::parse(header);
     const auto name = ngb::Field(input,"name");
-    const bool netlist = name == "pasted input" || ngb::InputSuffix(name, ".v") || ngb::InputSuffix(name, ".sv");
-    Require(input.size() == 6 && input.at("version") == 1 && input.at("kind") == (netlist ? "netlist" : "liberty"),
+    const auto kind = ngb::Field(input, "kind");
+    const bool netlist = kind == "netlist", target = input.contains("target");
+    Require(input.size() == (target ? 7 : 6) && input.at("version") == 1 &&
+            (!target || (netlist && input.at("target").is_object())),
             "Unexpected parser descriptor");
     if (name == "stall.lib") {
         for (;;) pause();
     }
     const std::string text(std::istreambuf_iterator<char>(std::cin), {});
-    Require(input.at("size") == text.size() && text == (netlist ? "module net_secret; endmodule" : "library(secret){}"),
+    Require(input.at("size") == text.size() && text == (netlist ? "module net_secret; endmodule" :
+            kind == "liberty" ? "library(secret){}" : "secret-attachment"),
             "Parser input was truncated or replaced");
     Require(input.at("compressed") == (name == "sample.LIB.GZ"), "Wrong gzip flag");
+    if (target && ngb::Field(input.at("target"),"module") == "absent") {
+        Json error = {{"name","Error"}, {"message","Module not found in netlist"}, {"code","startup.module-not-found"},
+                      {"stack","parse_text.js:10:2"}};
+        std::cout << Json{{"error",error}} << std::endl;
+        return 1;
+    }
     if (name == "invalid.lib") {
         Json error = {{"name","SyntaxError"}, {"message","Missing closing brace"}, {"code","liberty.syntax-error"},
                       {"line",2}, {"column",9}, {"stack","file:///hidden/src/parser/liberty_lexer.js:1:9"},
@@ -238,11 +250,17 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
         const auto files = send("inputs",{{"id",id}}).at("files");
         const auto wire = Json::array({job,files}).dump();
         Require(job.at("args") == args && !job.at("opts").contains("name") &&
-                wire.find(secret) == std::string::npos && wire.find(root.string()) == std::string::npos,
+                wire.find(secret) == std::string::npos && wire.find(root.string()) == std::string::npos &&
+                wire.find("secret-attachment") == std::string::npos && !job.at("opts").contains("text"),
                 "Netlist command exposed original text or lost its selector");
         for (const auto &file : files) {
             const auto source = file.at("source");
             if (source.at("kind") == "liberty") continue;
+            if (source.at("kind") != "netlist") {
+                Require(source.size() == 5 && source.at("compressed") == false && source.at("version") == 1 &&
+                        source.at("size") == 17 && file.size() == 2, "Bad attachment descriptor");
+                continue;
+            }
             const auto ref = ngb::Field(source, "serverRef");
             Require(source.at("kind") == "netlist" && source.at("compressed") == false && source.at("version") == 1 &&
                     ref.size() == 32 && ref != source.at("id") && !source.contains("chunkBytes") && !file.contains("text"),
@@ -383,7 +401,97 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
     page = join(page);
     reject("ACCESS_DENIED",[&] { restore(first); });
     send("restore-close",open(job.at("files")[0].at("source")));
+    page["attachmentIr"] = 1;
+    page = join(page);
+    for (const auto *name : {"setup.RPT","setup.StA","setup.log","setup.timing","view.JSON","custom.data"})
+        std::ofstream(base / name) << "secret-attachment";
+    job = begin({"files","import","setup.RPT","first.V","setup.StA","cells.lib","setup.log","setup.timing","view.JSON"});
+    size_t i = 0;
+    for (const auto *kind : {"timing","netlist","timing","liberty","timing","timing","attachment-json"}) {
+        Require(pull(fields(job,i),0).at("kind") == kind && pull(fields(job,i),1).at("done") == true,
+                "Mixed attachment type or order changed");
+        ++i;
+    }
+    ack(job);
+    for (const auto &[argv, kind] : std::vector<std::pair<Json,std::string>>{
+             {{"timing","open","custom.data"},"timing"},
+             {{"timing","add","--text","secret-attachment"},"timing"},
+             {{"cell-config","import","--on-conflict","replace","--text","secret-attachment"},"cell-config"},
+             {{"golden","load","--text","secret-attachment"},"golden"},
+             {{"files","import","--name","view.json","--text","secret-attachment"},"attachment-json"}}) {
+        job = begin(argv);
+        Require(pull(fields(job),0).at("kind") == kind && pull(fields(job),1).at("done") == true,
+                "Explicit attachment kind changed");
+        ack(job);
+    }
+    for (const Json argv : {Json{"timing","open","over.v"},Json{"files","import","full.v","setup.log","half.sv"}})
+        Require(issue(argv).at("error").at("code") == "FILE_LIMIT", "Oversized attachment crossed preflight");
     broker->BeginShutdown();
+}
+
+template <typename Reject>
+static void VerifyStartupIr(const fs::path &root, Reject reject) {
+    const auto base = root / "workspace";
+    const ngb::WorkbenchFiles files({base.string()},root / "state",root / "private",root / "logs");
+    using Paths = ngb::StartupIr::Paths;
+    const Paths paths = {{"netlist",root / "external.v"},{"timing",base / "setup.log"},{"cellConfig",base / "view.JSON"}};
+    const Json target = {{"module","net_secret"},{"focus",std::string(5000,'a')},{"fanoutDepth",0}};
+    const auto diagnostic = reject("startup.module-not-found",[&] {
+        ngb::StartupIr invalid(files,paths,{{"module","absent"}});
+    });
+    Require(diagnostic.at("inputDiagnostic").at("stack") == "parse_text.js:10:2", "Lost startup target error");
+    const auto missing = reject("ENOENT",[&] {
+        ngb::StartupIr invalid(files,{{"timing",base / "missing.rpt"}},target);
+    });
+    Require(missing.dump().find(root.string()) == std::string::npos, "Missing startup file exposed a path");
+    std::ofstream(root / "private" / "protected") << "secret-attachment";
+    reject("ACCESS_DENIED",[&] { ngb::StartupIr invalid(files,{{"timing",root / "private" / "protected"}},target); });
+    reject("FILE_LIMIT",[&] { ngb::StartupIr invalid(files,{{"timing",base / "over.v"}},target); });
+    reject("FILE_LIMIT",[&] {
+        ngb::StartupIr invalid(files,{{"netlist",base / "full.v"},{"timing",base / "half.sv"},
+                                {"cellConfig",base / "view.JSON"}},target);
+    });
+    ngb::StartupIr startup(files,paths,target);
+    const auto token = startup.Activate(0);
+    const Json open = {{"version",1},{"op","startup-open"},{"startupIr",1},{"token",token}};
+    for (const auto &key : {"startupIr","token"}) {
+        auto invalid = open;
+        invalid.erase(key);
+        reject("ACCESS_DENIED",[&] { startup.Handle(invalid,1); });
+    }
+    const auto first = startup.Handle(open,1), other = startup.Handle(open,1);
+    const auto inputs = first.at("inputs");
+    const auto source = inputs.at("netlist").at("source");
+    Require(first.at("version") == 2 && first.at("target") == target && first.at("access") != other.at("access") &&
+            inputs == other.at("inputs") && inputs.at("cellConfig").at("source").at("kind") == "cell-config" &&
+            inputs.at("timing").at("source").at("kind") == "timing" && source.at("kind") == "netlist" &&
+            source.at("serverRef") != source.at("id") && first.dump().find(root.string()) == std::string::npos &&
+            first.dump().find("secret-attachment") == std::string::npos && first.dump().find(token) == std::string::npos,
+            "Startup manifest leaked authority or lost target or inputs");
+    fs::remove(root / "external.v");
+    Json request = {{"version",1},{"op","startup-ir"},{"access",first.at("access")},{"inputId",source.at("id")},{"index",0}};
+    const auto frame = startup.Handle(request,2);
+    Require(frame.at("frame").at("kind") == "netlist" && frame == startup.Handle(request,3), "Startup replay failed");
+    for (const Json invalid : {Json{{"index",-1}},Json{{"index",2}},Json{{"index",false}},
+                               Json{{"inputId",source.at("serverRef")}},Json{{"access",token}}}) {
+        auto malformed = request;
+        malformed.update(invalid);
+        reject("ACCESS_DENIED",[&] { startup.Handle(malformed,4); });
+    }
+    const Json close = {{"version",1},{"op","startup-close"},{"access",first.at("access")}};
+    Require(startup.Handle(close,5).empty(), "Startup close returned data");
+    reject("ACCESS_DENIED",[&] { startup.Handle(request,6); });
+    request["access"] = other.at("access");
+    request["index"] = 1;
+    Require(startup.Handle(request,45000).at("frame").at("done") == true, "Other startup reader was interrupted");
+    for (int i = 0; i < 63; ++i) startup.Handle(open,45000);
+    reject("QUEUE_FULL",[&] { startup.Handle(open,45000); });
+    startup.Expire(90000);
+    reject("ACCESS_DENIED",[&] { startup.Handle(request,90000); });
+    request["access"] = startup.Handle(open,599999).at("access");
+    reject("ACCESS_DENIED",[&] { startup.Handle(open,600000); });
+    Require(startup.Handle(request,600001).contains("frame"), "Ticket expiration interrupted an active reader");
+    reject("ACCESS_DENIED",[&] { startup.Handle(request,645001); });
 }
 
 static void VerifyFileIr(const fs::path &root) {
@@ -583,6 +691,7 @@ static void VerifyFileIr(const fs::path &root) {
     drain();
     Require(waitpid(-1,nullptr,WNOHANG) < 0 && errno == ECHILD, "Parser child was not reaped");
     VerifyNetlistIr(root,reject);
+    VerifyStartupIr(root,reject);
     close(sentinel);
     unsetenv("NGB_TEST_PRIVATE_FD");
 }

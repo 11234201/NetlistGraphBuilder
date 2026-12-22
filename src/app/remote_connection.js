@@ -26,7 +26,7 @@ export async function workbenchCall(w, identity, op, fields = {}, keepalive = fa
 }
 
 export function joinRemotePage(w, token, page, resume, signal) {
-  return workbenchCall(w, null, "join", { token, page, resume, libertyIr:1, netlistIr:1,
+  return workbenchCall(w, null, "join", { token, page, resume, libertyIr:1, netlistIr:1, attachmentIr:1,
     reload:w.performance.getEntriesByType("navigation")[0]?.type === "reload" }, false, signal);
 }
 

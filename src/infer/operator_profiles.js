@@ -99,7 +99,37 @@ export function normalizeOperatorProfileConfig(value) {
         !isRecord(evidence) || !validTypeName(evidence.source) || !validProperty(name, evidence.value))))) {
     throw new TypeError("Invalid operator profile property evidence");
   }
-  return structuredClone(value);
+  // Nested profiles may come from richer upstream archives. Keep only
+  // validated interface evidence in the file IR and in saved settings.
+  return {
+    ...(namespaces && { namespaces: [...namespaces] }),
+    ...(aliases && { aliases: aliases.map(({ type, family, profile }) => ({
+      type, family, ...(profile && { profile: copyProfile(profile) })
+    })) }),
+    ...(definitions && { definitions: mapRecord(definitions, copyProfile) }),
+    ...(properties && { properties: mapRecord(properties, values => mapRecord(values, copyEvidence)) }),
+    ...(logicalConstants !== undefined && { logicalConstants })
+  };
+}
+
+function mapRecord(record, copy) {
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, copy(value, key)]));
+}
+
+function copyEvidence({ value, source }, key) {
+  return { source, value: key === "slice" ? { offset: value.offset, origin: value.origin } : value };
+}
+
+function copyProfile({ id, source, family, provenance, ports, checks, requiredProperties }) {
+  return {
+    id, source, ...(family && { family }), ...(provenance && { provenance }),
+    ports: ports.map(({ name, role, direction, optional, order }) => ({
+      name, role, direction, ...(optional !== undefined && { optional }), ...(order !== undefined && { order })
+    })),
+    ...(checks && { checks: checks.map(({ kind, pin, pins, width }) => kind === "constant" ? { kind, pin, width }
+      : { kind, ...(kind !== "equal" && { pin }), pins: [...pins] }) }),
+    ...(requiredProperties && { requiredProperties: [...requiredProperties] })
+  };
 }
 
 function isRecord(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }

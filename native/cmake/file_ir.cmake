@@ -13,7 +13,7 @@ add_custom_command(
     OUTPUT "${irBuild}/parser_modules.h"
     COMMAND "${CMAKE_COMMAND}" -E env "NGB_QUICKJS_DIR=${NGB_QUICKJS_DIR}" "NGB_ZLIB_DIR=${NGB_ZLIB_DIR}"
         "${NGB_BUILD_NODE}" "${irGenerator}" "${irBuild}" --embed-only
-    DEPENDS "${irGenerator}" "${irDir}/parse_input.js" "${NGB_SOURCE_ROOT}/tools/module_graph.mjs"
+    DEPENDS "${irGenerator}" "${irDir}/parse_input.js" "${irDir}/parse_text.js" "${NGB_SOURCE_ROOT}/tools/module_graph.mjs"
         "${NGB_QUICKJS_DIR}/LICENSE" "${NGB_ZLIB_DIR}/LICENSE" ${NGB_SOURCE_ASSETS}
     VERBATIM)
 set(irSources "${irDir}/file_ir_runtime.c" "${irBuild}/parser_modules.h")
