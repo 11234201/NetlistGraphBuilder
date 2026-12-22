@@ -2,7 +2,7 @@
 
 [实施计划](server_file_ir_import_2026_12.md) · [验收标准](server_file_ir_acceptance_2026_12.md) · [现有导入行为](../guide/02-import-and-libraries.md)
 
-**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[首轮记录](../reports/server_file_ir_p0_2026_12.md)列出已实现的基准、双页用例和源码 Node 的 Liberty 原型。其余工作按 P0 至 P5 逐项核对。[P4 复查](../reports/server_file_ir_p4_2026_12.md)起，所有服务器文件默认使用 IR，原文通道已移除。
+**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[P4 复查](../reports/server_file_ir_p4_2026_12.md)记录原文通道退役。[P5 复验](../reports/server_file_ir_p5_2026_12.md)汇总最终候选、交付包、阶段修复、真实 SSH 与待完成的 IDE 手动检查。以下保留各阶段的执行顺序和历史对照条件。
 
 ## 先验证页面隔离（AC-33）
 
@@ -340,6 +340,8 @@ liberty status
 ```
 
 再走 `files import` 和 Open from server。用小型同内容样本在本地选择器重复，核对文件 IR 和推断一致，观察本地操作未上传样本。手动检查不能替代对解码后全部传输和调用计数的自动核对。
+
+**启动时序回归**　启动时指定 `--focus` 并成功聚焦应收到一次 `ngb-startup-ready`。本地文件取代未完成的启动时，不发送旧任务的就绪事件。首次工作轮询须等新文档可用，预置命令应面向该文档。取消通道在等待期间仍可用。
 
 ### 5.2 补齐证据并运行正式门禁
 

@@ -1,8 +1,8 @@
 # 服务器文件原地解析与浏览器本地解析实施计划
 
-**P0 至 P4 已做阶段复查，P5 验收中 · 2026-12-22 · 调研基线 05171af4（v1.10.6）**
+**P0 至 P5 已实施，待 IDE 手动复核 · 2026-12-23 · 调研基线 05171af4（v1.10.6）**
 
-本文说明目标架构、六个阶段、依赖与回退策略。具体工作按[执行手册](server_file_ir_execution_2026_12.md)开展，逐项按[验收标准](server_file_ir_acceptance_2026_12.md)核对。下文描述目标行为，已实现的范围和验证数据见[首轮记录](../reports/server_file_ir_p0_2026_12.md)。
+本文说明目标架构、六个阶段、依赖与回退策略。具体工作按[执行手册](server_file_ir_execution_2026_12.md)开展，逐项按[验收标准](server_file_ir_acceptance_2026_12.md)核对。本计划保留调研时的背景及分阶段策略。最终实现、复验结果和未签收项见 [P5 复验](../reports/server_file_ir_p5_2026_12.md)。
 
 ## 1. 决策与用户可见行为
 
@@ -23,7 +23,7 @@
 
 ### 为什么先做 Liberty
 
-当前[工作台代理](../../tools/workbench_broker.mjs)把普通文件作为 `text` 交给页面，远端大库经 `input-chunk` 分批传输原始字节。另有[启动清单](../../tools/launcher-options.mjs)传全文，Node 启动预检已解析的内容还会被页面再次解析。
+调研基线的[工作台代理](../../tools/workbench_broker.mjs)把普通文件作为 `text` 交给页面，远端大库经 `input-chunk` 分批传输原始字节。另有[启动清单](../../tools/launcher-options.mjs)传全文，Node 启动预检已解析的内容还会被页面再次解析。
 
 一次 Linux 单文件版与 Chrome 同机实验中，1,395,864,372 字节的合成 Liberty 只含两个 cell。对每次原始块请求额外等待 35 ms，共请求 1,332 次。约 90.05 秒时 CLI 返回 `WAIT_TIMEOUT`，任务仍为 `executing`，同一任务在 122.41 秒完成。这个实验说明按原文件大小逐块往返的成本，不代表用户实际 SSH 链路或真实工艺库的用时。改造要消除这类往返，仍须处理服务器计算超过等待期限的情形。
 
