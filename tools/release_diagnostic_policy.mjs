@@ -111,7 +111,10 @@ function hostFailures(id, scope, add) {
     // The shell lane additionally rejects 4 bad clients, 4 non-shell commands,
     // 2 private receipt reads, 3 invalid combinations, a forged event, a bad
     // context update, and malformed poll, grant and ack messages.
-    ACCESS_DENIED:20, EACCES:2, EEXIST:1, EFBIG:1, ENOENT:1, FILE_CHANGED:2, FILE_LIMIT:2,
+    // The file IR lane rejects stale capabilities, foreign page references,
+    // changed files and obsolete raw transport, and parses a malformed library.
+    ACCESS_DENIED:37, EACCES:2, EEXIST:1, EFBIG:1, ENOENT:1, FILE_CHANGED:3, FILE_LIMIT:2,
+    UNAVAILABLE:9, "liberty.syntax-error":1,
     INVALID_ARGUMENT:9, INVALID_SIDE:1, NAME_CONFLICT:1, PAGE_REQUIRED:1, PAGE_UNAVAILABLE:1,
     STALE_DOCUMENT:6, UNKNOWN_REQUEST:1, REQUEST_LIMIT:1, PAGE_NOT_CONNECTED:1
   } : { ACCESS_DENIED:1, UNAUTHORIZED:2, INVALID_ARGUMENT:3 };
@@ -120,8 +123,50 @@ function hostFailures(id, scope, add) {
     add("backend", scope, warning ? "warning" : "error", code, count);
   }
   if (scope === "node" || scope === "npm") return;
-  const responses = protocol ? {400:scope === "elf" ? 36 : 25, 403:19} : {400:3, 401:2, 403:1};
+  const responses = protocol ? {400:scope === "elf" ? 68 : 52, 403:36} : {400:3, 401:2, 403:1};
   for (const [status, count] of Object.entries(responses)) add("backend", scope, "warning", "http." + status, count);
+}
+
+// A scope covers the real browser context and its exact launcher log folder.
+// CLI rejects, browser HTTP errors and Process Log failures are independent.
+function fileIrDiagnostics(add) {
+  const cases = {
+    standard:{pages:4, ready:7, badRequests:1, exits:3,
+      parse:{"liberty.syntax-error":1}, warnings:{"netlist.connections-partial":2}},
+    netlist:{pages:2, ready:5, badRequests:1, exits:0, parse:{FILE_CHANGED:1}},
+    attachment:{pages:3, ready:4, badRequests:4, exits:3, parse:{INPUT_PARSE_FAILED:4}},
+    aig:{pages:2, ready:5, badRequests:4, exits:6,
+      parse:{"aig.unsupported-aiger":2, "aig.invalid-input":1},
+      process:{"aig.level-ci-domain":1, AMBIGUOUS_LEVEL_TARGET:1, "aig.level-unknown-point":2},
+      warnings:{"aig.level-mismatch":1}}
+  };
+  for (const host of ["node", "python", "elf"]) {
+    for (const [scenario, sample] of Object.entries(cases)) {
+      const scope = host + "-" + scenario;
+      for (const code of ["attached", "closed"]) {
+        add("console", scope, "info", code, sample.pages);
+        add("backend", scope, "info", code);
+      }
+      add("backend", scope, "info", "terminal");
+      add("process", scope, "info", "log.ready", sample.ready);
+      add("console", scope, "error", "workbench.http-400", sample.badRequests);
+      if (host !== "node") add("backend", scope, "warning", "http.400", sample.badRequests);
+      // ELF also logs the rejected job cancel after the shared read started.
+      if (host === "elf" && scenario === "standard") add("backend", scope, "warning", "http.400");
+      if (scenario === "attachment") {
+        add("backend", scope, "error", "ACCESS_DENIED");
+        if (host !== "node") add("backend", scope, "warning", "http.403");
+      }
+      if (sample.exits) add("backend", scope, "error", "process.exit", sample.exits);
+      if (scenario === "aig") add("backend", scope, "error", "FILE_CHANGED");
+      for (const [code,count] of Object.entries(sample.parse)) {
+        add("process", scope, "error", code, count);
+        add("backend", scope, "error", code, count);
+      }
+      for (const [code,count] of Object.entries(sample.process || {})) add("process", scope, "error", code, count);
+      for (const [code,count] of Object.entries(sample.warnings || {})) add("process", scope, "warning", code, count);
+    }
+  }
 }
 
 export function expectedDiagnostics(id) {
@@ -131,6 +176,7 @@ export function expectedDiagnostics(id) {
     result[key] = (result[key] || 0) + count;
   }
   add("backend", "runner", "info", "checked");
+  if (id === "server_file_ir") fileIrDiagnostics(add);
   for (const page of pages[id] || []) {
     add("console", page, "info", "attached");
     add("console", page, "info", "closed");

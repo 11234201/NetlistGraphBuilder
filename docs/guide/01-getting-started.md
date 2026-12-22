@@ -33,13 +33,13 @@
 
 ## 1.2 运行方式
 
-本教程对应 `v1.10.6` 源码与 Windows / Linux 离线包。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
+下载示例使用已发布的 `v1.10.6`。下文的服务器文件解析和恢复规则适用于当前源码及其配套程序。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
 
 仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 185 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
 ### 通用源码单入口（推荐，无需 npm）
 
-在仓库根目录直接运行统一入口，无需安装 npm 或第三方依赖，自动探测可用的 **Node.js 18+**，不可用时自动探测 **Python 3.6+**（Linux 顺序：`node` → `python3` → `python`；Windows 顺序：`node.exe` → `py.exe -3` → `python3.exe` → `python.exe`）：
+在仓库根目录直接运行，入口先探测 **Node.js 18+**，不可用时探测 **Python 3.6+**。Python 服务启动前会检查[配套文件解析器](server_file_ir_distribution.md)，需要 `ngb-file-ir/2`。
 
 ```bash
 ./ngb --no-open --port 4173
@@ -68,7 +68,7 @@ Get-FileHash .\NetlistGraphBuilder-v1.10.6-win-x64.zip -Algorithm SHA256
 3. 程序会在 `127.0.0.1` 启动本地服务（默认端口 `4173`，占用时自动顺延）并自动打开默认浏览器。
 4. 使用期间请保留控制台启动窗口；按 `Ctrl+C` 或关闭窗口即可退出。
 
-> **注意**：请勿单独复制 `NetlistGraphBuilder.exe` 到其他目录运行，它依赖同级目录中的 `app/` 前端资源文件夹与 `runtime/` 内置 CPython 运行时。发布包内同时附带 `examples/`、`ngb.tcl`、`README.md`、`CHANGELOG.md`、`USER_GUIDE.md`、`docs/` 以及 `PYTHON-LICENSE.txt`、`ELKJS-LICENSE.md`、`VIZ-LICENSE.txt`、`GRAPHVIZ-LICENSE.txt`、`EXPAT-LICENSE.txt`。
+> **注意**：请勿单独复制 `NetlistGraphBuilder.exe` 到其他目录运行，它依赖同级目录中的 `app/` 前端资源文件夹与 `runtime/` 内置运行时。当前源码打包时还会将 `ngb-file-ir.exe` 和所需许可一同分发。发布包内同时附带 `examples/`、`ngb.tcl`、`README.md`、`CHANGELOG.md`、`USER_GUIDE.md`、`docs/` 以及 `PYTHON-LICENSE.txt`、`ELKJS-LICENSE.md`、`VIZ-LICENSE.txt`、`GRAPHVIZ-LICENSE.txt`、`EXPAT-LICENSE.txt`。
 
 **从 Windows v1.10.4 或 v1.10.5 升级**　按原安装目录中的 `VERSION` 选择 `NetlistGraphBuilder-v1.10.4-to-v1.10.6-win-x64-patch.zip` 或 `NetlistGraphBuilder-v1.10.5-to-v1.10.6-win-x64-patch.zip`，并下载同名 `.sha256`。两个版本都可直接升级。确认校验值后退出程序，将补丁解压到独立目录。按 `README.txt` 指引运行 `apply_patch.ps1`，选择含有 `NetlistGraphBuilder.exe` 的安装目录。脚本先核对已有文件并备份。请保留补丁和备份，以便用 `rollback_patch.ps1` 回滚。若校验失败，请将完整包解压到新目录。重新启动后按 Ctrl+F5 刷新。
 

@@ -147,7 +147,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 ### Liberty 大库与长任务
 
 - **加载库时提示超过 16 MiB，GB 级 `.lib` 应该怎么打开？**
-  当前版本的 `liberty load` 以及服务器选择器 / `files import` 中的 `.lib`、`.lib.gz` 支持分块读取；通用整文本输入的 16 MiB 单文件、24 MiB 批次限制仍然保留。Liberty 源文件及 gzip 解压后的数据各限 16 GiB，提取的接口限 64 MiB，因此源文件未达 16 GiB 也可能因接口超限而被拒绝。若仍见旧的 16 MiB 报错，确认已完整更新 Windows 包或 Linux 二进制、重启更新后的 `ngb` 服务，并刷新或重新配对浏览器页；库应走 `liberty load` 或 `files import` 中的 `.lib` / `.lib.gz`，不要通过 `design open` 或 `--text` 传入大库。详细支持范围与页面入口见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
+  当前版本的 `liberty load` 以及服务器选择器 / `files import` 中的 `.lib`、`.lib.gz` 在服务器分块读取并解析。普通服务器输入的 16 MiB 单文件、24 MiB 批次限制仍然保留。Liberty 源文件及 gzip 解压后的数据各限 16 GiB，提取的接口限 64 MiB，因此源文件未达 16 GiB 也可能因接口超限而被拒绝。若仍见旧的 16 MiB 报错，确认已完整更新 Windows 包或 Linux 二进制、重启更新后的 `ngb` 服务，并刷新或重新配对浏览器页；库应走 `liberty load` 或 `files import` 中的 `.lib` / `.lib.gz`，不要通过 `design open` 或 `--text` 传入大库。详细支持范围与页面入口见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
 - **终端约 90 秒返回 `WAIT_TIMEOUT`，库导入失败了吗？**
   这是等待回执超时，后台任务没有因此取消。用回执中的 `requestId` 执行 `job status REQUEST_ID` 查看当前状态，或 `job wait REQUEST_ID --timeout 1200000` 继续等待；后续大库加载可用 `--async` 立即返回请求号。保持目标浏览器标签页和连接打开，不要因等待超时重复加载。同一流程在 `ngb>` 内直接输入命令，在独立 shell 中需加 `ngb cmd --state-file …`，完整示例见 [命令行与异步任务](08-remote-workbench-and-eda.md#83-独立进程-cmd-子命令与异步任务)。
 - **如何取消大库扫描？失败会清掉原来的库吗？**
@@ -187,9 +187,9 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **更新版本后还是旧界面，或面板偏好没沿用？**
   确认启动器来自最新程序包并访问启动器输出的实际 URL；Windows 需完整替换程序包、Linux 单文件版需使用新二进制；必要时强制刷新浏览器。面板偏好按浏览器与站点地址（含端口）保存，换端口后需重新设置。
 - **刷新页面与关闭标签页后哪些数据会保留？**
-  同标签页刷新从 `sessionStorage` 恢复网表/AIG 会话（关闭标签页清除）；`Cell Config` 与面板偏好保存在 `localStorage` 长期保留；Liberty 库仅驻留页面内存，刷新需重载。
+  同标签页刷新从 `sessionStorage` 恢复网表或 AIG 工作区。服务器文件只保存来源引用和身份，需在同页重新授权并核验，通过内联命令输入的设计需重新提交。`Cell Config` 与面板偏好保存在 `localStorage`，Liberty 库仅驻留页面内存。详见[刷新限制](08-remote-workbench-and-eda.md#文件在哪里解析)。
 - **运行时安全与离线边界是什么？**
-  100% 离线运行、仅绑定 `127.0.0.1`、所有网表/用户输入插入 HTML/SVG 前严格 XSS 转义、`Process Log` 与 `ready` JSON 均不输出完整源码原文。
+  服务只监听本机回环地址，打开本地文件时浏览器不会上传文件正文。`ready` 链接含启动或配对凭据，分享日志或截图前请遮盖完整链接。
 
 ### AIG 与 Level
 

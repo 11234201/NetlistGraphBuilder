@@ -1,18 +1,26 @@
 // Build-only inputs. The resulting program has no module search path.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { buildModuleGraph, readModuleSources } from "./module_graph.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const env = process.env;
 const out = resolve(process.argv[2] || join(root, "dc_runs/file_ir_runtime"));
-const target = env.NGB_IR_TARGET;
+const checking = process.argv[3] === "--check-build";
+const target = checking ? process.argv[4] : env.NGB_IR_TARGET;
 const targets = ["x86_64-linux-gnu.2.17", "x86_64-windows-gnu"];
-if (target && (!targets.includes(target) || !env.NGB_ZIG)) throw new Error("Use NGB_ZIG and a supported NGB_IR_TARGET");
+if (checking && (!targets.includes(target) || process.argv.length !== 5))
+  throw new Error("Use <directory> --check-build <target>");
+if (!checking && target && (!targets.includes(target) || !env.NGB_ZIG))
+  throw new Error("Use NGB_ZIG and a supported NGB_IR_TARGET");
 const exe = join(out, target === targets[1] ? "ngb-file-ir.exe" : "ngb-file-ir");
-mkdirSync(out, { recursive: true });
+const manifest = join(out, "ngb-file-ir.build.json");
+const notices = ["QUICKJS-NG-LICENSE.txt", "ZLIB-LICENSE.txt"];
+if (!checking) mkdirSync(out, { recursive: true });
 
 const licenses = [];
 function dependency(variable, commit, license) {
@@ -26,8 +34,8 @@ function dependency(variable, commit, license) {
   licenses.push(license + "\n" + readFileSync(join(path, "LICENSE"), "utf8"));
   return path;
 }
-const qjs = dependency("NGB_QUICKJS_DIR", "db870fd4619bf8c659cf85dd092101ea2a1a8a07", "QUICKJS-NG-LICENSE.txt");
-const zlib = dependency("NGB_ZLIB_DIR", "da607da739fa6047df13e66a2af6b8bec7c2a498", "ZLIB-LICENSE.txt");
+const qjs = !checking && dependency("NGB_QUICKJS_DIR", "db870fd4619bf8c659cf85dd092101ea2a1a8a07", notices[0]);
+const zlib = !checking && dependency("NGB_ZLIB_DIR", "da607da739fa6047df13e66a2af6b8bec7c2a498", notices[1]);
 if (process.argv[3] === "--verify-only") process.exit(0);
 
 // Embed only the transitive static dependencies of the parser entry.
@@ -47,6 +55,48 @@ for (const name of include) {
       throw new Error("Unexpected dependency in offline parser: " + name + " -> " + target);
     include.add(target);
   }
+}
+
+// Reconstruct the input set from the actual module graph. Never let a
+// manifest select the files the verifier reads. Git snapshots use LF.
+const hash = data => createHash("sha256").update(data).digest("hex");
+const inputs = {};
+for (const name of [...include].sort()) {
+  const text = sources.get(name).replaceAll("\r\n", "\n");
+  sources.set(name, text);
+  inputs[name] = hash(text);
+}
+for (const name of ["native/file_ir/file_ir_runtime.c", "tools/build_file_ir_runtime.mjs", "tools/module_graph.mjs"])
+  inputs[name] = hash(readFileSync(join(root, name), "utf8").replaceAll("\r\n", "\n"));
+
+function buildRecord() {
+  const binary = readFileSync(exe);
+  const protocol = "ngb-file-ir/2";
+  if (target === targets[0] && (!binary.subarray(0, 6).equals(Buffer.from("\x7fELF\x02\x01")) ||
+      binary.readUInt16LE(18) !== 62)) throw new Error("Expected x86-64 Linux ELF parser");
+  if (target === targets[1]) {
+    const pe = binary.readUInt32LE(60);
+    if (binary.readUInt16LE(0) !== 0x5a4d || binary.readUInt32LE(pe) !== 0x4550 || binary.readUInt16LE(pe+4) !== 0x8664)
+      throw new Error("Expected x64 Windows PE parser");
+  }
+  if (!binary.includes(protocol + "\0")) throw new Error("Wrong parser protocol");
+  for (const name of include)
+    if (!binary.includes(name + "\0") || !binary.includes(sources.get(name) + "\0"))
+      throw new Error("Missing or stale embedded parser module: " + name);
+  const noticeHashes = {};
+  for (const name of notices) {
+    const bytes = readFileSync(join(out, name));
+    if (!bytes.length || !binary.includes(name + "\n" + bytes.toString("utf8")))
+      throw new Error("Missing or stale parser notice: " + name);
+    noticeHashes[name] = hash(bytes);
+  }
+  return {version:1, protocol, target:target || "native", binarySha256:hash(binary), inputs, notices:noticeHashes};
+}
+if (checking) {
+  if (!isDeepStrictEqual(buildRecord(), JSON.parse(readFileSync(manifest, "utf8"))))
+    throw new Error("Parser build manifest does not match this source snapshot, target and binary");
+  console.log(JSON.stringify({verified:true, target, modules:include.size}));
+  process.exit(0);
 }
 
 const declarations = [], entries = [];
@@ -75,4 +125,5 @@ execFileSync(compiler, [...args, "-O2", "-std=gnu11", "-DNDEBUG", "-D_GNU_SOURCE
   "-lm", "-pthread", "-s", "-o", exe], {
   cwd: out, stdio: "inherit", env: { ...env, ZIG_GLOBAL_CACHE_DIR: join(out, "cache") }
 });
+writeFileSync(manifest, JSON.stringify(buildRecord(), null, 2) + "\n");
 console.log(JSON.stringify({ modules: include.size, target: target || "native", bytes: statSync(exe).size }));

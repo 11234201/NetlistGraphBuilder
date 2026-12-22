@@ -10,7 +10,7 @@
 
 1. 在远程 SSH 服务器上启动服务。默认可以浏览启动服务的用户有权限访问的目录，首次打开位于启动目录；只有需要限定范围时才传 `--browse-root`（可重复指定，初始位置为第一个指定目录）：
    ```bash
-   # 源码目录统一入口（自动探测 Node 18+ / Python 3.6+，无需 npm）：
+   # 源码入口优先使用 Node.js 18+。Python 3.6+ 后端另需 ngb-file-ir/2
    ./ngb --no-open --port 4173
    # 可选：将浏览范围限定为指定目录：
    ./ngb --no-open --port 4173 --browse-root /work/run
@@ -18,12 +18,20 @@
    /opt/eda/bin/ngb start --no-open --port 4173 --browse-root /work/run
    ```
 2. 将监听端口转发到本地（如 `ssh -L 4173:127.0.0.1:4173 user@host`）。
-3. 在本地浏览器打开启动终端打印的配对链接（`pairUrl`）。若本地转发入口与远端不同，只将主机和端口换成本地入口（如 `127.0.0.1:4173`），保留路径、查询参数与 `#ngb=...` 片段。
+3. 在本地浏览器打开启动终端打印的配对链接（`pairUrl`）。若本地转发入口与远端不同，只将主机和端口换成本地入口（如 `127.0.0.1:4173`），保留路径、查询参数和 `#` 后的全部内容。配对链接和启动授权不可公开。
 4. 每个配对成功的标签页都会在顶部显示自己的页号（如 `p1`、`p2`）。点击 **`File → Open from server…`** 即可浏览服务器目录、切换子目录、按名称过滤、多选文件并选择导入动作：
    - 默认自动识别所选文件（单选主文件，或同时勾选 Verilog + Timing、AIG + Level）。
    - Liberty 库可选 `.lib` 或 `.lib.gz`，也可与网表一起导入；GB 级库会分块读取，无需先手工提取接口。
    - 支持明确选择打开设计、追加设计、追加 AIG、追加时序或为当前 AIG 补载 Level（`level open`）。
    - Compare 模式的 `A files` / `B files` 同样支持从服务器选取文件。
+
+### 文件在哪里解析
+
+- **服务器输入**　启动参数、`ngb>`、`cmd`、Tcl 传入的文件和 `Open from server…` 都由启动服务的机器读取、解压并解析。浏览器接收文件摘要、进度、诊断和分帧的结构化结果（IR），不接收文件正文。IR 仍包含查看设计所需的名称、函数、表达式或报告字段。
+- **浏览器输入**　普通文件选择、拖放和粘贴由浏览器读取并解析，导入时不上传本地文件。即使当前页已通过 SSH 配对，规则也一样。终端 `--text` / `--stdin` 属于服务器输入。
+- **多页与刷新**　每个 `pN` 独立维护工作区、库和请求。普通同标签页刷新时，服务器网表、AIG 和 Level 通过原页面重新授权并核验文件身份。重启服务、文件有变动、引用过期或文件不在允许的浏览范围内时，需重新选择。`--text` / `--stdin` 没有可重开的路径。Liberty 和临时导入的 Timing 需重新加载。带启动文件的链接另按[启动快照](#标准输出-ready-json-协议)处理。
+
+Python 后端需要[同版文件解析器](server_file_ir_distribution.md)。如服务端或页面提示协议不兼容，请更新两端并重新配对。
 
 默认模式可以用父目录按钮或 `Edit path` 转到其他目录，文件权限由运行服务的账户决定。显式配置了 `--browse-root` 后，范围外的路径（包括指向范围外的软链接）仍会被拒绝。NGB 的私有会话文件和日志始终不通过文件选择器开放；扩大目录范围需重启服务并重新配对。
 
@@ -244,7 +252,7 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty status
 
 中止当前库导入时，在 `ngb>` 内输入 `liberty cancel`；独立 shell 执行 `ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty cancel`。也可在页面点击 `Settings → Liberty → Cancel import`。收起菜单不会取消导入；取消、读取中源文件变化或解析失败均保留此前成功加载的库，只有新库成功后才替换。
 
-`liberty load` 与 `files import` / 服务器选择器中的 `.lib`、`.lib.gz` 使用大库通道：源文件及 gzip 解压后的数据各限 **16 GiB**，提取的接口限 **64 MiB**。其它整文本输入仍受单文件 **16 MiB**、批次 **24 MiB** 限制。支持内容、容量细节和页面入口见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
+`liberty load` 及服务器选择器和 `files import` 识别出的 `.lib`、`.lib.gz` 在服务端分块处理。源文件和解压后数据各限 **16 GiB**，提取的接口限 **64 MiB**。普通服务器文件每个上限 **16 MiB**，一批合计上限 **24 MiB**。详见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
 
 ---
 
@@ -315,15 +323,15 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ### 标准输出 `ready` JSON 协议
 
-当标准输出被重定向、由脚本/EDA 管道读取或传入 `--no-interactive` 时，服务就绪后向 `stdout` 输出单行 JSON（仅含文件名与目标摘要，绝不泄露网表或时序原文）：
+在管道、重定向或 `--no-interactive` 模式下，服务就绪后向 `stdout` 输出一行 JSON。`startup` 只含文件名与目标摘要。下面示例节选隐去了链接中的凭据。
 
 ```json
-{"event":"ready","host":"127.0.0.1","port":4173,"url":"http://127.0.0.1:4173/?startup=1","startup":{"netlist":"design.v","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
+{"event":"ready","host":"127.0.0.1","port":4173,"url":"http://127.0.0.1:4173/?startup=1#startupIr=REDACTED","pairUrl":"http://127.0.0.1:4173/?startup=1#startupIr=REDACTED&ngb=REDACTED","startup":{"netlist":"design.v","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
 ```
 
-Node.js 的 `ready` 与状态文件记录相同的 `host`、`port` 和 `url`。IPv6 与双回环模式均报告 `"host":"::1"`，地址形如 `http://[::1]:4173/?startup=1`。`--port 0` 以实际分配的端口为准。
+用 `--netlist`、`--timing` 或 `--cell-config` 启动时，`url` 含启动快照授权，`pairUrl` 还含页面配对凭据。状态文件中的地址不能代替完整链接。启动授权有效期为 10 分钟，期间重新打开或刷新启动页会读取同一快照。要使用磁盘上的新内容，可在工作台重新导入或重新启动服务。`--port 0` 以实际端口为准。Node 的 IPv6 与双回环模式使用 `http://[::1]:端口/`。
 
-若文件不可读、参数越界、Cell Config 非法或 `module`/`focus` 不存在（Node 预校验），启动器在绑定端口前向 `stderr` 报错并以非零状态码退出。
+所有启动器都在 `ready` 前解析启动文件。文件不可读、解析失败或指定网表中找不到目标模块或实例时，启动器会报错退出。页面连接、附件应用和布局仍需单独完成。
 
 ---
 

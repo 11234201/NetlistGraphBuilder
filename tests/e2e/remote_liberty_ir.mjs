@@ -17,9 +17,10 @@ import { prepareAttachmentFiles, verifyAttachmentPages } from "./attachment_ir_p
 
 const { NGB_SSH_HOST: host, NGB_REMOTE_ROOT: root, NGB_LIBERTY_STREAM_SOURCE: source } = process.env;
 const attachments = process.env.NGB_TEST_ATTACHMENT_IR === "1";
+const dense = process.env.NGB_TEST_DENSE_IR === "1";
 assert.ok(host && !/^[-\s]/.test(host), "Set NGB_SSH_HOST");
 assert.ok(root?.startsWith("/"), "Set NGB_REMOTE_ROOT to the absolute server checkout");
-const needsLibrary = !attachments && process.env.NGB_TEST_NETLIST_IR !== "1" && process.env.NGB_TEST_AIG_IR !== "1";
+const needsLibrary = !dense && !attachments && process.env.NGB_TEST_NETLIST_IR !== "1" && process.env.NGB_TEST_AIG_IR !== "1";
 if (needsLibrary) assert.ok(source?.startsWith("/") && /\.lib$/i.test(source), "Set NGB_LIBERTY_STREAM_SOURCE to the remote synthetic .lib");
 const output = process.env.NGB_LIBERTY_STREAM_OUTPUT || "dc_runs";
 await mkdir(output, { recursive: true });
@@ -38,7 +39,7 @@ let report, state, launcher, samples, frames;
 function failure(error, phase = report.phase) {
   const code = String(error.code || "FAILED");
   report.failures.push({ phase, code: /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "FAILED",
-    location: error.stack?.match(/(?:remote_liberty_ir|netlist_ir_pages|attachment_ir_pages|aig_ir_pages)\.mjs:\d+:\d+/)?.[0] });
+    location: error.stack?.match(/(?:remote_liberty_ir|remote_dense_ir|netlist_ir_pages|attachment_ir_pages|aig_ir_pages)\.mjs:\d+:\d+/)?.[0] });
 }
 async function ssh(...args) {
   const { stdout } = await exec("ssh", [...sshOptions, host, remote(args)], { windowsHide: true, timeout: 130000 });
@@ -448,6 +449,9 @@ async function run(adapter) {
       const plain = new URL(ready.url);
       plain.port = String(local);
       await verifyAttachmentPages({context, url:plain.href, pairUrl:url.href, report, command, files});
+    } else if (dense) {
+      const {verifyDenseInputs} = await import("./remote_dense_ir.mjs");
+      await verifyDenseInputs({context, url:url.href, command, report, scratch, ssh});
     } else if (process.env.NGB_TEST_AIG_IR === "1") {
       const {verifyAigPages} = await import("./aig_ir_pages.mjs");
       await verifyAigPages({context, url:url.href, report, command, put});

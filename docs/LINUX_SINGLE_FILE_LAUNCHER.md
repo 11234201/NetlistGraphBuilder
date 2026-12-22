@@ -1,6 +1,6 @@
 # Linux 单文件启动器、CMake 构建与 EDA/Tcl 集成指南
 
-本文档对应源码 `v1.10.6` 的 Linux 启动协议。离线包及校验文件见 [v1.10.6 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6)。历史实测记录与后续规划见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
+本文档对应当前源码。已发布的 [v1.10.6](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6) 使用发布时的协议。历史实测见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
 
 启动后的界面操作见 [完整使用教程](USER_GUIDE.md)，其中 [左右面板隐藏与恢复](guide/01-getting-started.md#14-隐藏恢复与调整左右面板) 说明如何为中央画布腾出空间。Linux 单文件内嵌构建时的界面资源；采用新版工作台时需重新构建或换用新二进制，更新外部 HTML/CSS 不会改变已有可执行文件中的界面。
 
@@ -8,15 +8,15 @@
 
 | 启动入口 | 运行时依赖 | 适用场景 |
 | --- | --- | --- |
-| `node tools/serve.mjs` | Node.js 18+ | 源码开发调试；在绑定端口前复用项目 parser 执行网表与目标语义预校验 |
-| `python3 -u tools/serve.py` | Python 3 标准库 | 无法运行新版 Node.js 的 Linux 源码预览环境 |
+| `node tools/serve.mjs` | Node.js 18+ | 直接从源码启动，使用 Node Worker 解析服务器文件 |
+| `python3 -u tools/serve.py` | Python 3.6+ 和同版 `ngb-file-ir/2` 解析器 | 无 Node.js 的源码运行环境，可用 `NGB_FILE_IR_RUNTIME` 指向解析器绝对路径 |
 | Windows `NetlistGraphBuilder.exe` | 包内 `app/` 和 `runtime/` | 解压运行，使用内置 CPython 执行与 Python 回退服务相同的工作台协议 |
-| Linux `ngb` | Linux 基础系统 C/C++ 库 | 单个 ELF 可执行文件（已内嵌全部前端源码、ELK、Graphviz/WASM 与许可证），无需安装 Node.js、Python 或携带外部资源目录 |
+| Linux `ngb` | Linux 基础系统 C/C++ 库 | 单文件 ELF 已内嵌解析器、前端资源和许可证，无需安装 Node.js 或 Python |
 
-**职责边界说明**：
-- `ngb` 处理启动清单、服务器文件、页面注册与命令回执。Verilog 和 AIG 解析、布局、渲染及导出图像生成由目标工作台执行。
-- 在绑定监听端口前，`ngb` 仅校验输入文件的存在性与可读性；网表语法、`Cell Config` 结构以及 `module` / `focus` 目标匹配均由浏览器前端完成校验。
-- 标准输出打印 `ready` 时，本地 HTTP 服务与启动清单已就绪。浏览器随后解析网表并默认由 `AnchorLayered` 布局。布局失败时，工作台尝试一次 `ELK`。
+**文件读取与解析**
+- 在 SSH 服务器的终端、命令行或页面的 `Open from server…` 中指定文件时，服务器解析文件和压缩库，页面接收结构化结果（IR）。本地选择、拖放或粘贴的文件由浏览器解析。
+- 指定 `--netlist`、`--timing` 或 `--cell-config` 时，启动器在 `ready` 前生成启动快照。指定网表时也会检查 `--module` 和 `--focus`。输入不可读、解析失败或指定目标无效会阻止启动。
+- `ready` 只表示服务和启动数据就绪。目标页还需校验结果、合并设计和应用附件，随后执行布局与渲染。
 
 ---
 
@@ -24,9 +24,11 @@
 
 正式发布前，在待发布的干净提交上执行[标准发布验收](release_acceptance.md)并保存报告。日常 CMake 构建、CTest 与下述 ABI 检查仍可独立运行。发布验收使用的 Yosys 和浏览器仅安装在测试机上。
 
-Linux 构建机需具备 **CMake 3.16+**、支持 **C++17** 的编译器、**POSIX threads** 和 **gzip** 命令（无需联网下载任何第三方依赖）。gzip 仅用于构建期生成静态资源的压缩表示；生成的 ELF 运行时不依赖 gzip：
+Linux 构建机需要 CMake 3.16+、C11 与 C++17 编译器、POSIX threads、gzip、Node.js 和 Git。请准备两个干净的本地 Git 检出，QuickJS-ng v0.12.0 与 zlib v1.3.2 的提交号由[构建脚本](../tools/build_file_ir_runtime.mjs)校验。另行构建 Python 服务所需的独立程序，请参阅[解析器分发说明](guide/server_file_ir_distribution.md)。以下路径请替换为实际位置。
 
 ```bash
+export NGB_QUICKJS_DIR=/path/to/quickjs-ng-v0.12.0
+export NGB_ZLIB_DIR=/path/to/zlib-v1.3.2
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON
 cmake --build build/linux -j2
 ctest --test-dir build/linux --output-on-failure
@@ -48,7 +50,7 @@ bash tools/build_linux_compat.sh --build-dir dc_runs/linux_compat/build --jobs 2
 
 脚本为 `ngb` 开启 `NGB_STATIC_LIBSTDCPP`（CMake 默认关闭），静态链接 C++ 和 GCC 运行库，对动态 glibc 符号执行版本上限检查，并运行 CTest。随后在独立目录用空 `PATH` 验证复制出的单文件，覆盖帮助、许可证、`start`、`status`、`cmd`、`stop`、`--parent-death` 和 Tcl 调用。测试驱动通过绝对路径运行 Python 与 Tcl。
 
-构建目录保留二进制、ELF 版本依赖清单及测试日志。使用 `--toolchain FILE` 指定兼容工具链，用 `--max-glibc VERSION` 设置发布目标的版本上限。已有产物可通过 `--abi-only /path/to/ngb` 单独核验 ABI。检查失败时，报告违规符号或动态依赖及所需版本，并返回非零退出码。
+构建目录保留二进制、ELF 版本依赖清单及测试日志。可在较新的 x86-64 Linux 构建机使用 `--zig /path/to/zig` 选择 Zig 0.13.0 的 glibc 2.17 工具链，也可用 `--toolchain FILE` 指定已有工具链。用 `--max-glibc VERSION` 设置发布目标的版本上限。已有产物可通过 `--abi-only /path/to/ngb` 单独核验 ABI。检查失败时，报告违规符号或动态依赖及所需版本，并返回非零退出码。
 
 ---
 
@@ -93,10 +95,10 @@ mkdir -p ./results
 
 - **参数与默认值**：所有输入文件参数（`--netlist`、`--timing`、`--cell-config`）、目标定位参数（`--module`、`--focus`、`--fanin-depth`、`--fanout-depth`）以及服务器文件浏览根目录参数（`--browse-root <dir>`，可重复传入多个目录，默认按启动服务的用户权限访问，初始位置为启动目录）均可按需省略。原生启动器默认端口为 `0`（即由操作系统自动分配空闲端口），且始终仅监听本地回环地址 `127.0.0.1`。`--[no-]interactive` 控制是否在启动终端显示交互式命令提示符（默认在 TTY 下开启）。
 - **浏览器唤起控制**：服务器或无头环境请传入 `--no-open`（兼容旧别名 `--no-browser`）；传入 `--open` 则尝试调用系统 `xdg-open` 打开浏览器。`start` 子命令可省略以保持向后兼容；若不带任何参数直接运行 `ngb`，则会打印用法说明并以非零状态退出。
-- **标准输出 `ready` 消息**：交互终端分别显示工作台链接和状态文件路径。标准输出连接管道、重定向到文件或使用 `--no-interactive` 时，启动成功后输出一行 JSON 格式的 `ready` 事件（所有诊断与错误信息均输出至 `stderr`）。`ready` 行仅包含文件名与目标摘要，绝不包含网表、时序或配置原文：
+- **标准输出 `ready` 消息**　交互终端显示工作台链接和状态文件路径。管道、重定向或 `--no-interactive` 模式输出单行 JSON，诊断写入 `stderr`。指定启动文件时，完整链接含启动快照授权，配对链接还含页面凭据。下面节选已隐去凭据。
 
 ```json
-{"event":"ready","host":"127.0.0.1","port":43821,"url":"http://127.0.0.1:43821/?startup=1","startup":{"netlist":"top_mapped.v","timing":"top_timing.log","cellConfig":"cells.json","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
+{"event":"ready","host":"127.0.0.1","port":43821,"url":"http://127.0.0.1:43821/?startup=1#startupIr=REDACTED","startup":{"netlist":"top_mapped.v","timing":"top_timing.log","cellConfig":"cells.json","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
 ```
 
 终端诊断同时保存到 `${XDG_STATE_HOME:-$HOME/.local/state}/netlist_graph_builder/logs`，可通过 `NGB_LOG_DIR` 指定目录。每个进程独立保存运行与错误 JSONL，默认单文件约 2 MiB 滚动并保留一个备份；启动时自动清理已退出进程超过 14 天的整组日志，`NGB_LOG_RETENTION_DAYS` 可调整天数或设 `0` 关闭清理。日志目录不可写时回退 `stderr`，清理失败记录诊断并继续启动，`ready` 协议不变。完整字段、限额、Windows 路径与验证命令见 [用户指南](USER_GUIDE.md)。
@@ -153,7 +155,7 @@ npm start -- --no-open --port 4173 --browse-root /work/run --state-file "$HOME/n
 ./build/native/ngb start --no-open --port 4173 --browse-root /work/run --state-file "$HOME/ngb.state"
 ```
 
-复制 ready 记录中的 `pairUrl`，将端口改为 `8417`，保留 `#ngb=…`，在本地浏览器打开两次。界面上的页编号对应终端 `pages` 的结果。从 **File → Open from server…** 默认自动识别所选文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 `.level` 报告）。AIG 页选 **aig add** 可保留多张图，并用页内图选择器切换（每张图独立保存各自的 Level 附件与视图状态）。TTY 中仍能输入命令。
+复制 ready 记录中的 `pairUrl`，将端口改为 `8417`，保留完整查询串与 `#` 之后的授权片段，在本地浏览器打开两次。界面上的页编号对应终端 `pages` 的结果。从 **File → Open from server…** 默认自动识别所选文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 `.level` 报告）。AIG 页选 **aig add** 可保留多张图，并用页内图选择器切换（每张图独立保存各自的 Level 附件与视图状态）。TTY 中仍能输入命令。
 
 ```text
 pages
@@ -256,6 +258,6 @@ puts [::ngb::Status $ngb_bin $ngb_state]
 
 ## 8. 远程端口转发、系统兼容性与开源许可证
 
-- **远程服务器访问**：在远程 Linux 服务器上启动时，`ready.url` 中的端口为远程服务器回环端口。请通过 VS Code `Ports` 面板或 SSH 本地端口转发（例如将远端 `43821` 转发至本地 `43822`），随后在本地浏览器打开 `http://127.0.0.1:43822/?startup=1`。切勿混淆远端与本地端口号，亦不能将请求参数中的 `--port 0` 当作实际监听端口。
+- **远程服务器访问**　使用 VS Code `Ports` 或 SSH 转发 `ready` 报告的实际端口。将远端 `43821` 转到本地 `43822` 时，复制 `ready.pairUrl` 并只替换端口，完整保留查询参数和授权片段。启动快照授权在 10 分钟后过期，详见[启动快照](guide/08-remote-workbench-and-eda.md#标准输出-ready-json-协议)。
 - **发行版与系统库兼容性**：单文件 ELF 内嵌前端资源，运行时由目标 Linux 发行版提供 glibc。发布前在目标环境运行第 2 节的兼容验证，并用 `file ngb` 核对架构。musl libc 属于独立构建目标。
-- **内嵌开源许可证**：vendored ELK `0.11.1`（`EPL-2.0`）、Viz.js（`MIT`）、Graphviz（`EPL-1.0`）、Expat（`MIT`）以及 `nlohmann/json`（`MIT`）许可证文本均已直接内嵌至 `ngb` 二进制中，随时可通过 `ngb --licenses` 打印查看，无需附带外部许可证文件。
+- **内嵌开源许可证**　`ngb --licenses` 显示 ELK、Viz.js、Graphviz、Expat、`nlohmann/json`、QuickJS-ng 和 zlib 的许可。

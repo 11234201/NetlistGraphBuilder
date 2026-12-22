@@ -20,7 +20,11 @@ Node 启动器正常退出时拒绝新命令，通过已认证的两路 `poll` �
 
 [远程活动](../src/app/remote_activity.js)按页面和请求号登记命令启动的活动。跨异步边界的后续步骤显式恢复命令归属，避免把用户随后发起的操作算进同一请求。页面的 `Remote:` 活动条和中断通道的 `activity cancel <requestId>` 共用活动的中止信号。中断回执说明是否命中，命中后原命令以 `cancelled` 结算，随后队列可继续执行。
 
-Liberty 文件使用同一已认证通道的 `input-chunk` 分块协议。`inputs` 只交付绑定 job/page/connection 的随机源 ID、字节数和块上限；获准执行后每次最多读取 1 MiB，源文件上限由命令目录的 `inputTransfer` 统一定义为 16 GiB。宿主仅提供字节读取，固定已验证的文件描述符并在块读取前后核对文件身份/尺寸/时间；任务结束、失败、取消或断页释放源。读取期间不持有宿主全局调度锁。普通整文本输入的 16 MiB/批次 24 MiB 限制不变，宿主不实现 Liberty 解析或函数推断。
+文件导入按来源分流。浏览器本地选择、拖放和粘贴在页面或其 Worker 中解析，导入无需上传文件。服务器文件和 CLI 内联输入在宿主侧解析，Node 使用 Worker，Linux 单文件调用内嵌运行时，Python 与 Windows 使用 `ngb-file-ir/2` 子进程。共享的[文本解析入口](../native/file_ir/parse_text.js)与 Liberty 流式提取器输出结构化结果，浏览器负责校验、不可变合并、配对绑定、推断、布局和渲染。
+
+页面配对时协商 `fileIr:1`，宿主确认 `fileInput:"ir-v1"`。`inputs` 交付与请求、页面、连接绑定的描述符或单项错误，获准后 `input-ir` 返回进度或[有序结果帧](../src/foundation/file_ir_frames.js)。单帧最多 256 KiB，单次结果最多 8192 帧、256 MiB。身份、顺序、内容或预算校验失败即停止，不回退到正文传输。普通文件每份最多 16 MiB，批次合计 24 MiB。Liberty 的源文件和解压后数据各限 16 GiB。
+
+启动参数中的文件在 `ready` 前解析。公开的 `/__ngb_startup__.json` 对有文件的启动只返回版本标记，`startup-open` 需要独立的限时凭据，`startup-ir` 读取启动快照，`startup-close` 释放读取上下文。普通会话重载通过[原页新连接](../src/app/remote_connection.js)调用 `restore-open`、`restore-ir`、`restore-close`。`serverRef` 只标识来源，宿主仍须重新检查浏览范围、路径和文件身份，页面再核对内容指纹。
 
 ## 产品范围决策（2026-09-14）
 
@@ -178,14 +182,14 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整物理树及连通分量各自完整的实测森林使用连接点。旧图或连接归属不完整、有歧义的几何使用跨线桥。异网导线按连接点半径裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。Hub 保持旧布局 ID，另以驱动节点与布线组派生稳定 `ref.localId`，并继承来源 occurrence；ObjectRef 与 Compare 查询使用该身份区分同网多驱动，Single 从显示图投影选区。共享导航边界在投影消失时清除选区，避免布局 ID 被其它 hub 复用后误选。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
-- `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
-- `src/persistence/session_view_storage.js` 为总长至少 65,536 个 UTF-16 码元的源码保留自包含 v2 存档。新源一次写入完整存档，后续同源视图仅写 `netlistGraphBuilder.session.view.v2`。两项以 `sessionBaseId` 关联，写入新源后即使未清理旧视图也不会跨版本组合。视图损坏时退回完整存档并记录 `session.view-invalid`。旧 v1/v2 和小网表沿用内联方式。确定超额后，仅当前文档修订暂停自动尝试，显式重试和离页保存仍可执行。
-- `src/app/netlist_startup.js` 区分首次打开示例与恢复本地源码。模块名失效时保留解析结果供用户重选，从干净的模块视图开始。恢复失败或拒绝恢复不会用示例覆盖原存档。
-- 网表 Session v2 的可选 `selectedObjectRef` 保存 Single 的逻辑选区。自动保存和离开页面共用快照入口。`session_view_restore.js` 在画布安装后校验来源指纹、文档、模块、实例路径和实际对象，再通过现有选区命令同步高亮和 Inspector。恢复沿用已有相机，不追加视图历史。失效引用记录 `session.selection-unavailable` 警告，其余内容继续恢复。
+- `src/app/sessionState.js` 为同一标签页生成 `sessionStorage` 快照。含 `sourceFiles` 的会话使用 v3，保留有序的本地 `{name,text}` 或服务器 `{name,identity,serverRef}`。解析模型、文件路径和读取令牌不进入来源记录。多文件身份由各输入的名称、长度和指纹按顺序组合。
+- `src/persistence/session_view_storage.js` 在本地文本总长达到 65,536 个 UTF-16 码元时分离存储视图。新源一次写入基础快照，后续同源视图仅写 `netlistGraphBuilder.session.view.v2` 或 `.v3`，与同版本基础记录通过 `sessionBaseId` 关联。视图损坏时退回基础快照并记录 `session.view-invalid`。确定超额后，仅当前文档修订暂停自动尝试，显式重试和离页保存仍可执行。
+- `src/app/netlist_startup.js` 区分首次打开示例与恢复已保存来源。遇到服务器文件时先核验各项来源及组合身份，再载入设计。模块名失效时保留解析结果供用户重选，从干净的模块视图开始。恢复失败或拒绝恢复不会用示例覆盖原存档。
+- 网表 Session 的可选 `selectedObjectRef` 保存 Single 的逻辑选区。自动保存和离开页面共用快照入口。`session_view_restore.js` 在画布安装后校验来源指纹、文档、模块、实例路径和实际对象，再通过现有选区命令同步高亮和 Inspector。恢复沿用已有相机，不追加视图历史。失效引用记录 `session.selection-unavailable` 警告，其余内容继续恢复。
 - `src/app/session_compare_pair.js` 在普通本地 Compare 已提交时生成可选 `comparePair`（版本 1，仅来源指纹和两侧模块、根模块与规范路径）。恢复到 Single 后核对文档、指纹和两侧目标，仅向同一文档提供显式恢复入口。点击后复用 Compare 候选视图提交流程。失效配对记录 `session.compare-pair-unavailable`。Live、固定快照和已有 `comparePathView` 不走此分支。用户 Timing 报告不写入会话，内置示例使用用户报告时保存 `timingDisabled` 防止刷新后重新合成示例时序。
 - Golden 与会话共用 `src/app/archived_occurrence.js` 校验根模块和逐段规范实例路径，沿用层次解析的来源与深度规则，独立于导航树节点截断。Golden v5 显式标记 Search-first 时允许保存空几何。纯索引占位图不能单独导出 SVG。
 - 本地 Hierarchy 按不可变模块集合复用有界目录。一次构树只为每个定义解析一次子模块引用，按实例生成路径与循环标记。筛选在当前目录原位更新可见性，保留焦点和滚动位置。文档或修订更换后清除旧行。Live 目录只筛已读分支，异步结果须复核来源和请求代次。
-- `src/persistence/session_storage.js` 在保存失败时尽量写入轻量标记，保留旧 v2 或 v1 快照。带标记的副本不会自动恢复，常规网表启动时由用户明确选择是否打开。只有失败标记时提示重开原文件，记录 `session.no-saved-copy`。后续保存成功才解除标记。若浏览器禁止写入标记，当前页会持续提示误恢复风险。
+- `src/persistence/session_storage.js` 在保存失败时尽量写入轻量标记，保留之前可用的快照。带标记的副本不会自动恢复，常规网表启动时由用户明确选择是否打开。只有失败标记时提示重开原文件，记录 `session.no-saved-copy`。后续保存成功才解除标记。若浏览器禁止写入标记，当前页会持续提示误恢复风险。
 
 #### AnchorLayered 产品路径（2026-10-15）
 
@@ -318,7 +322,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **Debug 能力**：`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 一次性读取能力，默认关闭且不持久化。`workbench_controllers.js` 为 Golden 控件、Single/Compare 拖拽、Inspector 编辑和远程导航注入同一窄能力对象。Golden 诊断导出由 UI 与远程入口检查这份能力，无需开启 Adjust；普通 Golden 存取和独立 SVG 导出继续可用。切换 Adjust 会推进编辑代际并取消画布手势；已排队/挂载中的拖拽及旧 Inspector 回调不会在关闭或重新开启后提交。共享路由与 Session/Golden 已有覆盖恢复不受 Debug 开关影响。远程拒绝保持原异常，由 `remote_workbench.js` 拥有命令日志并记录一次 `DEBUG_REQUIRED`。
 - **应用用例与兼容入口**：Single/Compare 的 Debug 节点拖动与尺寸调整仅更新预览，松手后由工作区 Worker 基于自动图和手动覆盖重算路由与 Scene，不调用布局 Provider。无 Worker 时保留 `application/adjusted_view.js` 同步路径。`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。
-- **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。
+- **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。有文件的启动由 `app/startup_ir.js` 在独立授权下接收并校验宿主快照。只有目标参数时沿用无文件的 v1 清单。
 - **工作台界面偏好与视口桥接**：`contracts/workbench_ui_preferences.js` 定义面板开关、宽度与页签的规范化契约；`persistence/ui_preferences_codec.js` 处理版本化编解码，`platform/ui_preferences_storage.js` 封装 `localStorage`，`app/ui_preferences.js` 负责默认值与失败报告。该存储与网表 session、Cell Config、Golden、ViewHistory 分离，不保存网表或新增领域状态。`app/workbench_viewport_bridge.js` 将 shell 尺寸调整桥接到既有 Single/Compare 会话的 `viewport.set`，不记录视图历史、不重新布局。
 
 `viewportFrame` v1 是 camera transform 的参考元数据：`{version:1,viewBox:{x,y,width,height},viewportSize:{width,height}}`，size 为 CSS px，不含 DPR/client 偏移。transform/frame 经同一 `viewport.set` 原子更新；frame-only 更新不推进 computationRevision、不进入布局缓存或新增用户历史。Session、内存历史、已有 Compare 快照和配对记忆保存有效 frame；模块工作区仍不记 camera，普通 Golden 加载仍 Fit。
@@ -334,7 +338,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 - `native/` 编译生成独立的 Linux 单文件服务进程 `ngb`，不将 Verilog 解析器、布局引擎或 HTTP 服务静态链接进宿主 EDA 主程序。
 - 顶层 `CMakeLists.txt` 与 `native/CMakeLists.txt` 共享 `ngb` 构建目标；构建期自动扫描并嵌入全部前端静态资源，运行时无需外部 `src/` 目录。
-- 原生进程在监听端口前仅校验输入文件可读性，网表语法与配置语义交由浏览器前端校验；`ready` 消息仅表示本地监听与启动清单就绪。
+- 原生启动器在 `ready` 前检查并解析启动文件。存在启动网表时校验目标模块和聚焦实例。`ready` 表示服务与启动数据就绪，浏览器随后处理工作区应用和布局。
 - 会话状态管理采用 `<state-file>.lock` 独占文件锁防止并发冲突，结合可执行文件 inode、精确命令行状态路径与进程启动时间戳（`processStartTicks`）严格校验 `stop` / `--replace` 的进程所有权，并通过 `0600` 权限临时文件加原子 `rename` 写入状态。
 - 内置 HTTP 服务对并发连接数、请求头大小与读写超时均设有严格上限；`tools/eda/ngb.tcl` 通过解析 `ready` 消息等待服务就绪并保持管道，将所有异常真实抛回 EDA 宿主。详见 [Linux 指南](LINUX_SINGLE_FILE_LAUNCHER.md)。
 
@@ -464,9 +468,9 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 [Liberty 导入](../src/domains/netlist/liberty_import.js)拥有页面生命周期内的不可变附件，通过 generation 和 AbortSignal 拒绝过期结果。解析失败保留旧附件。通用 `application/cooperative_task.js` 驱动迭代，UI 通过窄命令和查询导入、取消或卸载。元素绑定归 `ui/workbench_elements.js`。
 
-`domains/netlist/liberty_source.js` 在同一附件导入生命周期内消费原生 File 或远程源的有界字节流，支持 gzip 解压、协作让出和取消。大文件和压缩文件与开发期工具共用 `parser/liberty_interface_extractor.js`，只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件直接解析并保留源位置。提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入或命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
+`domains/netlist/liberty_source.js` 在同一附件导入生命周期内读取浏览器本地 File 的有界字节流，支持 gzip 解压、协作让出和取消。大文件和压缩文件与服务端、开发期工具共用 `parser/liberty_interface_extractor.js`，只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件直接解析并保留源位置。提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入或命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
 
-`cellLibrary` 显式传入 workspace/feature 查询。full graph、布局衍生缓存与工作区 identity 使用不可变库引用身份；层次模板缓存同时核对库、配置、覆盖引用。替换/卸载取消旧工作区任务并通过现有 Single/Compare 生命周期重建。库没有 Session/Golden/localStorage 序列化；启动器仅通过上述分块协议传递输入，不拥有库模型。
+`cellLibrary` 显式传入 workspace/feature 查询。full graph、布局衍生缓存与工作区 identity 使用不可变库引用身份；层次模板缓存同时核对库、配置、覆盖引用。替换/卸载取消旧工作区任务并通过现有 Single/Compare 生命周期重建。服务器传入的库模型经 `domains/netlist/liberty_remote_model.js` 校验后提交给当前页。库不会序列化到 Session、Golden 或 localStorage。
 
 具体支持子集、资源限制与验证入口见 [实施计划](plans/liberty_reader_implementation.md) 和 [验证报告](research/liberty_reader_validation.md)。
 
@@ -478,7 +482,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 AIG 解析回复完成整棵对象图的只读保护后才允许复用内部记录。全图查询按不可变文档缓存，派生视图仍有独立的显示查询。结构 Worker 接收分析所需的拓扑数据，完整 CI 字段留在文档侧。高扇出高亮按帧应用差异，新选区以实际已绘制的角色为基准。
 
-`domains/aig/aig_level.js` 在归一化编号与源名称绑定之后解析层级记录的目标，在派生模型上从 PI 的 AT 传播拓扑层级。内部节点的显式 AT、RT 和 Slack 作为报告值保存。附件通过 AIG 候选工作区校验并随图提交，原文按图进入集合存档。[Level 文件规范](design/aig_level_format_spec.md)
+`domains/aig/aig_level.js` 在归一化编号与源名称绑定之后解析层级记录的目标，在派生模型上从 PI 的 AT 传播拓扑层级。内部节点的显式 AT、RT 和 Slack 作为报告值保存。附件通过 AIG 候选工作区校验并随图提交，服务器附件只传结构化行供浏览器绑定，集合按来源分别归档。[Level 文件规范](design/aig_level_format_spec.md)
 
 BLIF 的 `ci/newCiLv` 多列表格由独立 `aig_ci_level_text` 分支解析，按直接 `.inputs` 源名精确绑定 PI，只有 `newCiLv` 设初始层级。`ciInputData.fields` 保存有序原文本字段，Inspector 的长字段表按需展开，按原索引复制。元数据不进入拓扑和布局算法。新旧 Level 附件共用候选提交和集合恢复，互相替换时清理旧字段。`foundation/delimited_fields` 提供领域和通用导入共同使用的纯文本拆列工具。
 
@@ -499,7 +503,7 @@ ABC DOT 继续使用 v1。公共工作区在创建候选会话前调用领域的
 - 通用文件、拖放、全局粘贴及 Paste AIG 对话框通过 `quickInput` 分类，`workbench_input_bindings` 将 AIG 文本和当前 import request 交给 `domain_workbench.imports.openAigText`。该入口沿用同一个请求，不自行取消发起者；失败回传给对话框保留输入，旧 Scene 只在新工作区提交成功后替换。专用 Open AIG 按源内容/文件名推断 DOT 或 BLIF，不把 `.txt` 强制当作 DOT。
 - AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，`ui/aig_list_views.js` 按图、对象、结果和栏目管理位置。Source 的两组独立定位，兼容页数按较长组计算。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
 - `app/aig_collection_bindings.js` 连接文件入口、示例、图管理和 Level 移除。`app/aig_collection.js` 在确认激活后提交当前条目，按图保留视图。当前页面内的后退和前进历史由 Focused 控制器按图维护，移图时释放。图名可以重复，条目编号不重用。
-- `persistence/aig_collection_storage.js` 将单图和多图统一保存为 `ngb.aig-collection.v1` 清单（版本 3）和按图分开的 `ngb.aig-source.gN` 来源记录。视图变化复用未变的源码与 Level。旧的 `ngb.domain-workspace.v1` 单图存档仍可读，成功保存时迁移。先校验清单身份，再逐项核对来源和规范化版本。缺失条目单列提示，其他图可恢复。存储失败保留内存状态，提示重试，在来源集合变化或主动重试前停止重复写入。
+- `persistence/aig_collection_storage.js` 将单图和多图统一保存为 `ngb.aig-collection.v1` 清单（纯本地为版本 3，含服务器来源为版本 4）和按图分开的 `ngb.aig-source.gN` 来源记录。图和 Level 各自保存本地原文或服务器身份与引用。重载时非活动图也会重新获取并校验服务器结果，切图复用页内模型。旧的 `ngb.domain-workspace.v1` 单图存档仍可读，成功保存时迁移。先校验清单身份，再逐项核对来源和规范化版本。缺失条目单列提示，其他图可恢复。存储失败保留内存状态，提示重试，在来源集合变化或主动重试前停止重复写入。
 - Graphviz 几何缓存最多四项、合计 20000 节点。运行时按图分配身份，独立导入以文档隔离。缓存键还包括规范化和显示版本、字体、引擎版本、样式、范围、完整 DOT、标签与分层。相同条目切回或只改 Level 备注可复用相同投影的几何。源文档、分析、选区和视图修订按本次请求提交。Worker、WASM、场景和几何不落盘。
 - 仅结构编号路径使用 `aig_refinement` 和 `aig_shared_symmetry`。前者只重算分组拆分波及的邻接签名，后者仅在证明存在保持分组、方向、相位和重边数量的一一映射后跳过等价分支。结构编号工作量耗尽时，`aig.identity-budget` 记录节点数、已用工作量和上限。BLIF v3 不进入该搜索。
 - Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 10。Standard 与 Logic View 都可按同一驱动和相位跨越的实际层数为长扇出加入临时分叉。`aig_fanout_routes` 在公共几何转换之前校验并接回各原始边的曲线和箭头。模型、独立 DOT、选区和 SVG 都只保留原节点与原边。

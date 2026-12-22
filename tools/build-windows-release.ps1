@@ -100,6 +100,16 @@ function Start-DrainedProcess([System.Diagnostics.ProcessStartInfo]$Info) {
   }
 }
 
+# Check the parser before executing it or replacing an existing package.
+$parserDirectory = (Resolve-Path -LiteralPath $FileIrDirectory).Path
+$parser = Join-Path $parserDirectory "ngb-file-ir.exe"
+$parserManifest = Join-Path $parserDirectory "ngb-file-ir.build.json"
+& node (Join-Path $repoRoot "tools\build_file_ir_runtime.mjs") $parserDirectory --check-build x86_64-windows-gnu
+if ($LASTEXITCODE -ne 0) { throw "Parser build does not match the Windows source snapshot." }
+$parserBuild = Get-Content -Raw -Encoding UTF8 -LiteralPath $parserManifest | ConvertFrom-Json
+$protocol = & $parser --version
+if ($LASTEXITCODE -ne 0 -or $protocol -cne "ngb-file-ir/2") { throw "Incompatible offline file parser." }
+
 if (-not $SkipTests) {
   Push-Location -LiteralPath $repoRoot
   try {
@@ -132,13 +142,17 @@ foreach ($file in @("serve.py", "liberty_ir_job.py", "workbench_startup_ir.py", 
 $pythonBuild = if ($env:NGB_BUILD_PYTHON) { $env:NGB_BUILD_PYTHON } else { "python" }
 & $pythonBuild -I (Join-Path $repoRoot "tools\windows-launcher\package_runtime.py") $packageRoot
 if ($LASTEXITCODE -ne 0) { throw "Could not build the private Windows runtime." }
-$parserDirectory = (Resolve-Path -LiteralPath $FileIrDirectory).Path
-$parser = Join-Path $parserDirectory "ngb-file-ir.exe"
-$protocol = & $parser --version
-if ($LASTEXITCODE -ne 0 -or $protocol -cne "ngb-file-ir/2") { throw "Incompatible offline file parser." }
-Copy-Item -LiteralPath $parser -Destination (Join-Path $packageRoot "runtime")
+$packageRuntime = Join-Path $packageRoot "runtime"
+Copy-Item -LiteralPath $parserManifest -Destination $packageRuntime
+Copy-Item -LiteralPath $parser -Destination $packageRuntime
+if ((Get-AssetHash (Join-Path $packageRuntime "ngb-file-ir.exe")) -cne $parserBuild.binarySha256) {
+  throw "Parser binary changed during packaging."
+}
 foreach ($notice in @("QUICKJS-NG-LICENSE.txt", "ZLIB-LICENSE.txt")) {
   Copy-Item -LiteralPath (Join-Path $parserDirectory $notice) -Destination $packageRoot
+  if ((Get-AssetHash (Join-Path $packageRoot $notice)) -cne $parserBuild.notices.$notice) {
+    throw "Parser notice changed during packaging."
+  }
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot "tools\eda\ngb.tcl") -Destination $packageRoot
 

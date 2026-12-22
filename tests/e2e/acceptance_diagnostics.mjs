@@ -52,6 +52,17 @@ export function readAdapterRequestFailures(stderr, expectedCount) {
   return failures.length >= expectedCount ? failures : null;
 }
 
+// Install before newPage() so immediate navigations, reloads and parallel
+// tabs cannot outrun the Process Log observer.
+export async function observeContext(context, name) {
+  if (!audit) return;
+  await context.exposeFunction("__ngbObserveLog", ({level, code}) => record("process", name, level, code));
+  await context.addInitScript(() => {
+    window.addEventListener("ngb:process-log", ({detail}) => void window.__ngbObserveLog(detail));
+  });
+  context.on("page", page => void observePage(page, name, {standalone:true}));
+}
+
 export async function observePage(page, name, { standalone = false } = {}) {
   if (!audit) return;
   const scope = () => scopeOf(page, name);

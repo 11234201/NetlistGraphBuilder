@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
-import { browserEvidence, selectionEvidence } from "../../tools/release_evidence.mjs";
+import { browserEvidence, fileIrEvidence, partialFileIrEvidence, selectionEvidence } from "../../tools/release_evidence.mjs";
 import { expectedDiagnostics } from "../../tools/release_diagnostic_policy.mjs";
 import { pythonCounts, releaseEnvironment, requiredChecks, validateCheck, verifyReceipt } from "../../tools/release_policy.mjs";
 import { expectedStageProfileSha256, readStageFixtureNamesSync } from "../../tools/netlist_stage_policy.mjs";
@@ -34,10 +34,35 @@ function onlineRun() {
   };
 }
 
+function fileIrRecords() {
+  return ["node","python","elf"].flatMap(adapter => {
+    const ids = ["private-tab-a","private-tab-b"];
+    const clean = () => ({raw:0, uploads:0, leaked:0});
+    function row(scenario, done, command, restore, startup, data) {
+      const checks = scenario === "standard" ? ["local","pair","cancel","log","close","IR"] : [scenario];
+      return {commit, adapter, scenario, checks, failure:null, pageErrors:[], ...data,
+        ir:{rawRequests:0, uploads:0, leaked:0, unreadable:0, bytes:17036, cancelledFrames:0,
+          channels:{"input-ir":command, "restore-ir":restore, "startup-ir":startup},
+          frames:{...done}, completed:{...done}}};
+    }
+    return [
+      row("standard", {netlist:4, liberty:5, auto:3}, 11,1,0, {pages:[...ids],
+        large:{sizeBytes:65 * 1024 ** 2, numericRows:100}, transport:{rawRequests:0, irRequests:13, sharedFrames:1}}),
+      row("netlist", {netlist:10}, 6,4,0, {phase:"netlist passed", netlist:{...clean(), pages:[...ids], restores:5, frames:10}}),
+      row("attachment", {netlist:5, "cell-config":5, timing:8, golden:1, auto:1}, 8,0,12,
+        {phase:"attachments passed", attachments:{...clean(), opens:4, closes:4, diagnostics:4,
+          commands:{netlist:1, "cell-config":1, timing:4, golden:1, auto:1}, startup:{netlist:4, "cell-config":4, timing:4}}}),
+      row("aig", {aig:17, auto:5, level:7}, 17,12,0, {phase:"AIG passed",
+        aig:{...clean(), frames:{aig:17, auto:5, level:7}, restores:13, closes:12, diagnostics:adapter === "node" ? 4 : 3}})
+    ];
+  });
+}
+
 function validReport() {
   const checks = Object.fromEntries(Object.entries(requiredChecks("release")).map(([id, minimum]) =>
     [id, { status: "passed", passed: minimum, skipped: [], durationMs: 100 }]));
   for (const id of Object.keys(requiredChecks("yosys"))) checks[id].diagnostics = expectedDiagnostics(id);
+  Object.assign(checks.server_file_ir, fileIrEvidence(fileIrRecords(), commit), {diagnostics:expectedDiagnostics("server_file_ir")});
   Object.assign(checks.yosys_workflow_regressions, {
     lanes: {
       regressions: ["busy", "clock", "golden", "golden-rejected"],
@@ -67,12 +92,93 @@ function validReport() {
     fullNode: true, hardInvariants: true, strictRouting: true, fallbackForbidden: true,
     byStage: Object.fromEntries(["proc", "coarse", "mapped"].map(stage => [stage, { profiles: 94, failed: 0 }])),
     byMode: { bus: { profiles: 141, failed: 0 }, bits: { profiles: 141, failed: 0 } } });
-  return { schema: 3, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
+  return { schema: 4, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
     started: "2026-12-12T02:35:22.077Z", finished: "2026-12-12T02:38:58.569Z",
-    tools: { node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" },
+    tools: { fileIr:"ngb-file-ir/2", node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" },
     inputs: { netlistStages: { manifestPath: "/linux/private/snapshot.json", originalManifestPath: "/linux/pool/manifest.json", sha256: "c".repeat(64) } } };
 }
 const verify = report => verifyReceipt(report, commit, "1.2.3");
+
+test("file IR evidence requires all twelve real runs and drops local identifiers", () => {
+  const records = fileIrRecords();
+  assert.equal(requiredChecks("release").server_file_ir,12);
+  assert.equal(requiredChecks("yosys").server_file_ir,undefined);
+  assert.doesNotMatch(JSON.stringify(fileIrEvidence(records, commit)), /private-tab/);
+  const cancelled = records[0].ir;
+  cancelled.cancelledFrames++;
+  cancelled.frames.liberty++;
+  cancelled.completed.liberty++;
+  cancelled.channels["input-ir"]++;
+  assert.equal(fileIrEvidence(records, commit).passed, 12);
+  const partial = partialFileIrEvidence((adapter, scenario) => {
+    if (adapter === "python") return undefined;
+    if (adapter === "elf" && scenario === "attachment") throw new Error("private-JSON");
+    const record = records.find(row => row.adapter === adapter && row.scenario === scenario);
+    if (adapter === "elf" && scenario === "netlist") return {...record, failure:"private-error"};
+    return record;
+  }, commit);
+  assert.deepEqual([partial.executed, partial.failed, partial.missing], [8,2,4]);
+  assert.doesNotMatch(JSON.stringify(partial), /private-/);
+  for (const mutate of [
+    rows => rows.pop(),
+    rows => rows[7] = rows[3],
+    rows => rows[0].commit = "b".repeat(40),
+    rows => rows[0].failure = "exit after checks",
+    rows => rows[0].pages[1] = rows[0].pages[0],
+    rows => rows[0].pageErrors.push("crash"),
+    rows => rows[0].transport.rawRequests++,
+    rows => rows[1].netlist.frames--,
+    rows => rows[2].attachments.startup.timing--,
+    rows => rows[3].aig.unreadable = true,
+    rows => rows[3].aig.frames.level--,
+    rows => rows[4].checks.pop(),
+    rows => rows[5].phase = "restore Compare",
+    rows => rows[6].attachments.leaked = 1,
+    rows => rows[7].aig.uploads = 1,
+    rows => rows[8].ir.frames.secret = "sensitive"
+  ]) {
+    const changed = fileIrRecords();
+    mutate(changed);
+    assert.throws(() => fileIrEvidence(changed, commit), {code:"release.incomplete"});
+  }
+});
+
+test("portable file IR coverage rejects stale, partial, inconsistent and unscoped receipts", () => {
+  assert.equal(verify(validReport()), commit);
+  assert.throws(() => verify({...validReport(),schema:3}), {code:"release.incomplete"});
+  const old = validReport();
+  delete old.tools.fileIr;
+  assert.throws(() => verify(old), {code:"release.incomplete"});
+  for (const mutate of [
+    item => item.passed++,
+    item => item.fileIr.executed--,
+    item => item.fileIr.commit = "b".repeat(40),
+    item => item.fileIr.failed++,
+    item => item.fileIr.missing++,
+    item => item.fileIr.runs.pop(),
+    item => item.fileIr.runs[4] = item.fileIr.runs[0],
+    item => item.fileIr.runs[7].adapter = "windows",
+    item => item.fileIr.runs[0].details.largeBytes--,
+    item => item.fileIr.runs[0].ir.bytes = 0,
+    item => item.fileIr.runs[1].ir.channels["restore-ir"]--,
+    item => item.fileIr.runs[2].ir.channels["startup-ir"] = 0,
+    item => delete item.fileIr.runs[3].ir.frames.aig,
+    item => item.fileIr.runs[4].ir.completed.liberty--,
+    item => item.fileIr.runs[4].ir.cancelledFrames++,
+    item => item.fileIr.runs[5].details.pages = 1,
+    item => item.fileIr.runs[6].details.diagnostics--,
+    item => delete item.fileIr.runs[7].ir.frames.auto,
+    item => item.fileIr.runs[8].ir.untrusted = "raw source",
+    ...["leaked", "uploads", "rawRequests", "unreadable"].map(key => item => item.fileIr.runs[8].ir[key]++),
+    item => delete item.diagnostics["process/elf-standard/error/liberty.syntax-error"],
+    item => item.diagnostics["backend/node-netlist/error/FILE_CHANGED"]++,
+    item => item.diagnostics["console/python-aig/error/pageerror"] = 1
+  ]) {
+    const changed = validReport();
+    mutate(changed.checks.server_file_ir);
+    assert.throws(() => verify(changed), {code:"release.incomplete"});
+  }
+});
 
 test("daily commands stay independent of the two opt-in release entry points", () => {
   const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url)));
@@ -187,6 +293,8 @@ test("online large checks require six steps, fresh owner receipts, overlapping i
 
 test("release mode ignores partial QA selectors, inherited runner filters and relaxed budgets", () => {
   const original = { NGB_YOSYS_BROWSER: "0", NGB_YOSYS_WORKFLOW_LANE: "timing", NGB_QA_ONLY_CAPTION: "1",
+    NGB_ADAPTERS:"node", NGB_TEST_NETLIST_IR:"1", NGB_TEST_ATTACHMENT_IR:"1", NGB_TEST_AIG_IR:"1",
+    NGB_CHROME_BINARY:"/override", NGB_IR_TARGET:"windows", NGB_FILE_IR_RUNTIME:"/other", NGB_RELEASE_COMMIT:"wrong",
     NGB_PROTOCOL_ADAPTERS: "npm", MAPPED_CASE_TIMEOUT_MS: "999999", MAPPED_CASE_ROOT: "other",
     NGB_LAUNCHER_BIN: "/other/launcher", NGB_RUNTIME: "python", PYTHONOPTIMIZE: "1", PYTHON: "/other/python",
     NETLIST_STAGE_PROVIDER: "elk", NGB_NETLIST_STAGE_MANIFEST: "/fixtures/manifest.json",
@@ -199,6 +307,8 @@ test("release mode ignores partial QA selectors, inherited runner filters and re
   assert.equal(env.MAPPED_CASE_NO_COLLAPSE, "1");
   assert.equal(env.NGB_NETLIST_STAGE_MANIFEST, original.NGB_NETLIST_STAGE_MANIFEST);
   for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NODE_OPTIONS", "MAPPED_CASE_TIMEOUT_MS", "MAPPED_CASE_ROOT",
+    "NGB_ADAPTERS", "NGB_TEST_NETLIST_IR", "NGB_TEST_ATTACHMENT_IR", "NGB_TEST_AIG_IR",
+    "NGB_CHROME_BINARY", "NGB_IR_TARGET", "NGB_FILE_IR_RUNTIME", "NGB_RELEASE_COMMIT",
     "NGB_LAUNCHER_BIN", "NGB_RUNTIME", "PYTHONOPTIMIZE", "PYTHON", "NETLIST_STAGE_PROVIDER"])
     assert.ok(!Object.hasOwn(env, key), key);
 });

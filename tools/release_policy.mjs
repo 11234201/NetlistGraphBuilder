@@ -22,12 +22,66 @@ export const browserSuites = {
 };
 const dynamicChecks = {
   ...pythonSuites, ...browserSuites, live_provider: 9, native_events: 1, selection_events: 3,
-  selection_events_tcl_e2e: 4, selection_browser: 3, remote_protocol: 63
+  selection_events_tcl_e2e: 4, selection_browser: 3, remote_protocol: 69
 };
+// Each fixture has a fixed number of completed inputs. The number of frames
+// and the response sizes can differ between hosts. Pending pulls don't count.
+const fileIrCases = {
+  standard: {done:{auto:3, liberty:5, netlist:4}, command:11, restore:1, startup:0,
+    details:{pages:2, largeBytes:65 * 1024 ** 2, sharedFrames:1}},
+  netlist: {done:{netlist:10}, command:6, restore:4, startup:0, details:{pages:2, restores:5}},
+  attachment: {done:{"cell-config":5, netlist:5, timing:8, golden:1, auto:1}, command:8, restore:0, startup:12,
+    details:{opens:4, closes:4, diagnostics:4}},
+  aig: {done:{auto:5, aig:17, level:7}, command:17, restore:12, startup:0,
+    details:{restores:13, closes:12, diagnostics:3}}
+};
+export const fileIrHosts = ["node", "python", "elf"];
+export const fileIrScenarios = Object.keys(fileIrCases);
+const fileIrKeys = fileIrHosts.flatMap(host => fileIrScenarios.map(name => host + "/" + name));
+const exactFields = (value, keys) => !!value && exactSet(Object.keys(value), keys);
+
+export function validateFileIr(result) {
+  const data = result.fileIr;
+  demand(exactFields(data, ["commit","executed","failed","missing","runs"]) && /^[0-9a-f]{40}$/.test(data.commit) &&
+    data.executed === fileIrKeys.length && data.executed === result.passed && data.failed === 0 && data.missing === 0 &&
+    Array.isArray(data.runs) && exactSet(data.runs.map(run => run?.adapter + "/" + run?.scenario), fileIrKeys),
+    "Missing, duplicated or failed server file IR scenarios");
+  data.runs.forEach(validateFileIrRun);
+}
+
+export function validateFileIrRun(run) {
+  const sum = counts => Object.values(counts).reduce((a,b) => a+b, 0);
+  const {adapter, scenario, ir, details} = run;
+  const expected = fileIrCases[scenario];
+  const label = "Invalid server file IR evidence for " + adapter + "/" + scenario;
+  demand(exactFields(run, ["adapter","scenario","checks","ir","details"]) && fileIrHosts.includes(adapter) &&
+    fileIrScenarios.includes(scenario) && run.checks === (scenario === "standard" ? 6 : 1) &&
+    exactFields(details, Object.keys(expected.details)) &&
+    // Node includes a stack on the extra FILE_CHANGED restore refusal.
+    Object.entries(expected.details).every(([key,count]) => details[key] ===
+      count + Number(scenario === "aig" && adapter === "node" && key === "diagnostics")), label);
+  const kinds = Object.keys(expected.done);
+  demand(exactFields(ir, ["rawRequests","uploads","leaked","unreadable","frames","completed","bytes","channels","cancelledFrames"]) &&
+    (ir.cancelledFrames === 0 || (scenario === "standard" && ir.cancelledFrames === 1)) &&
+    [ir.rawRequests,ir.uploads,ir.leaked,ir.unreadable].every(value => value === 0) &&
+    exactFields(ir.frames, kinds) && exactFields(ir.completed, kinds) && kinds.every(kind =>
+      ir.completed[kind] === expected.done[kind] + (kind === "liberty" ? ir.cancelledFrames : 0) &&
+      Number.isSafeInteger(ir.frames[kind]) &&
+      ir.frames[kind] >= ir.completed[kind] && ir.frames[kind] <= ir.completed[kind] * 8192) &&
+    exactFields(ir.channels, ["input-ir","restore-ir","startup-ir"]) &&
+    [expected.command + ir.cancelledFrames,expected.restore,expected.startup].every((minimum, index) => {
+      const count = ir.channels[["input-ir","restore-ir","startup-ir"][index]];
+      return Number.isSafeInteger(count) && (minimum ? count >= minimum : count === 0);
+    }) && sum(ir.frames) === sum(ir.channels) && Number.isSafeInteger(ir.bytes) &&
+    ir.bytes >= sum(ir.frames) && ir.bytes <= sum(ir.frames) * (256 * 1024 + 128), label);
+}
+
 // The last fully verified Linux baseline. Check the discovered files as well
 // so additions to one file cannot compensate for a missing suite.
-const standardChecks = { unit: 3574, architecture: 1, mapped: 47, benchmark: 3, netlist_stages: 282 };
+const standardChecks = { server_file_ir:fileIrKeys.length, unit: 3574, architecture: 1, mapped: 47, benchmark: 3, netlist_stages: 282 };
 export const requiredChecks = mode => mode === "release" ? { ...dynamicChecks, ...standardChecks } : { ...dynamicChecks };
+
+export const requiresDiagnostics = id => Object.hasOwn(dynamicChecks, id) || id === "server_file_ir";
 
 export function releaseEnvironment(env) {
   const result = { ...env, NGB_YOSYS_BROWSER: "1", NGB_PROVIDER_ADAPTER: "node",
@@ -39,6 +93,8 @@ export function releaseEnvironment(env) {
     "MAX_TOTAL_VIOLATIONS", "BENCHMARK_SIZES", "BENCHMARK_RUNS", "BENCHMARK_PROVIDER",
     "NGB_RUNTIME", "NGB_LAUNCHER_BIN", "NGB_NODE_BINARY", "NGB_SERVE_SCRIPT",
     "NODE_TEST_CONTEXT", "NODE_OPTIONS", "PYTHON", "PYTHONOPTIMIZE", "NGB_RELEASE_AUDIT",
+    "NGB_ADAPTERS", "NGB_TEST_NETLIST_IR", "NGB_TEST_ATTACHMENT_IR", "NGB_TEST_AIG_IR", "NGB_TEST_GROUPS",
+    "NGB_CHROME_BINARY", "NGB_RELEASE_COMMIT", "NGB_IR_TARGET", "NGB_FILE_IR_RUNTIME",
     "NGB_LOG_DIR", "NGB_LOG_MAX_BYTES"]) delete result[key];
   return result;
 }
@@ -136,10 +192,11 @@ export function validateCheck(id, result, minimum) {
   const allowed = "Darwin verifies a live Unix listener with the installed Apple lsof";
   demand(Array.isArray(result.skipped) && (!result.skipped.length ||
     (id === "unit" && result.skipped.length === 1 && result.skipped[0] === allowed)), `${id} skipped required tests`);
-  if (Object.hasOwn(dynamicChecks, id)) {
+  if (requiresDiagnostics(id)) {
     const mismatch = diagnosticMismatch(id, result.diagnostics);
     demand(!mismatch, id + " diagnostics: " + mismatch);
   }
+  if (id === "server_file_ir") validateFileIr(result);
   if (id === "yosys_workflow_regressions") {
     demand(exactSet(Object.keys(result.lanes ?? {}), Object.keys(workflowLanes)), "Missing or unexpected workflows");
     for (const [lane, steps] of Object.entries(workflowLanes)) {
@@ -182,7 +239,7 @@ export function validateCheck(id, result, minimum) {
 }
 
 export function verifyReceipt(receipt, commit, version) {
-  demand(receipt?.schema === 3 && receipt.mode === "release" && receipt.status === "passed" && clean(receipt) &&
+  demand(receipt?.schema === 4 && receipt.mode === "release" && receipt.status === "passed" && clean(receipt) &&
     receipt.platform === "linux", "A completed Linux test:release report is required");
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString() === value;
@@ -192,9 +249,11 @@ export function verifyReceipt(receipt, commit, version) {
     receipt.tools[key].trim().length > 0), "Missing tool versions");
   demand(/^[0-9a-f]{40}$/.test(commit) && receipt.commit === commit && receipt.version === version,
     "Release report does not match the current commit and version");
+  demand(receipt.tools.fileIr === "ngb-file-ir/2", "Missing or incompatible file IR runtime");
   const required = requiredChecks("release");
   demand(exactSet(Object.keys(receipt.checks ?? {}), Object.keys(required)), "Missing or unexpected release checks");
   for (const [id, minimum] of Object.entries(required)) validateCheck(id, receipt.checks[id], minimum);
+  demand(receipt.checks.server_file_ir.fileIr.commit === commit, "Server file IR evidence belongs to another commit");
   demand(exactSet(receipt.checks.netlist_stages.caseNames, readStageFixtureNamesSync()), "Stage receipt differs from the checkout's actual fixture IDs");
   const input = receipt.inputs?.netlistStages;
   demand(input && ["manifestPath", "originalManifestPath"].every(key => typeof input[key] === "string" && input[key].trim().length > 0) &&

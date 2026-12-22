@@ -14,7 +14,9 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | Windows v1.10.4 增量升级 | [补丁 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.4-to-v1.10.6-win-x64-patch.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.4-to-v1.10.6-win-x64-patch.zip.sha256) | 退出程序，将补丁解压到独立目录，按包内 `README.txt` 安装或回滚 |
 | Windows v1.10.5 增量升级 | [补丁 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.5-to-v1.10.6-win-x64-patch.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.5-to-v1.10.6-win-x64-patch.zip.sha256) | 退出程序，将补丁解压到独立目录，按包内 `README.txt` 安装或回滚 |
 | Linux x64 离线版 | [v1.10.6 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.6-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.6/NetlistGraphBuilder-v1.10.6-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
-| 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
+| 源码运行 | 仓库根目录，使用 Node.js 18+，或 Python 3.6+ 和[配套文件解析器](docs/guide/server_file_ir_distribution.md) | `./ngb --no-open`，Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
+
+下文的服务器解析说明适用于当前源码和用它构建的程序。上表中的 v1.10.6 为已发布版本，更新时请同时更换服务程序与页面资源。
 
 首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)，Tcl / Python Shell 双向联动见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md)，接入内存级综合/STA 数据库见 [Live Snapshot Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
 
@@ -62,7 +64,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **SVG / Canvas 2D 与四象限画布** | `Settings → Display → Renderer`、`Fit view` | `Auto` 为 Whole、Focused 和 Show Path 各侧单独选择后端。Canvas 2D 下仍可导出 SVG。旧 Session 和 Golden 保留原坐标偏移。[渲染与恢复](docs/guide/04-layout-routing-and-adjust.md) |
 | **层次概览与跨层追踪** | `Overview`、实例引脚/模块端口双击、`Show Path → Across hierarchy` | 查看直接子模块边界连接，沿已验证端口进入/返回对应 occurrence，按明确端点抽取跨层路径；递归、黑盒与预算边界保留诊断。[层次浏览](docs/guide/03-netlist-navigation-and-views.md) · [路径教程](docs/guide/06-show-path.md) |
 | **SSH 工作台与多页/多 AIG** | `File → Open from server…`、启动终端、`cmd`、`ngb.tcl`、顶栏图选择器 | 四种启动器共用 185 条命令与 5 个简写；单个后端可配对多个浏览器页（`pages` / `use`），单页可通过 `aig add` / `Add AIG file(s)…` 保留并切换多份 AIG。 |
-| **AIG Level 层级与裕量报告** | `File → AIG + Level → Open levels…` / `Paste levels…`、`level open` | 支持主输入初始 `at_level` 偏移向下游传播拓扑层级与关键路径，以及逐点 AT / RT / Slack 报告（`Inspector → Analysis`）；Level 附件按所属 AIG 绑定并在切图与刷新后恢复。[格式规范](docs/design/aig_level_format_spec.md) |
+| **AIG Level 层级与裕量报告** | `File → AIG + Level → Open levels…` / `Paste levels…`、`level open` | 支持主输入初始 `at_level` 偏移向下游传播拓扑层级与关键路径，以及逐点 AT / RT / Slack 报告（`Inspector → Analysis`）；Level 附件按图绑定，刷新时逐一核验来源。[格式规范](docs/design/aig_level_format_spec.md) |
 | **多文件合并、注释属性与 Compare 侧文件** | `File → Netlist + Timing`、Compare `A files` / `B files`、`Inspector → Attributes` | 支持 `Add design/timing file(s)…` 叠加导入（同名模块按 `[filename]` 消歧）、Compare 两侧独立加载网表与时序，以及结构化 Verilog 注释属性（`module`/`port`/`net`/`instance`）解析。 |
 | **Show Path 路径级数** | 上下文栏 `Show Path` / `Navigator → Path → Apply → Path information` | 在 Starts 查看每个输入到所选 Ends 的最短和最长级数。仅指定起点时，使用报告中的 Auto ends。在 Ends 查看从查询起点到指定终点的级数（From start）。[教程与 BLIF 示例](docs/guide/06-show-path.md) |
 | **离线 AIG 工作区** | `File → AIG + Level`、Navigator → `Analysis` | 在 Whole 或 Focused 中查看 Standard / Logic View 曲线图、当前子图重收敛与 XOR / XNOR / MUX，支持多图切换、Level 层级报告、对象追踪、刷新恢复和 SVG 导出。 |
@@ -119,7 +121,7 @@ Windows 当前离线发布包为 `NetlistGraphBuilder-v1.10.6-win-x64.zip`，完
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 
-维护者在安装了 x64 CPython 3.10+、Node 和 .NET Framework 编译器的 Windows 构建机上打包。可用 `NGB_BUILD_PYTHON` 指定构建解释器。产物与 SHA-256 校验文件输出至 `dist/`。正式包需要同一 Git 提交在 Linux 上通过[标准发布验收](docs/release_acceptance.md)后生成的报告。
+维护者在安装了 x64 CPython 3.10+、Node 和 .NET Framework 编译器的 Windows 构建机上打包。可用 `NGB_BUILD_PYTHON` 指定构建解释器。先将 [Windows 文件解析器、构建清单及两份许可](docs/guide/server_file_ir_distribution.md#windows-发布准备)放在 `runtime/` 或通过 `-FileIrDirectory` 指定目录。产物与 SHA-256 校验文件输出至 `dist/`。正式包需要同一 Git 提交在 Linux 上通过[标准发布验收](docs/release_acceptance.md)后生成的报告。
 
 ```powershell
 # 正式包，从已验收的提交构建
@@ -143,7 +145,7 @@ chmod +x ngb
 
 保持终端中的服务运行，并在浏览器访问终端输出的地址；服务器环境按 [SSH 工作台](#ssh-工作台) 转发端口。该二进制在 Linux x86-64（glibc 2.35）环境下构建与验证，运行时使用系统基础库；旧发行版可按下面的源码方式构建，或使用 Node/Python 源码入口。
 
-从源码构建 Linux 单文件启动器需要 CMake 3.16+、支持 C++17 的编译器、POSIX threads 与构建期使用的 gzip；生成的二进制已内嵌全部前端源码、vendored ELK、Graphviz/Viz.js（含 WASM）与开源许可证，运行机器无需安装 Node.js、Python 或携带项目资源目录（仅依赖目标平台基础系统库与浏览器）：
+构建当前源码需要 CMake 3.16+、C11 与 C++17 编译器、POSIX threads、gzip、Node.js 和 Git。先按 [Linux 构建说明](docs/LINUX_SINGLE_FILE_LAUNCHER.md#2-从源码构建与测试) 设置 `NGB_QUICKJS_DIR` 和 `NGB_ZLIB_DIR`。生成的单文件 ELF 内嵌解析器、前端资源和许可证，运行时无需 Node.js 或 Python。
 
 ```bash
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON
@@ -169,13 +171,13 @@ VS Code 会自动在后台拉起预览服务，并在编辑器右侧的 Integrat
 远端 Linux 任务调用源码入口 `ngb`，默认按以下顺序选择运行时。
 
 1. 优先使用 Node.js 18+ 运行 `tools/serve.mjs`。
-2. 如果 Node.js 不可用，使用 Python 3.6+ 运行 `tools/serve.py`。Python 仍仅监听 IPv4 回环。
+2. 如果 Node.js 不可用，使用 Python 3.6+ 运行 `tools/serve.py`，监听 IPv4 回环。启动服务前会检查 `runtime/ngb-file-ir` 或 `NGB_FILE_IR_RUNTIME` 指定的解析器。
 3. 若两者均不可用，则在终端输出明确的诊断提示。
 
-因此，即便在无法运行新版 Node.js 官方二进制的旧版 Linux（如 CentOS 7）环境中，只要具备 Python 3 即可正常启动源码预览：
+旧版 Linux 使用 Python 后端时，请先在服务器上准备[同版解析器](docs/guide/server_file_ir_distribution.md)。下面的检查应输出 `ngb-file-ir/2`。
 
 ```bash
-python3 --version
+"${NGB_FILE_IR_RUNTIME:-./runtime/ngb-file-ir}" --version
 ```
 
 若当前 VS Code 版本不支持 `editor-browser` 调试类型，可依次执行 `Terminal > Run Task > Netlist Graph Builder: Serve`，在 `Ports` 面板确认转发 `4173` 端口，随后通过命令面板调用 `Browser: Open Integrated Browser` 访问 `http://127.0.0.1:4173/`。
@@ -184,7 +186,7 @@ python3 --version
 
 ### 命令行直接启动
 
-源码目录使用统一入口，自动选择可用的 Node.js 18+ 或 Python 3.6+，不需要 npm：
+源码目录使用统一入口，自动选择 Node.js 18+ 或 Python 3.6+。Python 服务需要配套解析器，见[通用源码启动入口](docs/UNIVERSAL_LAUNCHER.md)。
 
 ```bash
 ./ngb --no-open
@@ -209,7 +211,7 @@ Node.js、Python、Windows 离线版与 Linux 单文件 `ngb` 共享一致的业
 node tools/serve.mjs --netlist "C:\EDA jobs\design one.v" --timing "C:\EDA jobs\timing one.txt" --cell-config "C:\EDA jobs\cells.json" --module top --focus u0 --fanin-depth 1 --fanout-depth 2 --no-open
 ```
 
-使用 Python 时只需将命令前缀替换为 `python3 -u tools/serve.py`；使用 Windows 发布包时替换为 `NetlistGraphBuilder.exe`。常用参数说明如下：
+配置好解析器后，使用 Python 时可将命令前缀替换为 `python3 -u tools/serve.py`；使用 Windows 发布包时替换为 `NetlistGraphBuilder.exe`。常用参数说明如下：
 
 - `--netlist <path>`、`--timing <path>`、`--cell-config <path>`：指定启动时自动加载的输入文件路径（含空格路径请加引号）。
 - `--module <name>`、`--focus <instance>`：指定初始打开的模块名称与聚焦单元实例。
@@ -229,17 +231,19 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 其中 `start` 子命令可省略以兼容传统直接传参写法；`stop` 严格依据状态文件校验目标进程身份后安全终止服务，绝不按端口号盲目搜索或强杀无关进程。
 
-服务启动成功后输出的 `ready` JSON 仅包含文件名与目标摘要，绝不泄露网表、时序或配置原文：
+启动时指定文件后，`ready` 包含一次启动的访问链接和文件摘要。请保留完整 URL，转发时只改主机和端口。以下示例节选已隐去凭据。
 
 ```json
-{"event":"ready","host":"127.0.0.1","port":4173,"url":"http://127.0.0.1:4173/?startup=1","startup":{"netlist":"design one.v","timing":"timing one.txt","cellConfig":"cells.json","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
+{"event":"ready","host":"127.0.0.1","port":4173,"url":"http://127.0.0.1:4173/?startup=1#startupIr=REDACTED","startup":{"netlist":"design one.v","timing":"timing one.txt","cellConfig":"cells.json","module":"top","focus":"u0","faninDepth":1,"fanoutDepth":2}}
 ```
 
-当输入文件不可读、Cell Config JSON 结构非法、指定的 `module`/`focus` 在网表中不存在（Node 启动预校验）或数值参数越界时，启动器会在绑定端口前输出清晰报错并以非零状态码退出。可执行 `npm run test:launcher` 运行端到端启动协议测试。
+启动器在 `ready` 前解析启动文件。若文件不可读、Cell Config 结构非法、目标模块或实例在指定网表中不存在，或数值参数越界，启动器会报错并以非零状态码退出。可执行 `npm run test:launcher` 运行端到端启动协议测试。
 
 若启动时未指定任何输入文件，页面将默认加载内置示例网表。用户可随时通过顶部 `File` 菜单打开网表、时序或 AIG（`.dot` / `.blif`）及配套 `.level` 层级文件，也可向页面任意位置拖放 `.lib` / `.lib.gz` Liberty 库、`.v` / `.sv` / `.txt` 网表、`.dot` / `.blif` AIG、`.level` 层级报告、`.json` Layout Golden 及 `.log` 时序文件；当输入焦点不在文本框内时，直接按 `Ctrl+V` 即可粘贴剪贴板中的文件或文本。若只需临时查看一小段代码或报告，可分别点击 `File` 中的 `Paste netlist…`、`Paste timing…`、`Paste AIG…` 或 `Paste levels…`。
 
 ## SSH 工作台
+
+通过 `./ngb`、`bash ngb`、Linux 单文件或 Windows 离线版导入服务器文件时，服务端就地解析。SSH 只传输结构化结果（IR）、进度和诊断等信息。浏览器直接打开、拖放或粘贴的文件仍在浏览器解析，导入时不向服务器上传文件。大库可用 `liberty load /work/cells.lib --async`。若出现 `WAIT_TIMEOUT`，用 `job status <requestId>` 查询原任务，[继续等待或取消](docs/guide/08-remote-workbench-and-eda.md#liberty-大库加载与取消)。
 
 通过 SSH 转发打开 `ready.pairUrl`，本地网页的 **File → Open from server…** 可选择服务器文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 Level）。一个后端可配对多个页面。在启动终端输入 `pages` 查看页号，`use p1` 指定页面，随后用 `add`、`timing add`、`aig add`、`level open` 或 `files import` 增量加载。页内图选择器和 `module open` 均可切换该页保留的 AIG（每张图各自保留其 Level 附件、选区与视口）。npm、Linux ELF、Python 和 Windows 离线包共用 185 条命令与 5 个简写。`commands --available` 列出当前页适用的命令，`help <命令>` 显示参数。[启动、转发和 Tcl 示例](docs/LINUX_SINGLE_FILE_LAUNCHER.md#6-在-ssh-转发的页面中追加文件) · [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) · [完整命令表](docs/plans/remote_workbench_commands.md)
 
@@ -312,7 +316,7 @@ node tools/generate-large-example.mjs
 3. **全图与聚焦策略**：结构分组折叠（Group-collapse）已退出产品路线；映射网表回归、性能优化与大图交互均围绕完整图、`Search-first` 与 `Focused` 局部图构建（旧存档中的折叠字段仅作向后兼容忽略）。
 4. **自动选择与渐进渲染**　Whole、Focused 和 Show Path 的最终显示图超过 1,000 个节点或 8,000 条物理线段时，`Auto` 选择 Canvas 2D。Compare 两侧各自判断。独立的层次概览使用 SVG。SVG 视图的可见节点与连线总数达到 400 时分批绘制，完成后恢复完整几何、标签与点击热区。
 5. **缩放细节**　按实际 CSS 缩放倍率显示三个层次。低于 `0.25` 时显示概览，`0.25` 至不足 `0.65` 时显示中等细节，从 `0.65` 起显示完整细节。平移和缩放不会改变渲染后端。
-6. **会话恢复**　同一标签页刷新后可从 `sessionStorage` 恢复已保存的本地设计和视图。Live Provider 的只读快照只在当前页面保留导航历史，重新打开时需要连接数据源。
+6. **会话恢复**　同一标签页可恢复已保存的本地设计和视图。服务器文件需原服务仍在运行、同页重新获准并核验文件身份。内联 `--text` 输入需重新提交，Liberty 需重新加载。Live Provider 的只读快照仅在当前页面保留导航历史。
 7. **Debug 手工微调**：以 `?debug=1` 打开页面后，在 `AnchorLayered` 和 `ELK` 下均可开启 `Debug: Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
 8. **间距吸附与引脚可读性**：`Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
 

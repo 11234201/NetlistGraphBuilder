@@ -44,7 +44,7 @@ NGB_ADAPTERS=node,python,elf NGB_NATIVE_BINARY="$PWD/build-elf/ngb" \
   npm run test:page-isolation
 ~~~
 
-先按 5.1 配置 SSH。在客户端用 `NGB_ADAPTERS=node,python,elf` 运行 `npm run test:remote-liberty-ir`，`NGB_NATIVE_BINARY`、`NGB_FILE_IR_RUNTIME`、`NGB_LIBERTY_STREAM_SOURCE` 填远端绝对路径。Windows 使用 `npm run release:windows -- -PackageSuffix ir-dev -SkipTests -FileIrDirectory <本机解析器目录>`，目录须同时包含程序和两份许可。按 5.3 设置可执行文件，设置 `NGB_ADAPTERS=windows` 后单独运行双页验证。
+先按 5.1 配置 SSH。在客户端用 `NGB_ADAPTERS=node,python,elf` 运行 `npm run test:remote-liberty-ir`，`NGB_NATIVE_BINARY`、`NGB_FILE_IR_RUNTIME`、`NGB_LIBERTY_STREAM_SOURCE` 填远端绝对路径。Windows 使用 `npm run release:windows -- -PackageSuffix ir-dev -SkipTests -FileIrDirectory <本机解析器目录>`，目录须同时包含程序、构建清单和两份许可。按 5.3 设置可执行文件，设置 `NGB_ADAPTERS=windows` 后单独运行双页验证。
 
 ## 开始每个工作包之前
 
@@ -326,6 +326,8 @@ export NGB_REMOTE_ROOT="${NGB_REMOTE_ROOT:?Set the remote checkout path first}"
 npm run test:remote-workbench
 ```
 
+同一环境单独设 `NGB_TEST_DENSE_IR=1 NGB_ADAPTERS=node` 后运行 `npm run test:remote-liberty-ir`。该场景在远端生成高密度库和网表，记录结果帧字节、回执及 Search-first 查询，不使用用户数据。
+
 **VS Code Remote-SSH 手动复核**。在测试检出目录使用 `./ngb` 或 `bash ngb`，通过转发端口在本机浏览器打开对应配对页面。选择测试网表并记录初始库。浏览器开发者工具保留网络记录，只在受控夹具会话查看请求，敏感内容不得导出。以下示例在 `ngb>` 逐条执行，尖括号替换为实际值。
 
 ```text
@@ -345,9 +347,10 @@ liberty status
 
 ### 5.3 Windows 与回退演练
 
-Windows 开发验证可用 `npm run release:windows -- -PackageSuffix local`。正式验证在同一候选提交、已复制可信报告并设置测试机工具路径后运行。`NGB_WINDOWS_ZIP` 与 `NGB_WINDOWS_EXE` 分别指向本次生成的包和解压的可执行文件，`NGB_TCLSH` 指向可用 Tcl 解释器。每步核对退出码，失败时停止。
+按 [Windows 离线包](../release_acceptance.md) 配好 `NGB_FILE_IR_DIRECTORY`，Windows 开发验证可用 `npm run release:windows -- -PackageSuffix local`。正式验证在同一候选提交、已复制可信报告并设置测试机工具路径后运行。`NGB_WINDOWS_ZIP` 与 `NGB_WINDOWS_EXE` 分别指向本次生成的包和解压的可执行文件，`NGB_TCLSH` 指向可用 Tcl 解释器。每步核对退出码，失败时停止。
 
 ```powershell
+$env:NGB_RELEASE_COMMIT = git rev-parse HEAD
 node tools/release_acceptance.mjs verify .\report.json
 npm run release:windows -- -AcceptanceReport .\report.json
 node tests/e2e/windows_remote_workbench.mjs "$env:NGB_WINDOWS_ZIP"

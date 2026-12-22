@@ -8,6 +8,8 @@
 
 ## 2.1 从 File 菜单打开与追加文件
 
+普通文件选择、拖放和粘贴都在当前浏览器解析。`Open from server…`、命令行与启动参数指定的文件在服务端解析，页面只接收结构化结果和进度等信息。详见[文件在哪里解析](08-remote-workbench-and-eda.md#文件在哪里解析)。
+
 点击全局栏 `File` 菜单，顶部为统一入口，下方按 **`Netlist + Timing`**、**`AIG + Level`** 与 **`Export & snapshots`** 分组：
 
 - **`Open design…`**：支持同时单选或多选 `.v`、`.sv`、`.dot`、`.blif`、`.level`、`.txt`、`.csv`、`.tsv`、`.timing`、`.sta`、`.log`、`.rpt`、`.json`，自动识别并配对导入 Verilog + Timing 或 AIG + Level。
@@ -158,7 +160,7 @@ endmodule
 - `.lib`、`.lib.gz` 和粘贴文本使用相同的语句边界规则。跳过的 `area`、`capacitance`、`fanout_length(...)`、`values(...)` 等元数据可以用换行代替分号。数值可以写在冒号的下一行，组头后的 `{` 也可以另起一行。`direction`、`function`、`members(...)` 等接口属性仍须用分号结束。若错误指向下一条属性的冒号，请检查上一条语句的分号。
 - 支持标量接口、`pg_pin`、`ff` / `latch` 标记、三态标记，以及带显式 `type` 位范围的同方向 `bus`。常见 `AND` / `NAND` / `OR` / `NOR` / `XOR` / `XNOR` / `BUF` / `INV` / `MUX` 采用有界布尔识别；复杂逻辑、常量、多输出、锁存器与三态单元保持保守展示。面板展示前 20 条告警（完整告警保留在库模型中）。
 - 大于 64 MiB 的文件和 `.lib.gz` 会分块提取接口，保留 cell/pin、原始 `function`、顺序及三态属性，跳过 timing/power 数值表。提取输入的来源以 `[interface]` 标明，诊断中的解析行列针对提取文本，扫描错误则定位原文件；小型未压缩文件沿用原解析输入。
-- 工作台命令 `liberty load`、服务器选择器及 `files import` 中扩展名为 `.lib`/`.lib.gz` 的文件共用有界传输；其它整文本输入仍受命令行单文件 16 MiB、批次 24 MiB 限制。读取期间文件变化会拒绝本次导入并保留旧库，取消可用 `liberty cancel` 或面板 `Cancel import`。
+- `liberty load`、服务器选择器和 `files import` 中的 `.lib` / `.lib.gz` 在服务器读取、解压和提取接口。读取期间文件变化会拒绝本次导入并保留旧库，取消可用 `liberty cancel` 或面板 `Cancel import`。
 - **暂不支持**：`include_file`、二进制 `.db`、`bundle` 位映射、`bus` 成员区间简写；Liberty 仅辅助方向与门类型识别，不执行 STA 延时计算，命令行启动器暂不设 `--liberty` 参数。
 
 | 输入或保留内容 | 上限 |
@@ -182,7 +184,7 @@ ngb> job wait <request-id> --timeout 1200000
 
 将 `<request-id>` 换成第一条回执返回的请求号；`--timeout` 单位为毫秒。默认等待 90 秒，返回 `WAIT_TIMEOUT` 且 `jobStatus=executing` 时继续查询同一任务，不必重复提交。需要停止时执行 `liberty cancel`，或点击面板 `Cancel import`；完成后再用 `liberty status` 查看当前库，并在 `Inspector → Attributes` 核对单元的函数和来源。独立 shell 的完整调用见 [8.3 命令行与异步任务](08-remote-workbench-and-eda.md#83-独立进程-cmd-子命令与异步任务)。
 
-2026-12-02 的性能参考如下。测试在 Xeon Gold 6248R、Chrome 146 上运行，宿主与浏览器位于同一机器，未清系统文件缓存；使用两 cell 和大量 timing/power 数值表构成的完整合成库。
+以下为 **2026-12-02 旧版传输流程** 的历史数据。该次测试把库文件分块发到浏览器解析，不能用于估算当前 SSH 服务端解析的耗时。测试使用 Xeon Gold 6248R、Chrome 146，宿主与浏览器位于同一机器，未清系统文件缓存。合成库包含两个 cell 和大量 timing/power 数值表。
 
 | 测量 | 实测结果 |
 | --- | --- |

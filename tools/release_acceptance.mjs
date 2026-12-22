@@ -5,10 +5,10 @@ import * as os from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProcessLog } from "../src/app/processLog.js";
-import { browserEvidence, selectionEvidence } from "./release_evidence.mjs";
+import { browserEvidence, fileIrEvidence, partialFileIrEvidence, selectionEvidence } from "./release_evidence.mjs";
 import { collectDiagnostics } from "./release_diagnostics.mjs";
-import { browserSuites, demand, pythonCounts, pythonSuites, releaseEnvironment,
-  requiredChecks, validateCheck, verifyReceipt } from "./release_policy.mjs";
+import { browserSuites, demand, fileIrHosts, fileIrScenarios, pythonCounts, pythonSuites, releaseEnvironment,
+  requiredChecks, requiresDiagnostics, validateCheck, verifyReceipt } from "./release_policy.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { readStageFixtureNames, resolveStageManifest, stageMatrixEvidence, validateStageManifest } from "./netlist_stage_policy.mjs";
 
@@ -93,7 +93,15 @@ async function preflight() {
   env.NGB_PLAYWRIGHT_MODULE ||= "playwright";
   const { chromium } = await import(env.NGB_PLAYWRIGHT_MODULE);
   env.NGB_CHROME = which(env.NGB_CHROME || chromium.executablePath());
-  receipt.tools = { node: process.version, yosys: probe(env.NGB_YOSYS_BINARY, "-V"),
+  // Python launchers run in several parallel suites before the CMake build
+  // has finished. Give this run a fresh parser from the checked-out sources.
+  const runtime = join(directory, "runtime");
+  await runProcess(process.execPath, ["tools/build_file_ir_runtime.mjs", runtime],
+    join(directory, "parser-build.log"), {cwd:root, env});
+  env.NGB_FILE_IR_RUNTIME = join(runtime, "ngb-file-ir");
+  const fileIr = probe(env.NGB_FILE_IR_RUNTIME, "--version");
+  demand(fileIr === "ngb-file-ir/2", "Incompatible release file IR runtime");
+  receipt.tools = { fileIr, node: process.version, yosys: probe(env.NGB_YOSYS_BINARY, "-V"),
     python: probe(env.NGB_PYTHON, "--version"), chrome: probe(env.NGB_CHROME, "--version") };
 }
 
@@ -136,7 +144,7 @@ async function execute(id) {
   const counts = path + ".counts.json";
   const settings = { ...env, NGB_RELEASE_COUNTS: counts, NGB_RELEASE_EVIDENCE: path,
     NGB_NATIVE_BINARY: join(build(), "native/ngb") };
-  if (Object.hasOwn(requiredChecks("yosys"), id)) {
+  if (requiresDiagnostics(id)) {
     settings.NGB_RELEASE_AUDIT = path + ".diagnostics.jsonl";
     settings.NGB_LOG_DIR = join(path, "launcher");
   }
@@ -178,6 +186,30 @@ async function execute(id) {
     return selectionEvidence(read(join(path, "selection_events_browser.json")));
   }
   if (id === "remote_protocol") return test("tests/e2e/remote_workbench_protocol.mjs", settings.NGB_NATIVE_BINARY, env.NGB_PYTHON);
+  if (id === "server_file_ir") {
+    const records = [];
+    for (const scenario of fileIrScenarios) {
+      const folder = join(path, scenario);
+      Object.assign(settings, {
+        NGB_ADAPTERS:fileIrHosts.join(","), NGB_RELEASE_COMMIT:receipt.commit, NGB_RELEASE_EVIDENCE:folder,
+        NGB_TEST_NETLIST_IR:scenario === "netlist" ? "1" : "0",
+        NGB_TEST_ATTACHMENT_IR:scenario === "attachment" ? "1" : "0",
+        NGB_TEST_AIG_IR:scenario === "aig" ? "1" : "0"
+      });
+      await node("tests/e2e/workbench_page_isolation.mjs");
+      const entries = readdirSync(folder, {withFileTypes:true});
+      demand(entries.length === fileIrHosts.length && entries.every(dir => dir.isDirectory() && fileIrHosts.includes(dir.name)),
+        "Missing or unexpected server file IR evidence directory");
+      for (const {name} of entries) {
+        let record;
+        try { record = read(join(folder, name, "acceptance.json")); }
+        catch { throw new Error("Missing or invalid server file IR evidence for " + name + "/" + scenario); }
+        demand(record?.adapter === name && record.scenario === scenario, "Wrong server file IR evidence location");
+        records.push(record);
+      }
+    }
+    return fileIrEvidence(records, receipt.commit);
+  }
   if (id === "unit") return test("tools/run-unit-tests.mjs");
   if (id === "architecture") {
     await node("tools/check_architecture.mjs");
@@ -217,7 +249,7 @@ async function runGroup(ids) {
     let diagnostics, attemptedAudit = false;
     try {
       const result = { status: "passed", skipped: [], ...await execute(id), durationMs: Date.now() - started };
-      if (Object.hasOwn(requiredChecks("yosys"), id)) {
+      if (requiresDiagnostics(id)) {
         attemptedAudit = true;
         diagnostics = await collectDiagnostics(id, join(directory, id));
         result.diagnostics = diagnostics;
@@ -227,12 +259,18 @@ async function runGroup(ids) {
       console.log(`PASS ${id} (${result.passed} checks, ${result.durationMs} ms)`);
     } catch (error) {
       if (cancelled) return;
-      if (!attemptedAudit && Object.hasOwn(requiredChecks("yosys"), id)) {
+      if (!attemptedAudit && requiresDiagnostics(id)) {
         // Retain partial observations without replacing the original test error.
         try { diagnostics = await collectDiagnostics(id, join(directory, id)); }
         catch (auditError) { failure(auditError, id); }
       }
       receipt.checks[id] = { status: "failed", durationMs: Date.now() - started, diagnostics };
+      if (id === "server_file_ir") {
+        receipt.checks[id].fileIr = partialFileIrEvidence((adapter, scenario) => {
+          const file = join(directory, id, scenario, adapter, "acceptance.json");
+          return existsSync(file) ? read(file) : undefined;
+        }, receipt.commit);
+      }
       failure(error, id);
     }
     save();
@@ -246,6 +284,8 @@ async function main() {
     const commit = head();
     checkCheckout(commit, ["package.json", "tools/release_acceptance.mjs", "tools/release_policy.mjs",
       "tools/release_evidence.mjs", "tools/release_diagnostics.mjs", "tools/release_diagnostic_policy.mjs",
+      "tests/e2e/file_ir_acceptance.mjs", "tests/e2e/workbench_page_isolation.mjs",
+      "tests/e2e/netlist_ir_pages.mjs", "tests/e2e/attachment_ir_pages.mjs", "tests/e2e/aig_ir_pages.mjs",
       "tests/e2e/acceptance_diagnostics.mjs", "tests/e2e/acceptance_diagnostics.py",
       "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs", "tools/fixture_worker_output.mjs",
       "tools/build-windows-release.ps1", "tests/fixtures/mapped", "src/layout/providerDefaults.js",
@@ -258,7 +298,7 @@ async function main() {
   mkdirSync(base, { recursive: true });
   directory = mkdtempSync(join(base, mode + "-"));
   console.log("Acceptance report " + join(directory, "report.json"));
-  receipt = { schema: 3, mode, status: "running", platform: process.platform, version: version(),
+  receipt = { schema: 4, mode, status: "running", platform: process.platform, version: version(),
     started: new Date().toISOString(), checks: {} };
   if (mode === "release") receipt.commit = head();
   await preflight();
@@ -271,7 +311,7 @@ async function main() {
     ["native_events", "selection_events", "selection_events_tcl_e2e", "selection_browser", "remote_protocol"]
   ];
   if (mode === "release") {
-    groups[2].push("unit", "architecture");
+    groups[2].push("server_file_ir", "unit", "architecture");
     groups.push(["mapped", "benchmark"]);
   }
   if (os.availableParallelism?.() >= 8) await Promise.all(groups.map(runGroup));

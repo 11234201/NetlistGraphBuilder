@@ -10,6 +10,8 @@ import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_tes
 import { writeLargeLiberty } from "./liberty_stream_fixture.mjs";
 import { verifyNetlistPages } from "./netlist_ir_pages.mjs";
 import { prepareAttachmentFiles, verifyAttachmentPages } from "./attachment_ir_pages.mjs";
+import { observeBackend } from "./acceptance_diagnostics.mjs";
+import { observeFileIrAcceptance } from "./file_ir_acceptance.mjs";
 
 // NGB_ADAPTERS=node,python,elf node tests/e2e/workbench_page_isolation.mjs
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -21,6 +23,9 @@ const launchers = {
   windows: [process.env.NGB_WINDOWS_EXE]
 };
 const attachments = process.env.NGB_TEST_ATTACHMENT_IR === "1";
+const scenario = attachments ? "attachment" : process.env.NGB_TEST_AIG_IR === "1" ? "aig" :
+  process.env.NGB_TEST_NETLIST_IR === "1" ? "netlist" : "standard";
+const evidence = process.env.NGB_RELEASE_EVIDENCE;
 const adapters = (process.env.NGB_ADAPTERS || "node,python").split(",").map(value => value.trim());
 for (const name of adapters) assert.ok(Object.hasOwn(launchers, name), "Unknown adapter: " + name);
 if (adapters.includes("windows")) assert.ok(launchers.windows[0], "Set NGB_WINDOWS_EXE to the offline launcher");
@@ -29,7 +34,7 @@ await mkdir(output, { recursive: true });
 const dir = await mkdtemp(join(output, "page_isolation_"));
 const shared = join(dir, "shared.lib");
 const malformed = join(dir, "invalid.lib");
-const large = attachments || process.env.NGB_TEST_AIG_IR === "1" || process.env.NGB_TEST_NETLIST_IR === "1" ? undefined : await writeLargeLiberty(shared, 65 * 1024 ** 2);
+const large = scenario === "standard" ? await writeLargeLiberty(shared, 65 * 1024 ** 2) : undefined;
 await writeFile(malformed, 'library(t){cell(C){pin(Y){direction:output\nfunction:"A";}}}');
 
 // Identical basenames make page- or path-insensitive result reuse observable.
@@ -194,6 +199,9 @@ async function beginSharedRead(tab, id) {
             window.fetch = original;
             const response = await original.call(window, url, options);
             if (!response.ok) return response;
+            // Hold a complete real response. Aborting after headers alone can
+            // discard the body before the browser transport audit sees it.
+            await response.clone().arrayBuffer();
             gate.held = true;
             await barrier;
             options.signal?.throwIfAborted();
@@ -332,7 +340,10 @@ async function exercise(context, url, cli, report) {
 async function verify(adapter) {
   const [exe, ...prefix] = launchers[adapter];
   const state = join(dir, adapter + ".state");
-  const options = { cwd: project, windowsHide: true, env: { ...process.env, NGB_LOG_DIR: join(dir, adapter + "-logs") } };
+  const outputDir = evidence ? join(evidence, adapter) : dir;
+  if (evidence) await mkdir(outputDir, {recursive:true});
+  const logs = join(outputDir, evidence ? "logs" : adapter + "-logs");
+  const options = { cwd: project, windowsHide: true, env: { ...process.env, NGB_LOG_DIR: logs } };
   async function put(name, text) {
     const file = join(dir, name);
     await writeFile(file, text);
@@ -342,7 +353,8 @@ async function verify(adapter) {
   const server = spawn(exe, [...prefix, "start", "--no-open", "--port", "0", "--no-interactive",
     "--state-file", state, "--browse-root", dir, ...(files?.args || [])], options);
   const lines = createInterface({ input: server.stdout });
-  server.stderr.on("data", data => process.stderr.write(data));
+  if (evidence) observeBackend(server, adapter + "-" + scenario);
+  else server.stderr.on("data", data => process.stderr.write(data));
   const report = { adapter, large, checks: [], pageErrors: [] };
   async function cli(...args) {
     const child = spawn(exe, [...prefix, "cmd", "--state-file", state, ...args], options);
@@ -355,7 +367,7 @@ async function verify(adapter) {
     assert.ok(output.trim(), "No command receipt. " + errors);
     return JSON.parse(output);
   }
-  let browser, failure;
+  let browser, failure, finish;
   try {
     const startup = new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -367,22 +379,25 @@ async function verify(adapter) {
     browser = await chromium.launch({ headless: true, args: ["--no-sandbox"],
       executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    finish = await observeFileIrAcceptance({context, adapter, scenario, report});
     context.setDefaultTimeout(20000);
     const command = ({id}, ...args) => cli("--page", id, ...args);
     if (attachments) {
       await verifyAttachmentPages({context, url:ready.url, pairUrl:ready.pairUrl, report, command, files});
       report.checks.push("Startup authorization, refresh, isolated attachments and partial import over IR");
-    } else if (process.env.NGB_TEST_AIG_IR === "1") {
+    } else if (scenario === "aig") {
       const {verifyAigPages} = await import("./aig_ir_pages.mjs");
       await verifyAigPages({context, url:ready.pairUrl, report, command, put});
       report.checks.push("AIG collection, Level pairing, recovery and tab isolation over IR");
-    } else if (process.env.NGB_TEST_NETLIST_IR === "1") {
+    } else if (scenario === "netlist") {
       await verifyNetlistPages({context, url:ready.pairUrl, report, command, put});
       report.checks.push("Server netlists, Compare, mixed recovery and changed-file refusal across two pages");
     } else {
       await exerciseLocal(context, ready.url, cli, report);
       await exercise(context, ready.pairUrl, cli, report);
     }
+    await finish();
+    finish = null;
     await closeBrowserTestResources({ browser });
     browser = null;
     await promisify(execFile)(exe, [...prefix, "stop", "--state-file", state], { ...options, timeout: 15000 });
@@ -390,6 +405,7 @@ async function verify(adapter) {
       await withBrowserTestTimeout(() => once(server, "exit"), 10000, "Workbench host exit");
     assert.equal(server.exitCode, 0, "Unexpected host termination: " + server.signalCode);
   } catch (error) { failure = error; }
+  if (finish) await finish().catch(error => { failure ??= error; });
   try { await closeBrowserTestResources({ browser, server }); }
   catch (error) { failure = failure ? new AggregateError([failure, error], "Test and cleanup failed") : error; }
   if (attachments && failure) {
@@ -397,7 +413,7 @@ async function verify(adapter) {
     failure = new Error([report.phase, failure.name, location].filter(Boolean).join(" "));
   }
   report.failure = failure?.message || null;
-  await writeFile(join(dir, adapter + ".json"), JSON.stringify(report, null, 2) + "\n");
+  await writeFile(join(outputDir, evidence ? "acceptance.json" : adapter + ".json"), JSON.stringify(report, null, 2) + "\n");
   if (failure) throw failure;
   console.log(adapter, report.checks);
 }

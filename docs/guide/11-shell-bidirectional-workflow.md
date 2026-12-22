@@ -337,5 +337,5 @@ qa_cleanup
 - **常见报错速查**：
   - `NGB NO_CONNECTION`（`Start a GUI session with gui_start first`）：尚未调用 `gui_start`，或已调用 `gui_stop`。
   - `NGB EVENT_SESSION_REQUIRED`（`OnSelection requires a session managed by StartGui`）：`OnSelection` 需要从 `StartGui` 记录的 `pairUrl` 读取本机端口与会话令牌，不能仅靠无令牌的 `Connect` 订阅。
-  - 端口转发后浏览器提示无法连接：核对本地转发端口是否与 `pairUrl` 端口一致（若映射为本地其他端口，仅替换 URL 中的端口号，**保留路径与 `#ngb=...` 片段**）。
+  - 端口转发后浏览器提示无法连接：核对本地转发端口是否与 `pairUrl` 端口一致（若映射为本地其他端口，仅替换 URL 中的端口号，**保留路径、查询参数和 `#` 后的完整授权片段**）。
   - Shell 异常强杀后残留旧状态文件：先用 `ngb status --state-file <state>` 确认进程已退出，再使用 `gui_start -replace 1` 或清理失效状态文件后重连。

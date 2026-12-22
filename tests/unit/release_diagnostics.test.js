@@ -8,6 +8,7 @@ import test from "node:test";
 import { collectDiagnostics } from "../../tools/release_diagnostics.mjs";
 import { diagnosticMismatch, expectedDiagnostics } from "../../tools/release_diagnostic_policy.mjs";
 import { readAdapterRequestFailures } from "../e2e/acceptance_diagnostics.mjs";
+import { observeFileIrAcceptance } from "../e2e/file_ir_acceptance.mjs";
 
 test("adapter waits for both complete request records and exposes extras to the strict count", () => {
   const record = (operation, message) => JSON.stringify({ level: "error", details: {
@@ -92,6 +93,74 @@ test("rotated launcher records count once per original event and runner warnings
     writeFileSync(other + ".log", warning + "\npassed\n");
     assert.match(diagnosticMismatch("native_events", await collectDiagnostics("native_events", other)), /warning\/unstructured/);
   }
+});
+
+test("file IR diagnostics scope multiple parallel tabs and launcher files to one host and scenario", async t => {
+  const path = fixture(t);
+  const old = process.env.NGB_RELEASE_AUDIT;
+  process.env.NGB_RELEASE_AUDIT = path + ".diagnostics.jsonl";
+  const observer = await import("../e2e/acceptance_diagnostics.mjs?ir-test").finally(() => {
+    if (old === undefined) delete process.env.NGB_RELEASE_AUDIT;
+    else process.env.NGB_RELEASE_AUDIT = old;
+  });
+  const context = new EventEmitter();
+  context.addInitScript = () => {};
+  context.exposeFunction = (name, callback) => { context[name] = callback; };
+  await observer.observeContext(context, "python-netlist");
+  for (let i = 0; i < 2; i++) {
+    const page = new EventEmitter();
+    context.emit("page", page);
+    context.__ngbObserveLog({level:"info", code:"log.ready"});
+    if (i) context.__ngbObserveLog({level:"error", code:"FILE_CHANGED", message:"private"});
+    page.emit("close");
+  }
+  for (const host of ["python", "elf"]) {
+    const dir = join(path, "netlist", host, "logs");
+    mkdirSync(dir, {recursive:true});
+    writeFileSync(join(dir, "server.run.jsonl"), '{"level":"error","details":{"code":"FILE_CHANGED","message":"private"}}\n');
+  }
+  const actual = await collectDiagnostics("server_file_ir", path);
+  assert.equal(actual["console/python-netlist/info/closed"], 2);
+  assert.equal(actual["process/python-netlist/info/log.ready"], 2);
+  assert.equal(actual["process/python-netlist/error/FILE_CHANGED"], 1);
+  assert.equal(actual["backend/python-netlist/error/FILE_CHANGED"], 1);
+  assert.equal(actual["backend/elf-netlist/error/FILE_CHANGED"], 1);
+  assert.doesNotMatch(JSON.stringify(actual), /private/);
+  assert.match(diagnosticMismatch("server_file_ir", actual), /expected/);
+});
+
+test("file IR wire audit separates progress from frames and counts uploads, raw reads and unreadable responses", async t => {
+  const path = fixture(t);
+  for (const [key,value] of Object.entries({NGB_RELEASE_EVIDENCE:path,
+    NGB_RELEASE_COMMIT:"a".repeat(40), NGB_RELEASE_AUDIT:path + ".diagnostics.jsonl"})) {
+    const old = process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    process.env[key] = value;
+  }
+  const report = {}, context = new EventEmitter();
+  context.addInitScript = context.exposeFunction = () => {};
+  const finish = await observeFileIrAcceptance({context, adapter:"node", scenario:"standard", report});
+  function post(op, packet, extra = {}) {
+    const data = {op, inputId:"private-id", index:0, ...extra};
+    const request = {method:() => "POST", url:() => "http://localhost/__ngb/workbench",
+      postDataJSON:() => data, postData:() => JSON.stringify(data)};
+    context.emit("request", request);
+    context.emit("response", { request:() => request, body:async () => Buffer.from(JSON.stringify(packet)) });
+  }
+  post("input-chunk", {}, {text:"private_local_comment_351"});
+  post("inputs", {files:[{text:"private-source"}]});
+  post("input-ir", {pending:true, progress:{phase:"read"}});
+  post("input-ir", {frame:{version:1, kind:"liberty", done:true, tokens:[1], index:0, id:"private-id"}}, {id:"shared-A"});
+  post("restore-ir", {error:{code:"FILE_CHANGED"}});
+  post("startup-ir", {frame:{index:20}});
+  post("input-ir", undefined);
+  await finish();
+  const ir = report.ir;
+  assert.deepEqual([ir.rawRequests, ir.leaked, ir.uploads, ir.unreadable, ir.cancelledFrames], [1,1,1,2,1]);
+  assert.deepEqual(ir.channels, {"input-ir":1, "restore-ir":0, "startup-ir":0});
+  assert.deepEqual(ir.completed, {liberty:1});
+  assert.ok(ir.bytes > 0);
+  assert.doesNotMatch(JSON.stringify(report), /private|shared-A/);
 });
 
 test("malformed evidence fails closed without disclosing its content", async t => {

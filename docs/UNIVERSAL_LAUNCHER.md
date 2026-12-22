@@ -1,6 +1,6 @@
 # 通用源码启动入口
 
-在仓库根目录启动，不需要 npm，也不需要安装第三方包：
+在仓库根目录启动，无需 npm。Node.js 18+ 可以直接运行。使用 Python 启动服务前还需准备文件解析器。
 
 ```bash
 ./ngb --no-open --port 4173
@@ -13,6 +13,8 @@ Windows PowerShell 或命令提示符使用：
 ```
 
 Linux 入口使用系统 Bash。入口先实际执行探测 Node.js 18+；不可用时寻找 Python 3.6+ 并验证所需标准库可加载。Linux 顺序为 `node`、`python3`、`python`；Windows 顺序为 `node.exe`、`py.exe -3`、`python3.exe`、`python.exe`。它不会安装运行时、调用 npm，或自动运行仓库里的旧原生构建。
+
+Python 服务启动时会检查仓库下的 `runtime/ngb-file-ir`（Windows 为 `runtime/ngb-file-ir.exe`）。也可把环境变量 `NGB_FILE_IR_RUNTIME` 设为可执行文件的绝对路径。先运行该文件的 `--version`，确认输出 `ngb-file-ir/2`。缺失或版本不符会在 `ready` 前报错，即使没有指定输入文件也要完成此检查。构建与安装见[解析器分发说明](guide/server_file_ir_distribution.md)。
 
 已有 `tools/start-preview.sh` 转发到新入口；直接调用 `node tools/serve.mjs`、`python3 -u tools/serve.py` 仍然有效。Linux 单文件二进制 `ngb` 与 Windows 离线包 `NetlistGraphBuilder.exe` 继续使用各自的内置运行时与资源，详情见 [Linux 启动器指南](LINUX_SINGLE_FILE_LAUNCHER.md) 和 [使用教程](USER_GUIDE.md)。
 
@@ -48,7 +50,7 @@ $env:NGB_RUNTIME = 'python'
 
 运行时选择和 bootstrap 失败只写标准错误与已有 `NGB_LOG_DIR` 日志目录中的 JSONL，不污染标准输出，不记录用户参数或源文件。日志目录不可写时仍输出标准错误并保留原退出码。
 
-在运行中的会话生命周期内保持同一运行时；若后来安装、卸载或更改 PATH，请为 `status`、`cmd`、`stop`、`--replace` 指定原来的 `NGB_RUNTIME`。不同后端在 Windows 的控制通道、强制停止认证及启动语义预校验有所不同。入口不会根据状态文件猜测后端、绕过所有权检查或跨后端重试失败命令。
+在运行中的会话生命周期内保持同一运行时；若后来安装、卸载或更改 PATH，请为 `status`、`cmd`、`stop`、`--replace` 指定原来的 `NGB_RUNTIME`。不同后端在 Windows 的控制通道和强制停止认证有所不同。入口不会根据状态文件猜测后端、绕过所有权检查或跨后端重试失败命令。
 
 ## 验证入口
 

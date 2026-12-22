@@ -31,7 +31,8 @@ function parse(line, file) {
 }
 
 function hostScope(id, file, path) {
-  const dir = file.slice(path.length + 1).split(/[\\/]/)[0];
+  const [dir, host] = file.slice(path.length + 1).split(/[\\/]/);
+  if (id === "server_file_ir") return host + "-" + dir;
   if (id === "yosys_workflow_regressions" || id === "yosys_adapter") return dir.replace(/-[\w-]{6}$/, "");
   if (id === "selection_events_tcl_e2e" || id === "yosys_qa_helpers_e2e") return dir;
   if (id === "selection_browser") return /^selection-(node|python|native)-/.exec(dir)?.[1] || "unknown";

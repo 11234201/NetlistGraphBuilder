@@ -15,7 +15,7 @@
 第一次使用可选 `File → AIG + Level → Try the AIG example…`，按提示打开离线示例，跟随 [练习 1](#78-动手练习与最小示例) 查找一条信号。已有 AIG 时，确认后会追加示例并切过去。
 
 - **打开主图**：通过 `File → Open design…`、`File → AIG + Level → Open AIG…`、拖放或全局粘贴导入 **ABC `write_dot` 生成的 AIG `.dot`** 或 **平坦两输入组合 `.blif`**；也可使用 `File → AIG + Level → Paste AIG…` 粘贴文本并直接选择 `Logic View`、`Search-first` 或 `Standard` 视图提交（失败时保留输入与上一张图）。
-- **同页多份 AIG**：通过 `File → AIG + Level → Add AIG file(s)…`、`Append pasted AIG…`、一次拖入多份 AIG 或远程命令 `aig add` 可在同一浏览器页面保留多份独立的 AIG（上限 **64 张图、总源码 32 MiB 字符**）。
+- **同页多份 AIG**：通过 `File → AIG + Level → Add AIG file(s)…`、`Append pasted AIG…`、一次拖入多份 AIG 或远程命令 `aig add` 可在同一浏览器页面保留多份独立的 AIG（上限 **64 张图、总计 32 Mi 个 UTF-16 码元，包含图与 Level 附件，服务器来源同样计入**）。
   - 通过全局栏的图选择器（`Active AIG graph`）或远程命令 `module open <gN>` 即时切换。
   - `Append pasted AIG…` 中的视图选择只作用于本次追加的图。选 `Search-first` 后，首次切到该图可直接搜索，打开 `Whole` 后才执行整图布局。已有图保持原来的显示方式。
   - 每张图各自独立保存其 **Level 附件、视图模式、Focused roots、选中对象与视口**。
@@ -27,11 +27,11 @@
 
 ### 刷新前与恢复失败时
 
-看到 `No AIG graphs are saved` 时请先别刷新。存储空间不足时，旧集合存档会清除，当前图仍在本页内存中。打开 `Graphs`，逐图用 `Download AIG`、`Download Level` 保存原文件。这两项下载不含选区、镜头或历史。移除不需要的图或释放空间后，点 `Retry save` 重试保存。
+看到 `No AIG graphs are saved` 时请先别刷新。存储空间不足时，旧集合存档会清除，当前图仍在本页内存中。`Graphs` 中的 `Download AIG` 和 `Download Level` 仅对相应的本地输入提供，不含选区、镜头或历史。服务器文件请在服务器保留原件。释放空间后点击 `Retry save` 重试。
 
-看到 `Unverified levels` 时，先在 `Graphs` 核对图号，下载仍可读取的文件。点击 `Open without levels` 后，可用 `Keep levels` 取消，或用 `Discard levels and open in Search-first` 明确舍弃该图的附件。成功打开后可再导入正确的 Level。
+看到 `Unverified levels` 时，先在 `Graphs` 核对图号，按需下载可用的本地文件。点击 `Open without levels` 后，可用 `Keep levels` 取消，或用 `Discard levels and open in Search-first` 明确舍弃该图的附件。成功打开后可再导入正确的 Level。
 
-恢复中遇到布局失败，可重试、先以 `Search-first` 打开，或换另一张图。个别来源记录缺失时，可继续使用完好的图。请按缺失的编号重新导入相应原文件。
+在当前页面切图会复用已校验的服务器图模型。刷新后，原服务会逐一核验服务器文件的授权和身份。恢复中遇到布局失败，可重试、先以 `Search-first` 打开，或换另一张图。个别来源记录缺失时，可继续使用完好的图。请按缺失的编号重新导入相应原文件。
 
 ### 在布局前筛选大型 AIG（Search-first）
 
@@ -64,7 +64,7 @@ BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续�
 - `Navigator → Objects`：展示并支持按 `Topology level` 排序。
 - `Inspector → Analysis`：并列展示 `Topology level` 与 `Reported AT level`、`Reported RT level`、`Reported Slack level`（或 `Slack level (RT − AT)`）。
 - `Standard` 视图按已占用拓扑层级的先后顺序分层排布（含带非零初始层级的独立支路）；`Logic View` 允许端口靠近相连逻辑。
-- 再次加载新 Level 会校验通过后替换旧 Level；每张 AIG 的 Level 附件随图独立保存，在多图切换与标签页刷新后自动恢复。
+- 再次加载新 Level 会校验通过后替换旧 Level；每张 AIG 的 Level 附件随图独立保存，在多图切换与刷新时复用已核验的来源。
 - 在 `Navigator → Design` 点击 `Remove levels` 可卸下当前附件，恢复默认输入层级并重算关键路径。其他图的附件不变。
 
 ---

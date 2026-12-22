@@ -1,10 +1,11 @@
 // Run against an actual release ZIP, with only the EXE and its adjacent runtime available to the product.
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {execFile, spawn} from "node:child_process";
 import {once} from "node:events";
-import {access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, unlink, writeFile} from "node:fs/promises";
+import {access, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join, resolve} from "node:path";
+import {basename, join, resolve} from "node:path";
 import {createInterface} from "node:readline";
 import {promisify} from "node:util";
 import {fileURLToPath} from "node:url";
@@ -14,16 +15,35 @@ assert.equal(process.platform, "win32", "Run against the Windows release");
 const root = fileURLToPath(new URL("../..",import.meta.url));
 const archive = resolve(process.argv[2] || process.env.NGB_WINDOWS_ZIP || "");
 assert.ok((await stat(archive)).isFile(), "Pass the built release ZIP");
+const digest = async file => createHash("sha256").update(await readFile(file)).digest("hex");
+const zipHash = await digest(archive);
+assert.equal((await readFile(archive+".sha256","ascii")).trim(),zipHash+"  "+basename(archive));
 const scratch = await mkdtemp(join(tmpdir(),"ngb-release-"));
 let browser, service;
 try {
   await exec("powershell.exe", ["-NoProfile","-NonInteractive","-Command",
-    "Expand-Archive -LiteralPath $env:NGB_TEST_ZIP -DestinationPath $env:NGB_TEST_DEST"],
+    "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[IO.Compression.ZipFile]::ExtractToDirectory($env:NGB_TEST_ZIP, $env:NGB_TEST_DEST)"],
     {windowsHide:true,env:{...process.env,NGB_TEST_ZIP:archive,NGB_TEST_DEST:scratch}});
   const [folder] = await readdir(scratch);
+  assert.equal(folder,basename(archive,'.zip'));
   const pkg = join(scratch,folder);
   const exe = join(pkg,"NetlistGraphBuilder.exe");
   assert.match(await readFile(join(pkg,"PYTHON-LICENSE.txt"),"utf8"),/Python Software Foundation/);
+  const helper = join(pkg,"runtime","ngb-file-ir.exe");
+  const build = JSON.parse(await readFile(join(pkg,"runtime","ngb-file-ir.build.json"),"utf8"));
+  assert.equal(build.target,"x86_64-windows-gnu");
+  assert.equal(build.protocol,"ngb-file-ir/2");
+  assert.equal(build.binarySha256,await digest(helper));
+  for (const notice of ["QUICKJS-NG-LICENSE.txt","ZLIB-LICENSE.txt"])
+    assert.equal(await digest(join(pkg,notice)),build.notices[notice]);
+  assert.equal(await digest(join(pkg,"ELKJS-LICENSE.md")),await digest(join(root,"vendor/elkjs-0.11.1/LICENSE.md")));
+  const commit = process.env.NGB_RELEASE_COMMIT;
+  if (commit) {
+    assert.match(commit,/^[0-9a-f]{40}$/);
+    assert.equal((await readFile(join(pkg,"RELEASE-COMMIT"),"ascii")).trim(),commit);
+    assert.ok(process.env.NGB_TCLSH,"Official acceptance needs the Tcl client");
+  }
   const inputs = join(scratch,"设计 files");
   await mkdir(inputs);
   const noPath = join(scratch,"empty-path");
@@ -36,6 +56,22 @@ try {
   await copyFile(join(root,"examples/aig_mapped_names.blif"),base);
   await writeFile(eco,".model eco\n.inputs n0 n1\n.outputs eco_y\n.names n0 n1 eco_y\n11 1\n.end\n");
   await writeFile(design,"module top(input a, output y); BUF u0 (.A(a),.Y(y)); endmodule");
+  // All fault injection stays inside the fresh disposable extraction.
+  env.NGB_FILE_IR_RUNTIME = helper+".original";
+  await rename(helper,env.NGB_FILE_IR_RUNTIME);
+  for (const invalid of ["missing","wrong-version"]) {
+    if (invalid === "wrong-version") await copyFile(process.execPath,helper);
+    await assert.rejects(exec(exe,["start","--no-interactive","--no-open","--port","0","--state-file",state],
+      {cwd:inputs,env,windowsHide:true,timeout:15000}), error => {
+        assert.equal(error.code,2);
+        assert.ok(!error.stdout.includes('"ready"'));
+        assert.match(error.stderr,/FILE_IR_UNAVAILABLE/);
+        return true;
+      });
+    await assert.rejects(access(state),{code:"ENOENT"});
+    if (invalid === "wrong-version") await unlink(helper);
+  }
+  await rename(env.NGB_FILE_IR_RUNTIME,helper);
   service = spawn(exe,["start","--port","0","--state-file",state,"--browse-root",inputs,"--no-open","--no-interactive"],{
     cwd:inputs,env,stdio:["ignore","pipe","pipe"],windowsHide:true});
   let stderr = "";
@@ -87,6 +123,17 @@ try {
   const [net,aig] = labels;
   assert.notEqual(net,aig);
   assert.deepEqual((await ok("pages")).map(p=>p.id).sort(),labels.slice().sort());
+  await ok("--page",net,"design","open",design);
+  assert.deepEqual((await ok("--page",net,"module","list")).map(m=>m.name),["top"]);
+  await rename(helper,env.NGB_FILE_IR_RUNTIME);
+  const unavailable = await cli("--page",net,"design","open",design);
+  assert.equal(unavailable.status,"failed");
+  assert.deepEqual((await ok("--page",net,"module","list")).map(m=>m.name),["top"]);
+  await netlist.locator("#fileInput").setInputFiles({name:"local.v",mimeType:"text/plain",
+    buffer:Buffer.from("module local_demo(input a,output y); BUF local_gate(.A(a),.Y(y)); endmodule")});
+  await netlist.locator('#schematicMount [data-node-id="cell:local_gate"]').waitFor();
+  assert.deepEqual((await ok("--page",net,"module","list")).map(m=>m.name),["local_demo"]);
+  await rename(env.NGB_FILE_IR_RUNTIME,helper);
   await ok("--page",net,"design","open",design);
   assert.deepEqual((await ok("--page",net,"module","list")).map(m=>m.name),["top"]);
   let tclClient = false;
@@ -148,7 +195,7 @@ try {
   await assert.rejects(fetch(ready.url));
   await unlink(base);
   await unlink(target);
-  console.log(JSON.stringify({platform:"windows",runtime:version,pages:labels,graphs:graphs.map(g=>g.name),
+  console.log(JSON.stringify({platform:"windows",zipHash,commit,parserRestored:true,runtime:version,pages:labels,graphs:graphs.map(g=>g.name),
     modules:["top"],svgBytes:written.bytes,missing:bad.error.code,tclClient,externalRequests:external.length,exitCode:0}));
 } finally {
   await browser?.close();

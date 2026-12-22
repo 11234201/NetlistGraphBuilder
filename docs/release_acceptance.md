@@ -15,12 +15,16 @@
 
 使用 Git 检出源码，保留 `ngb` 和 `examples/yosys_adapter/start_provider_gui.sh` 的执行权限。准备 Node.js 24、npm、Python 3.10+、Tcl、CMake、支持 C++17 的编译器、gzip、带 ABC 的 Yosys、Playwright 和可启动的 Chrome 或 Chromium。确保 `python3`、`tclsh`、`cmake`、`ctest`、`gzip`、`which` 在 PATH 中。可复用机上已有的测试工具，无需给离线运行时安装依赖。
 
+准备 C 编译器和两份本地 Git 检出，保持干净并固定到 [解析器构建脚本](../tools/build_file_ir_runtime.mjs) 指定的提交。QuickJS-NG 使用 `db870fd4619bf8c659cf85dd092101ea2a1a8a07`，zlib 使用 `da607da739fa6047df13e66a2af6b8bec7c2a498`。两个验收入口均在并发测试前从候选源码编译私有 Python 解析器，校验 `ngb-file-ir/2`，并用相同依赖构建嵌入解析器的 ELF。验收器忽略外部 `NGB_FILE_IR_RUNTIME`，构建记录在 `parser-build.log`。
+
 在仓库根目录按实际安装位置设置路径。若 Yosys 在 PATH 中、Playwright 可直接导入且已安装配套 Chromium，则可省略对应变量。
 
 ```bash
 export NGB_YOSYS_BINARY=/opt/yosys/bin/yosys
 export NGB_PLAYWRIGHT_MODULE=/opt/playwright/node_modules/playwright/index.mjs
 export NGB_CHROME=/usr/bin/google-chrome
+export NGB_QUICKJS_DIR=/opt/src/quickjs-ng-db870fd4
+export NGB_ZLIB_DIR=/opt/src/zlib-v1.3.2
 git status --short
 git rev-parse HEAD
 npm run test:release
@@ -74,7 +78,22 @@ npm run test:mapped-cases
 
 时序数据来自[测试夹具](../examples/yosys_adapter/qa_scenario/README.md)，比较优化前 −0.42 ns 与优化后 +0.08 ns。Yosys 负责真实综合，WNS 使用预制报告。`live_provider` 另用可控的 Provider 验证旧时序失效和显式刷新。
 
-[百万标准单元层次动态专项](../tools/prepare_1m_benchmarks.md#层次浏览与时序专项)使用外部网表，独立于下文的 18 组便携发布检查。`npm run test:large-shell-real` 保留两份真实索引回放，增加 OpenSTA 失败路径检查，并执行三轮层次导航与报告匹配、Yosys 手动 Compare、原始网表后台解析与真实 STA 对比。`npm run test:large-shell-hierarchy` 单独复测这九次场景。要求本次 `acceptance.json` 九项全部通过，保留原始报告。`npm run test:large-shell-opensta` 只检查其中三个从原始输入开始的会话。常规发布与单组通过不能代替完整专项。
+[百万标准单元层次动态专项](../tools/prepare_1m_benchmarks.md#层次浏览与时序专项)使用外部网表，独立于下文的 24 组发布检查。`npm run test:large-shell-real` 保留两份真实索引回放，增加 OpenSTA 失败路径检查，并执行三轮层次导航与报告匹配、Yosys 手动 Compare、原始网表后台解析与真实 STA 对比。`npm run test:large-shell-hierarchy` 单独复测这九次场景。要求本次 `acceptance.json` 九项全部通过，保留原始报告。`npm run test:large-shell-opensta` 只检查其中三个从原始输入开始的会话。常规发布与单组通过不能代替完整专项。
+
+## 服务器文件 IR 验收
+
+正式入口在完成原生构建和协议测试后执行 `server_file_ir`。三个 Linux 宿主 `node`、`python`、`elf` 分别运行以下四个真实浏览器场景。排障时可以单独运行 `node tests/e2e/workbench_page_isolation.mjs`，用 `NGB_ADAPTERS=node,python,elf` 选择宿主，用 `NGB_NATIVE_BINARY` 和 `NGB_FILE_IR_RUNTIME` 指定本次构建产物。
+
+| 场景 | 排障选择器 | 核对内容 |
+| --- | --- | --- |
+| `standard` | 不设置以下选择器 | 普通双页本地文件、配对双页、同名网表与时序、65 MiB 共享 Liberty、取消、排队、替换、关闭、日志和 JSONL |
+| `netlist` | `NGB_TEST_NETLIST_IR=1` | 多文件、Compare、刷新重取与文件变化拒绝 |
+| `attachment` | `NGB_TEST_ATTACHMENT_IR=1` | 启动授权和重载、Timing、Golden、Cell Config、混合导入的部分失败 |
+| `aig` | `NGB_TEST_AIG_IR=1` | 图与 Level 配对、会话恢复、附件更改及失败隔离 |
+
+`checks.server_file_ir.fileIr` 必须与报告提交相同，执行 12 项，失败和缺失均为零。`runs` 每行标明宿主、场景、断言组数、场景结果和传输统计。`ir.frames` 和 `ir.completed` 按服务端描述类型计数，`ir.channels` 按命令、恢复和启动三种读帧操作计数，`ir.bytes` 统计这些成功帧的 HTTP 响应正文总字节，进度和错误回执不计入。取消前可能收到一个完整 Liberty 结果，单列 `cancelledFrames` 并核对该页未提交。旧原文请求、本地输入上传、原文标记泄漏和不可读取的结果响应都必须为零。日志和原始结果留在本次 `server_file_ir/<场景>/<宿主>/` 目录。
+
+这组数据仅证明 Linux 本机回环环境下的实际结果。VS Code SSH 转发、1.3 GiB 目标库、glibc 2.17 兼容构建和 Windows 正式离线包仍需按[服务器文件验收清单](plans/server_file_ir_acceptance_2026_12.md)独立留证。
 
 ## 动态测试的日志门槛
 
@@ -92,7 +111,7 @@ npm run test:mapped-cases
 
 以命令退出码为零且末行输出 `PASSED` 和本次报告路径为通过条件。每次独立写入 `dc_runs/release_acceptance/release-*/` 或 `yosys-*/`。查看 `report.json` 中的模式、提交、工具版本、各组计数和耗时。失败时先看 `failures.jsonl` 的阶段和原始异常，再查同目录的 `<阶段>.log` 和浏览器子目录中的 `acceptance.json`。
 
-正式验收报告使用 `schema: 3`，包含 18 组动态测试的功能与日志证据和 5 组基础检查。打包机逐组复核诊断计数，缺少大图在线场景的旧报告不能用于发布。必需的 `netlist_stages` 记录47设计/141输入/282profiles、阶段与模式计数、manifest SHA及完整profile身份摘要，不能只凭 `passed:282` 或进程退出0签收。旧报告缺少此项时同样阻断发布。缺失工具版本或起止时间、未知组、遗漏或重复步骤、失败、取消和证据不全都会阻断发布。单测按实际注册用例的文件检查覆盖，并对照 Linux 通过数基线。仅允许跳过 macOS 专属的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题、外部启动器及 Python 优化等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
+正式验收报告使用 `schema: 4`，包含 18 组原有动态测试、1 组服务器文件 IR 测试及 5 组基础检查。打包机逐组复核诊断计数、工具版本及服务器文件 IR 证据。缺少新组的旧报告不能用于发布。必需的 `netlist_stages` 记录47设计/141输入/282profiles、阶段与模式计数、manifest SHA及完整profile身份摘要，不能只凭 `passed:282` 或进程退出0签收。旧报告缺少此项时同样阻断发布。缺失工具版本或起止时间、未知组、遗漏或重复步骤、失败、取消和证据不全都会阻断发布。单测按实际注册用例的文件检查覆盖，并对照 Linux 通过数基线。仅允许跳过 macOS 专属的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题、外部启动器及 Python 优化等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
 
 只从可信验收机取回本次 `report.json`，大型日志和截图留在验收机。报告是内部构建记录，未做数字签名。打包机可以先独立运行 `node tools/release_acceptance.mjs verify ./report.json`，成功时仅输出核准的提交号。
 
@@ -100,8 +119,19 @@ npm run test:mapped-cases
 
 在安装了 Git、Node、x64 CPython 和 .NET Framework 编译器的 Windows 构建机上检出同一提交。正式包无后缀，报告路径也可通过 `NGB_RELEASE_REPORT` 指定。
 
+先在 Linux 的同一干净提交下设置上面的依赖路径，指定 Zig 0.13.0，在空目录构建对应的 Windows 解析器。将输出中的 `ngb-file-ir.exe`、`ngb-file-ir.build.json`、`QUICKJS-NG-LICENSE.txt`、`ZLIB-LICENSE.txt` 放入 Windows 独立目录。打包前从提交快照重建传递模块清单，核对平台、协议、嵌入模块、构建输入、程序和许可摘要。更换输入后必须重建。这项检查用于发现构建错配，构建机与产物传递仍须可信。
+
+```bash
+NGB_ZIG=/opt/zig/zig NGB_IR_TARGET=x86_64-windows-gnu node tools/build_file_ir_runtime.mjs dc_runs/windows_ir
+```
+
 ```powershell
+$env:NGB_FILE_IR_DIRECTORY = (Resolve-Path .\dc_runs\windows_ir).Path
+$env:NGB_RELEASE_COMMIT = git rev-parse HEAD
 npm run release:windows -- -AcceptanceReport .\report.json
+if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed" }
+# 将 NGB_TCLSH 和 NGB_WINDOWS_ZIP 指向测试机的 Tcl 及本次生成的 ZIP
+node tests/e2e/windows_remote_workbench.mjs "$env:NGB_WINDOWS_ZIP"
 ```
 
 脚本在清理旧产物前检查报告、版本、HEAD 和发布脚本，随后从已验收提交的 Git 快照构建，包内 `RELEASE-COMMIT` 记录提交号。未提交的并行改动不会进入正式包。`-SkipTests` 只跳过 Windows 本地重复单测，仍要求验收通过并执行启动冒烟。
