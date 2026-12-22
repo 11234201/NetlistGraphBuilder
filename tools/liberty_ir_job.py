@@ -1,4 +1,4 @@
-"""Optional, job-scoped Liberty parser process for Python and Windows hosts."""
+"""Optional, job-scoped file parser process for Python and Windows hosts."""
 import json
 import os
 import re
@@ -62,10 +62,12 @@ def parser_error(value):
         return fields
     diagnostic = clean(value)
     return CommandError(diagnostic.get("code") or "INPUT_WORKER_EXIT",
-                        diagnostic.get("message") or "Liberty parser failed", inputDiagnostic=diagnostic)
+                        diagnostic.get("message") or "File parser failed", inputDiagnostic=diagnostic)
 
 
-class InlineLibrary:
+class InlineInput:
+    reference = None
+
     def __init__(self, name, text):
         self.name = name
         self.data = text.encode("utf8")
@@ -81,7 +83,7 @@ class InlineLibrary:
         self.data = b""
 
 
-class LibertyIrPool:
+class FileIrPool:
     def __init__(self, executable):
         self.executable = executable
         self.slots = threading.BoundedSemaphore(MAX_WORKERS)
@@ -89,7 +91,7 @@ class LibertyIrPool:
 
     def start(self, job):
         if not self.slots.acquire(False):
-            raise CommandError("QUEUE_FULL", "All library parsers are busy")
+            raise CommandError("QUEUE_FULL", "All file parsers are busy")
         try:
             self.workers.submit(job.run, self.executable).add_done_callback(lambda _: self.slots.release())
         except Exception:
@@ -102,13 +104,13 @@ class LibertyIrPool:
 
 def check(valid):
     if not valid:
-        raise CommandError("INVALID_IR", "Invalid Liberty parser output")
+        raise CommandError("INVALID_IR", "Invalid file parser output")
 
 
-class LibertyIrJob:
-    def __init__(self, pool, source, input_id, compressed):
+class FileIrJob:
+    def __init__(self, pool, source, input_id, kind, compressed=False):
         self.pool, self.source, self.name = pool, source, source.name
-        self.metadata = dict(version=1, kind="liberty", id=input_id, size=source.size, compressed=compressed)
+        self.metadata = dict(version=1, kind=kind, id=input_id, size=source.size, compressed=compressed)
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.started = self.closed = self.waiting = False
@@ -133,11 +135,12 @@ class LibertyIrJob:
         # cannot keep a blocked parser, file or buffered frame alive.
         with self.changed:
             if self.deadline is not None and now >= self.deadline:
-                self.fail(CommandError("INPUT_EXPIRED", "Library transfer expired"))
+                self.fail(CommandError("INPUT_EXPIRED", "File transfer expired"))
+            return getattr(self.problem, "code", None) == "INPUT_EXPIRED"
 
     def check_active(self):
         if self.closed:
-            raise CommandError("CANCELLED", "Library import cancelled")
+            raise CommandError("CANCELLED", "File import cancelled")
         if self.problem:
             raise self.problem
 
@@ -146,12 +149,12 @@ class LibertyIrJob:
             raise CommandError("INVALID_ARGUMENT", "Invalid result frame index")
         with self.changed:
             if self.closed:
-                raise CommandError("INVALID_STATE", "Library result unavailable")
+                raise CommandError("INVALID_STATE", "File result unavailable")
             self.check_active()
             if self.previous and self.previous["index"] == index:
                 return {"frame": self.previous}
             if self.waiting:
-                raise CommandError("INVALID_STATE", "Library result unavailable")
+                raise CommandError("INVALID_STATE", "File result unavailable")
             if index != self.index or self.previous and self.previous["done"]:
                 raise CommandError("INVALID_ARGUMENT", "Unexpected result frame index")
             if not self.started:
@@ -240,7 +243,7 @@ class LibertyIrJob:
                     frame = packet.get("frame")
                     check(isinstance(frame, dict) and set(frame) == {
                         "id", "version", "kind", "index", "done", "byteLength", "tokens", "checksum"})
-                    check(frame["id"] == self.metadata["id"] and frame["kind"] == "liberty")
+                    check(frame["id"] == self.metadata["id"] and frame["kind"] == self.metadata["kind"])
                     check(type(frame["version"]) is int and frame["version"] == 1)
                     check(type(frame["index"]) is int and frame["index"] == index and index < FRAMES)
                     check(type(frame["byteLength"]) is int and 0 < frame["byteLength"] <= FRAME_BYTES)
@@ -257,7 +260,7 @@ class LibertyIrJob:
                         self.publish(frame)
         except Exception as error:
             self.fail(error if isinstance(error, CommandError) else
-                      CommandError("INVALID_IR", "Invalid Liberty parser output"))
+                      CommandError("INVALID_IR", "Invalid file parser output"))
 
     def run(self, executable):
         try:
@@ -284,7 +287,7 @@ class LibertyIrJob:
                         thread.join()
             if not self.stop.is_set():
                 if child.returncode or self.broken_pipe or self.final is None:
-                    raise CommandError("INPUT_WORKER_EXIT", "Liberty parser did not complete")
+                    raise CommandError("INPUT_WORKER_EXIT", "File parser did not complete")
                 self.publish(self.final)
         except Exception as error:
             self.fail(error)

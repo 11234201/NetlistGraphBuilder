@@ -9,6 +9,7 @@ import { assertEquivalentInput, parseBrowserInput, serverInputSamples } from "..
 import { createLibertyLibraryService } from "../../src/domains/netlist/liberty_import.js";
 import { runCooperativeTask } from "../../src/application/cooperative_task.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { createSourceIdentity } from "../../src/persistence/source_identity.js";
 
 const binary = process.env.NGB_FILE_IR_RUNTIME;
 assert.ok(binary && isAbsolute(binary), "Set NGB_FILE_IR_RUNTIME to the executable under test");
@@ -47,6 +48,13 @@ function check({ kind, name, text }, { data = Buffer.from(text), size = data.len
     value = read(packet.frame);
   }
   assert.ok(value);
+  if (kind === "netlist") {
+    const original = new TextDecoder().decode(data);
+    assert.deepEqual(value.identity, createSourceIdentity(name, original));
+    assert.equal(value.name, name);
+    assert.equal(value.size, original.length);
+    return value.parsed;
+  }
   return value;
 }
 const samples = serverInputSamples();

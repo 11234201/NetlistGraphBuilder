@@ -5,6 +5,7 @@ import sys
 import tempfile
 import base64
 import threading
+from collections import namedtuple
 from contextlib import contextmanager
 
 from workbench_protocol import CommandError
@@ -104,13 +105,17 @@ def input_fingerprint(info):
     return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
 
 
+FileReference = namedtuple("FileReference", "selected resolved stamp")
+
+
 class WorkbenchInputSource:
-    def __init__(self, owner, stream, path, limits, verify_name):
+    def __init__(self, owner, stream, path, actual, limits, verify_name):
         self.owner, self.stream = owner, stream
         self.verify_name = verify_name
         self.name = os.path.basename(path)
         before = os.fstat(stream.fileno())
         self.size, self.stamp = before.st_size, input_fingerprint(before)
+        self.reference = FileReference(path, actual, self.stamp)
         if self.size > limits["maxBytes"]:
             raise CommandError("FILE_LIMIT","Input exceeds the streamed file limit")
         self.chunk_bytes = limits["chunkBytes"]
@@ -258,10 +263,24 @@ class WorkbenchFiles:
                     return None
             return input_fingerprint(os.stat(actual))
         try:
-            return WorkbenchInputSource(owner,stream,path,limits,verify_name)
+            return WorkbenchInputSource(owner,stream,path,actual,limits,verify_name)
         except Exception:
             owner.__exit__(None,None,None)
             raise
+
+    def restore_source(self, reference, limits):
+        # A previous CLI read may have been outside the browser roots. A
+        # saved reference never carries that permission into a new connection.
+        try:
+            if self.check(reference.selected, True) != reference.resolved:
+                raise CommandError("FILE_CHANGED", "Selected file has moved")
+            source = self.open_source(reference.selected, True, limits)
+        except OSError as error:
+            raise CommandError("FILE_CHANGED", "Saved file is unavailable") from error
+        if source.reference != reference:
+            source.close()
+            raise CommandError("FILE_CHANGED", "Saved file has changed")
+        return source
 
     def list(self, path, query="", number=1, browser=True, prefix=False):
         path = self.check(path or self.default_path, browser)

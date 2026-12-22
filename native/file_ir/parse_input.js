@@ -1,6 +1,7 @@
 // Loaded only by the isolated file parser. The host supplies a bounded byte
 // stream on stdin and an output pipe. It has no filename or module search API.
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { createSourceIdentity } from "../../src/persistence/source_identity.js";
 import { importTimingSource } from "../../src/domains/netlist/timing_import.js";
 import { getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
@@ -28,7 +29,7 @@ function parse(kind, text, name, projection) {
     case "netlist": {
       const model = parseVerilog(text);
       check(model.modules.length, "netlist.empty", "No module declarations found");
-      return model;
+      return { name, size: text.length, parsed: model, identity: createSourceIdentity(name, text) };
     }
     case "timing": return importTimingSource(text, { name });
     case "golden": {

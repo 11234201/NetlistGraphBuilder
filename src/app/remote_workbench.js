@@ -8,7 +8,7 @@ import { createLiveProviderInput } from "./live_provider_input.js";
 import { createRemoteActivity } from "./remote_activity.js";
 import { createRemoteContextSync } from "./remote_context_sync.js";
 import { runProviderNavigation } from "./remote_provider_navigation.js";
-import { restoreWorkerError } from "../foundation/worker_error.js";
+import { joinRemotePage, takeRemoteConnection, workbenchCall } from "./remote_connection.js";
 import { checkInputFiles, requestInputFrame, requireInputProtocol } from "./remote_input_source.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
@@ -75,24 +75,10 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       }, { onlyIfUnreported:true });
     } catch { /* Diagnostics cannot change a command's result. */ }
   }
-  async function call(op, fields = {}, keepalive = false, signal) {
-    const response = await w.fetch("/__ngb/workbench", {
-      method:"POST", headers:{"content-type":"application/json"}, keepalive, signal,
-      body:JSON.stringify({version:1, op, page:identity?.page, connection:identity?.connection, ...fields})
-    });
-    const result = await response.json();
-    if (!response.ok && op === "input-ir" && result.error?.inputDiagnostic) {
-      const error = restoreWorkerError(result.error.inputDiagnostic);
-      error.workbenchResponse = true;
-      throw error;
-    }
-    if (!response.ok) throw commandFailure(result.error.code, result.error.message, {...result.error, workbenchResponse:true});
-    return result;
-  }
+  const call = (...args) => workbenchCall(w, identity, ...args);
   try {
-    identity = await call("join", { token, libertyIr:1, page:hash.get("page") || previous?.page,
-      resume:hash.get("resume") || previous?.resume,
-      reload:w.performance.getEntriesByType("navigation")[0]?.type === "reload" });
+    identity = takeRemoteConnection(w) ?? await joinRemotePage(w, token,
+      hash.get("page") || previous?.page, hash.get("resume") || previous?.resume);
   } catch (error) { log(error, "workbench.join"); promptPairing(); return; }
   try {
     storage?.setItem("ngb.remote.page", JSON.stringify({page:identity.page, resume:identity.resume}));

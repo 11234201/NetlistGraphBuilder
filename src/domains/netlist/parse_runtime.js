@@ -1,6 +1,7 @@
 import { adoptWorkerSnapshot } from "../../foundation/immutable_snapshot.js";
 import { runWorkerTask } from "../../foundation/worker_task.js";
 import { retainNetlistSearchIndex } from "./netlist_feature.js";
+import { readNetlistSources, retainNetlistSources } from "./design_merge.js";
 import { createNetlistBatchParser, parseNetlistRequest } from "./parse_request.js";
 import { requestWorker, workerAbortError } from "../../foundation/worker_request.js";
 
@@ -39,16 +40,51 @@ function validReply(request, value) {
   if (request.kind === "index") return true;
   const { documentId, sourceRevision } = request.context;
   return value.domainId === "netlist" && Array.isArray(value.model?.modules) && value.model.modules.length &&
+    validSources(request, value) &&
     (!documentId || value.documentId === documentId) && (!sourceRevision || value.sourceRevision === Number(sourceRevision));
 }
 
-export function importNetlistSources(sources, options = {}) {
+function validSources(request, value) {
+  const retained = request.retained || 0;
+  if (!Array.isArray(value.sources) || value.sources.length !== retained + request.sources.length) return false;
+  let count = 0, size = 0;
+  for (const [i, file] of value.sources.entries()) {
+    if (typeof file?.name !== "string" || Object.hasOwn(file, "text") || !Number.isSafeInteger(file.size) || file.size < 0 ||
+        !Array.isArray(file.parsed?.modules) || !file.parsed.modules.length || !Array.isArray(file.parsed.diagnostics)) return false;
+    const input = request.sources[i - retained];
+    if (input && (file.name !== input.name || file.size !== (input.text?.length ?? input.size))) return false;
+    count += file.parsed.modules.length;
+    size += file.size;
+  }
+  return size === value.source?.size && count === value.model.modules.length;
+}
+
+// Keep references to the live document, source descriptors and callbacks out
+// of the Worker. Only the newly appended item may need its text parsed.
+function inputFiles(sources, appendFrom) {
+  const prefix = readNetlistSources(appendFrom);
+  if (!prefix) return sources;
+  if (prefix.length + 1 !== sources.length || prefix.some((item, i) => item.name !== (sources[i]?.name || "Verilog")))
+    throw Object.assign(new Error("Invalid Verilog append prefix"), { code: "netlist.invalid-prefix" });
+  return [...prefix, sources.at(-1)];
+}
+
+function fileRequest(file) {
+  const name = file?.name || "Verilog", mediaType = file?.mediaType;
+  return file && Object.hasOwn(file, "parsed")
+    ? { name, mediaType, size: file.size, parsed: file.parsed }
+    : { name, mediaType, text: file?.text };
+}
+
+export function importNetlistSources(files, options = {}) {
   const { documentId, sourceRevision } = options;
+  const sources = inputFiles(files, options.appendFrom).map(fileRequest);
   return parse({ kind: "verilog", sources, context: { documentId, sourceRevision } }, options, finishImport);
 }
 
-function finishImport({ searchIndex, ...document }) {
+function finishImport({ searchIndex, sources, ...document }) {
   const documentEnvelope = Object.freeze(document);
+  retainNetlistSources(documentEnvelope, sources);
   retainNetlistSearchIndex(documentEnvelope, searchIndex);
   return { documentEnvelope, searchIndex };
 }
@@ -56,13 +92,13 @@ function finishImport({ searchIndex, ...document }) {
 // One owner, one in-flight file. A failed or cancelled request cannot
 // contribute its prefix to a later import, even if its reply arrived.
 export function createNetlistImportBatch({ workerFactory = defaultWorkerFactory() } = {}) {
-  let worker, inline, active, previous = [], disposed = false;
+  let worker, inline, active, previous = [], records = [], disposed = false;
   function reset() {
     try { worker?.terminate(); } catch { /* Keep the original import outcome. */ }
     worker = inline = null;
-    previous = [];
+    previous = records = [];
   }
-  async function importSources(sources, { documentId, sourceRevision, signal: parentSignal, onProgress } = {}) {
+  async function importSources(files, { documentId, sourceRevision, signal: parentSignal, onProgress, appendFrom } = {}) {
     if (active || disposed) throw new Error("Netlist import batch is not available");
     const controller = new AbortController();
     active = controller;
@@ -71,16 +107,17 @@ export function createNetlistImportBatch({ workerFactory = defaultWorkerFactory(
     try {
       if (parentSignal?.aborted) throw workerAbortError();
       parentSignal?.addEventListener("abort", cancel, { once: true });
-      if (!sources.length || sources.some(source => typeof source?.text !== "string")) {
-        throw new TypeError("Expected Verilog batch sources with text");
-      }
+      const sources = inputFiles(files, appendFrom);
+      if (!sources.length || sources.some(file => !file || !Object.hasOwn(file, "parsed") && typeof file.text !== "string"))
+        throw new TypeError("Expected Verilog batch sources with text or file models");
       let retained = 0;
       while (retained < previous.length && retained < sources.length) {
         const old = previous[retained], next = sources[retained];
-        if (old.text !== next.text || old.name !== next.name || old.mediaType !== next.mediaType) break;
+        if (next !== records[retained] && (Object.hasOwn(next, "parsed") || old.text !== next.text ||
+            old.name !== (next.name || "Verilog") || old.mediaType !== next.mediaType)) break;
         retained++;
       }
-      const suffix = sources.slice(retained).map(({ name, text, mediaType }) => ({ name, text, mediaType }));
+      const suffix = sources.slice(retained).map(fileRequest);
       const request = { kind: "verilog", sources: suffix, retained, context: { documentId, sourceRevision } };
       let result;
       if (workerFactory) {
@@ -94,6 +131,7 @@ export function createNetlistImportBatch({ workerFactory = defaultWorkerFactory(
         result = runWorkerTask(request, { signal, onProgress, runInline: inline });
       }
       if (signal.aborted) throw workerAbortError();
+      records = result.sources;
       previous = previous.slice(0, retained).concat(suffix);
       return finishImport(result);
     } catch (error) {

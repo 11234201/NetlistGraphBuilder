@@ -44,13 +44,13 @@ class FileIrProcess {
         const auto parent = getpid();
         const auto maxDescriptors = sysconf(_SC_OPEN_MAX);
         if (maxDescriptors < 0 || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair))
-            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot open the library parser stream");
+            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot open the file parser stream");
         child_ = fork();
         if (!child_) Exec(pair[1], parent, maxDescriptors);
         close(pair[1]);
         if (child_ < 0) {
             close(pair[0]);
-            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot start the library parser");
+            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot start the file parser");
         }
         socket_ = pair[0];
         std::lock_guard<std::mutex> lock(mutex_);
@@ -80,7 +80,7 @@ class FileIrProcess {
         if (result == 0 || (result < 0 && errno == EINTR)) return false;
         live_ = child_ = -1;
         if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
-            throw WorkbenchError("INPUT_WORKER_EXIT", "Library parser did not exit successfully");
+            throw WorkbenchError("INPUT_WORKER_EXIT", "File parser did not exit successfully");
         return true;
     }
 };
@@ -91,7 +91,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     using Clock = std::chrono::steady_clock;
     std::shared_ptr<std::atomic<unsigned>> active_;
     std::shared_ptr<WorkbenchInput> source_;
-    std::string id_, name_;
+    std::string id_, name_, kind_;
     bool compressed_;
     std::mutex mutex_;
     pid_t live_ = -1;
@@ -104,7 +104,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     std::exception_ptr failure_;
 
     static void Check(bool valid) {
-        if (!valid) throw WorkbenchError("INVALID_IR", "Invalid library parser output");
+        if (!valid) throw WorkbenchError("INVALID_IR", "Invalid file parser output");
     }
     static Json Diagnostic(const Json &error, unsigned depth = 0) {
         Json clean = Json::object();
@@ -133,9 +133,9 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
         return clean;
     }
     void CheckActive() const {
-        if (closed_) throw WorkbenchError("CANCELLED", "Library import cancelled");
+        if (closed_) throw WorkbenchError("CANCELLED", "File import cancelled");
         if (failure_) std::rethrow_exception(failure_);
-        if (started_ && Clock::now() >= deadline_) throw WorkbenchError("INPUT_EXPIRED", "Library transfer expired");
+        if (started_ && Clock::now() >= deadline_) throw WorkbenchError("INPUT_EXPIRED", "File transfer expired");
     }
     void FailLocked(std::exception_ptr error) {
         // A failed publication check can interrupt the producer. Its later
@@ -174,7 +174,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
             Check(packet.at("error").is_object());
             auto detail = Diagnostic(packet.at("error"));
             if (detail.value("code", "").empty()) detail["code"] = "INPUT_PARSE_FAILED";
-            if (detail.value("message", "").empty()) detail["message"] = "Library parser failed";
+            if (detail.value("message", "").empty()) detail["message"] = "File parser failed";
             WorkbenchError error(detail.at("code"), detail.at("message"));
             error.m_inputDiagnostic = std::move(detail);
             throw error;
@@ -197,7 +197,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
         Check(complete && packet.contains("frame") && line.size() <= frameBytes_ + 10);
         auto &frame = packet.at("frame");
         Check(frame.is_object() && frame.size() == 8 && frame.contains("id") && frame.at("id") == id_ &&
-              frame.contains("kind") && frame.at("kind") == "liberty" &&
+              frame.contains("kind") && frame.at("kind") == kind_ &&
               frame.contains("version") && frame.at("version").is_number_unsigned() && frame.at("version") == 1 &&
               frame.contains("index") && frame.at("index").is_number_unsigned() && frame.at("index") == state.m_index &&
               frame.contains("done") && frame.at("done").is_boolean() &&
@@ -219,9 +219,9 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     }
     void Run() {
         const auto source = source_;
-        std::string outgoing = Json{{"version",1}, {"kind","liberty"}, {"id", id_}, {"name", name_},
+        std::string outgoing = Json{{"version",1}, {"kind",kind_}, {"id", id_}, {"name", name_},
                                    {"size", source->Size()}, {"compressed", compressed_}}.dump() + '\n';
-        if (outgoing.size() >= 4096) throw WorkbenchError("INVALID_INPUT_SOURCE", "Library input name too long");
+        if (outgoing.size() >= 4096) throw WorkbenchError("INVALID_INPUT_SOURCE", "File input name too long");
         CheckRunning();
         FileIrProcess child(mutex_, live_);
         std::string line;
@@ -237,12 +237,12 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
             const int count = poll(&event, 1, 50);
             if (!count || (count < 0 && errno == EINTR)) continue;
             if (count < 0 || (event.revents & POLLNVAL))
-                throw WorkbenchError("INPUT_WORKER_EXIT", "Library parser stream failed");
+                throw WorkbenchError("INPUT_WORKER_EXIT", "File parser stream failed");
             if (event.revents & (POLLIN | POLLERR | POLLHUP)) {
                 char buffer[16384];
                 const auto bytes = recv(child.Stream(), buffer, sizeof(buffer), MSG_DONTWAIT);
                 if (bytes < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-                if (bytes < 0) throw WorkbenchError("INPUT_WORKER_EXIT", "Library parser output unavailable");
+                if (bytes < 0) throw WorkbenchError("INPUT_WORKER_EXIT", "File parser output unavailable");
                 if (!bytes) break;
                 for (ssize_t i = 0; i < bytes; ++i) {
                     if (buffer[i] == '\n') {
@@ -286,7 +286,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     void Start() {
         if (active_->fetch_add(1) >= 4) {
             --*active_;
-            throw WorkbenchError("QUEUE_FULL", "All library parsers are busy");
+            throw WorkbenchError("QUEUE_FULL", "All file parsers are busy");
         }
         try {
             std::thread([self = shared_from_this()] {
@@ -306,15 +306,15 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
             started_ = true;
         } catch (...) {
             --*active_;
-            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot start library parser task");
+            throw WorkbenchError("INPUT_WORKER_EXIT", "Cannot start file parser task");
         }
     }
 
   public:
     FileIrJob(std::shared_ptr<std::atomic<unsigned>> active, std::shared_ptr<WorkbenchInput> source,
-              std::string id, bool compressed)
+              std::string id, std::string kind, bool compressed)
         : active_(std::move(active)), source_(std::move(source)), id_(std::move(id)),
-          name_(source_->Name()), compressed_(compressed) {}
+          name_(source_->Name()), kind_(std::move(kind)), compressed_(compressed) {}
     const std::string &Name() const { return name_; }
     // The pump enforces its own deadline up to final delivery. Afterwards the
     // page can remain online without acknowledging or ever pulling again.
@@ -341,7 +341,7 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
             lock.unlock();
             return {{"frame", *replay}};
         }
-        if (waiting_) throw WorkbenchError("INVALID_STATE", "Library result unavailable");
+        if (waiting_) throw WorkbenchError("INVALID_STATE", "File result unavailable");
         if (index != next_ || (previous_ && previous_->at("done")))
             throw WorkbenchError("INVALID_ARGUMENT", "Unexpected result frame index");
         deadline_ = Clock::now() + idle_;

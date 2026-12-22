@@ -14,6 +14,7 @@
 namespace ngb {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
+inline constexpr auto ordinaryInputBytes = 16 * 1024 * 1024;
 struct WorkbenchError : std::runtime_error {
     std::string m_code;
     Json m_files, m_inputDiagnostic;
@@ -118,6 +119,12 @@ inline WorkbenchError ExportFailure(const char *operation, int errorNumber) {
     return WorkbenchError(code, std::string(operation) + ": " +
                                     std::error_code(errorNumber, std::generic_category()).message());
 }
+// A session entry retains neither a descriptor nor input bytes. Both the
+// selected name and its resolved target must still identify the same file.
+struct WorkbenchFileSnapshot {
+    fs::path m_path, m_canonical;
+    struct stat m_identity;
+};
 // The descriptor pins the checked file; each response owns only one bounded chunk.
 class WorkbenchInput {
     int descriptor_;
@@ -170,6 +177,15 @@ class WorkbenchInput {
     uint64_t Size() const { return static_cast<uint64_t>(identity_.st_size); }
     size_t ChunkBytes() const { return chunkBytes_; }
     const std::string &Name() const { return name_; }
+    WorkbenchFileSnapshot Snapshot() const {
+        if (descriptor_ < 0) throw WorkbenchError("ACCESS_DENIED", "Inline input cannot be reopened");
+        return {path_, canonical_, identity_};
+    }
+    void VerifySnapshot(const WorkbenchFileSnapshot &saved) const {
+        if (canonical_ != saved.m_canonical) throw WorkbenchError("FILE_CHANGED", "Input target changed");
+        VerifyIdentity(saved.m_identity);
+        VerifyUnchanged();
+    }
     void VerifyUnchanged() const {
         if (descriptor_ < 0) return;
         std::error_code error;
@@ -276,6 +292,22 @@ class WorkbenchFiles {
             throw;
         }
     }
+    std::shared_ptr<WorkbenchInput> ReopenNetlist(const WorkbenchFileSnapshot &saved, size_t chunkBytes) const {
+        try {
+            // An original CLI command may have used a path outside the
+            // browser roots. A resume token does not grant CLI privileges.
+            auto input = OpenInput(saved.m_path, true, ordinaryInputBytes, chunkBytes);
+            input->VerifySnapshot(saved);
+            return input;
+        } catch (const fs::filesystem_error &error) {
+            if (error.code() == std::errc::permission_denied)
+                throw WorkbenchError("ACCESS_DENIED", "Server input is no longer accessible");
+            throw WorkbenchError("FILE_CHANGED", "Original server input is unavailable");
+        } catch (const WorkbenchError &error) {
+            if (error.m_code == "FILE_LIMIT") throw WorkbenchError("FILE_CHANGED", "Server input changed");
+            throw;
+        }
+    }
     Json Read(const fs::path &path, bool browser) const {
         auto canonical = Check(path, browser);
         int fd = open(canonical.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
@@ -285,7 +317,7 @@ class WorkbenchFiles {
         try {
             Check("/proc/self/fd/" + std::to_string(fd), browser);
             const auto before = InspectInput(fd);
-            if (!S_ISREG(before.st_mode) || before.st_size > 16 * 1024 * 1024)
+            if (!S_ISREG(before.st_mode) || before.st_size > ordinaryInputBytes)
                 throw WorkbenchError("FILE_LIMIT", "Expected a regular file under 16 MiB");
             std::string text;
             std::array<char, 65536> buf;

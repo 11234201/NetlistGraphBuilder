@@ -192,8 +192,12 @@ test("routing commands survive Single/Compare bridges, unrelated overrides and m
   assert.deepEqual(singleViewSession.sessions.require("single:primary").overrides.graphOverrides.unroutedNets, ["clk"]);
   saveModuleWorkspace(state, "top");
   const history = createViewHistoryEntry(state);
-  let encoded;
-  const storage = { setItem(key, value) { encoded = value; }, getItem() { return encoded; } };
+  const entries = new Map();
+  const storage = {
+    setItem(key, value) { entries.set(key, value); },
+    getItem(key) { return entries.get(key) ?? null; },
+    removeItem(key) { entries.delete(key); }
+  };
   saveSessionState(createSessionSnapshot(state), storage);
   assert.deepEqual(loadSessionState(storage).unroutedNets, ["clk"]);
   routing.setEnabled("clock_alias", true);

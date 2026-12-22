@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
+import { mergeNetlistSources, parseNetlistSource, readNetlistSources } from "../../src/domains/netlist/design_merge.js";
 import { buildModuleHierarchy } from "../../src/domains/netlist/module_hierarchy.js";
 import { mergeImportedTiming } from "../../src/domains/netlist/timing_import.js";
 import { parseTimingLog, mergeTimingDatasets } from "../../src/timing/timingParser.js";
@@ -18,7 +18,7 @@ import { createHistoryController } from "../../src/app/history_controller.js";
 import { stepViewHistory } from "../../src/app/viewHistory.js";
 import { createFocusNavigationController } from "../../src/app/focus_navigation_controller.js";
 import { sourcePayloadForIdentity } from "../../src/app/design_source_identity.js";
-import { createSourceIdentity } from "../../src/persistence/source_identity.js";
+import { createDesignSourceIdentity, createSourceIdentity } from "../../src/persistence/source_identity.js";
 import { prepareCompareWorkspace } from "../../src/app/compareWorkspace.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
@@ -243,6 +243,74 @@ test("appending a design preserves the selected declaration among same-file dupl
   assert.equal(left.cells[0].instance, "m1");
   assert.equal(left.sourceFile, "before.v");
   assert.equal(state.compare.rightModuleName, state.currentModule.name);
+});
+
+test("ordinary Open and subsequent Add inputs keep the original file IR private to the committed document", async () => {
+  const state = createHarnessState();
+  const { controller, events } = createInputHarness(state);
+  await controller.loadDesign("module tc(); BUF m1(); endmodule module tc(); BUF m2(); endmodule", "before.v");
+  const previous = state.document, oldIndex = state.searchIndex;
+  const first = readNetlistSources(previous)[0];
+  assert.throws(() => controller.loadDesign("oops", "bad.v", null, { append: true }), /No module declarations/);
+  assert.equal(state.document, previous);
+  assert.equal(state.searchIndex, oldIndex);
+  const failures = events.filter(e => e.level === "error");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].details.operation, "import.merge-netlist");
+  assert.equal(failures[0].details.documentRevision, previous.sourceRevision);
+  assert.match(failures[0].details.error.stack, /bad.v/);
+  await controller.loadDesign("module tc(); endmodule", "after.v", null, { append: true });
+  assert.equal(readNetlistSources(state.document)[0].parsed, first.parsed);
+  assert.equal(state.design.modules[0].cells, first.parsed.modules[0].cells);
+  assert.deepEqual(previous.model.modules.map(m => m.name), ["tc #1", "tc #2"]);
+  assert.deepEqual(state.design.modules.map(m => m.name), ["tc [before.v]", "tc [before.v] #2", "tc [after.v]"]);
+  assert.ok(state.searchIndex.some(item => item.objectRef.unitId === "tc [after.v]"));
+  assert.ok(state.sourceFiles.every(file => !Object.hasOwn(file, "parsed")));
+});
+
+test("mixed netlists keep text and IR in separate scopes and require a complete verified restore", async () => {
+  const files = ["旧.v", "new.v"].map((name, index) => ({ name,
+    text: `module top(); BUF marker${index}(); endmodule // private-text-${index}` }));
+  const prepared = files.map(file => ({ ...parseNetlistSource(file),
+    identity: createSourceIdentity(file.name, file.text), serverRef: "test_ref_" + "x".repeat(20) }));
+  for (const remote of [[true, false], [false, true], [true, true]]) {
+    const state = createHarnessState();
+    const { controller } = createInputHarness(state);
+    for (const [i, file] of files.entries()) {
+      await controller.loadQuickInputText(remote[i] ? undefined : file.text, {
+        kind: "netlist", label: file.name, append: i > 0, preparedNetlist: remote[i] ? prepared[i] : undefined
+      });
+      const encoded = encodeSessionSnapshot(createSessionSnapshot(state));
+      const saved = decodeSessionSnapshot(encoded);
+      assert.equal(saved.version, i || remote[i] ? 3 : 2);
+      if (!i && !remote[i]) continue;
+      assert.equal(state.currentSource, null);
+      assert.deepEqual(state.sourceIdentity, createDesignSourceIdentity(state.currentSourceLabel, files.slice(0, i + 1)));
+      assert.doesNotMatch(encoded, /"parsed"|"modules"/);
+      for (const [j, source] of saved.sourceFiles.entries()) {
+        assert.deepEqual(Object.keys(source).sort(), remote[j] ? ["identity", "name", "serverRef"] : ["name", "text"]);
+        assert.equal(encoded.includes("private-text-" + j), !remote[j]);
+      }
+      const restored = createHarnessState(), harness = createInputHarness(restored);
+      await harness.controller.loadDesign("module retained(); endmodule", "old.v");
+      const previous = restored.document;
+      const reload = snapshot => harness.controller.loadDesign(undefined, saved.sourceLabel, snapshot, { archiveRestore: true });
+      assert.throws(() => reload(saved), { code: "session.invalid-files" });
+      assert.equal(restored.document, previous);
+      assert.equal(harness.events.filter(e => e.details?.code === "session.restore-failed").length, 1);
+      const ready = { ...saved, sourceFiles: saved.sourceFiles.map((file, j) => remote[j] ? prepared[j] : file) };
+      assert.throws(() => reload({ ...ready, sourceIdentity: { fingerprint: "wrong" } }), { code: "session.invalid-files" });
+      if (i && remote[0] !== remote[1]) {
+        const local = files[remote[0] ? 1 : 0];
+        assert.throws(() => harness.controller.loadDesign(local.text, local.name, { ...ready, sourceFiles: [local] },
+          { archiveRestore: true }), { code: "session.invalid-files" });
+      }
+      assert.equal(restored.document, previous);
+      await reload(ready);
+      assert.deepEqual(restored.design, state.design);
+      assert.deepEqual(restored.sourceFiles, state.sourceFiles);
+    }
+  }
 });
 
 test("legacy module keys restore the same source when another file now displays that key", async () => {

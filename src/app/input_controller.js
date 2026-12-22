@@ -1,7 +1,7 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
-import { isBuiltInSample, prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName,
+import { isBuiltInSample, prepareDesignSources, snapshotModuleIdentity, findModuleByName,
   remapModule, pickAddedCompareModule } from "./design_source_identity.js";
 import { initializeNetlist } from "./netlist_startup.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
@@ -13,7 +13,8 @@ import { importNetlistSources, indexNetlistDocument, parseGoldenInput } from "..
 import { resetDesignWorkspace } from "./appState.js";
 import { logDesignDiagnostics } from "./design_diagnostics.js";
 import { createTimingInput, resolveSampleTiming } from "./timing_input_controller.js";
-import { createSourceIdentity } from "../persistence/source_identity.js";
+import { createDesignSourceIdentity, createSourceIdentity, designSourceRef } from "../persistence/source_identity.js";
+import { FILE_SESSION_VERSION } from "../persistence/session_codec.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
 import { restoreSessionCameraAndRouting, restoreSessionNavigation } from "./session_view_restore.js";
 import { resolveImportedWorkspacePolicy, assertCurrentImport } from "./netlist_workspace_policy.js";
@@ -85,7 +86,8 @@ export function createInputController({ state, elements, services, activity, rea
     if (signal?.aborted) return Promise.reject(createStartupCancellationError("Input cancelled"));
     if (kind === "netlist") {
       return loadDesign(text, label, prepareProviderView(options.preparedDocument, options.preparedView), { signal, append, compareSide, onDesignParsed: options.onDesignParsed,
-        preparedDocument: options.preparedDocument, netlistBatch: options.netlistBatch }).then(() => kind);
+        preparedDocument: options.preparedDocument, preparedNetlist: options.preparedNetlist,
+        netlistBatch: options.netlistBatch }).then(() => kind);
     }
     if (kind === "golden") {
       const task = activity?.forSignal(signal);
@@ -115,26 +117,40 @@ export function createInputController({ state, elements, services, activity, rea
   }
 
   function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed,
-    archiveRestore = false, recoverModule, preparedDocument = null, netlistBatch } = {}) {
+    archiveRestore = false, recoverModule, preparedDocument = null, preparedNetlist, netlistBatch } = {}) {
     assertCurrentImport(signal);
     emitImportLog("info", "import", `Loading design ${label}`);
-    const { nextSourceFiles, restoreMulti, canAppend, effectiveLabel } =
-      preparedDocument ? preparedDesignSources(label) : prepareDesignSources(state, source, label, restore, append, compareSide);
+    const { nextSourceFiles: inputs, restoreMulti, canAppend, effectiveLabel } =
+      preparedDocument ? preparedDesignSources(label) : prepareDesignSources(state, source, label, restore, append, compareSide, preparedNetlist);
+    let nextSourceFiles = [];
     const revision = (state.document?.sourceRevision || 0) + 1;
 
     function reportRestoreFailure(error) {
       emitImportLog("error", "persistence", `Stored design could not be restored: ${errorMessage(error)}`, {
-        operation: "session.restore", code: "session.restore-failed", fileCount: nextSourceFiles.length,
+        operation: "session.restore", code: "session.restore-failed", fileCount: inputs.length,
         moduleName: restore?.moduleName, error, recovery: "retained-saved-session",
         activityId: task?.activityId, phase: task?.read().phase, documentId: restore?.documentId
       });
     }
     const task = activity?.forSignal(signal);
-    const parseOptions = { documentId: "document:primary", sourceRevision: revision, signal, onProgress: task?.update };
+    const parseOptions = { documentId: "document:primary", sourceRevision: revision, signal, onProgress: task?.update,
+      appendFrom: canAppend ? state.document : null };
     return parseInput(() => {
       assertProviderFileMerge(state.document, append, compareSide);
+      if (preparedNetlist && (preparedDocument || source !== undefined || label !== preparedNetlist.name ||
+          !preparedNetlist.serverRef || !preparedNetlist.parsed))
+        throw Object.assign(new TypeError("Invalid remote netlist input"), { code: "netlist.invalid-source" });
       const documentEnvelope = prepareProviderDocument(preparedDocument, { append, compareSide, source });
-      if (!documentEnvelope) return (netlistBatch?.importSources || importNetlistSources)(nextSourceFiles, parseOptions);
+      if (!documentEnvelope) {
+        nextSourceFiles = Array.from(inputs, designSourceRef);
+        if (archiveRestore && (restore?.version === FILE_SESSION_VERSION || nextSourceFiles.some(file => file.serverRef))) {
+          const identity = createDesignSourceIdentity(effectiveLabel, nextSourceFiles);
+          if (inputs.some(file => file.serverRef && !file.parsed) ||
+              identity.fingerprint !== restore?.sourceIdentity?.fingerprint || identity.size !== restore.sourceIdentity.size)
+            throw Object.assign(new Error("Saved design inputs could not be verified"), { code: "session.invalid-files" });
+        }
+        return (netlistBatch?.importSources || importNetlistSources)(inputs, parseOptions);
+      }
       if (documentEnvelope.model.lazy) return { documentEnvelope, searchIndex: [] };
       return Promise.resolve(indexNetlistDocument(documentEnvelope, parseOptions)).then(searchIndex => ({ documentEnvelope, searchIndex }));
     }, prepare, error => {
@@ -192,7 +208,8 @@ export function createInputController({ state, elements, services, activity, rea
           });
         }
 
-        const sourceIdentity = createSourceIdentity(effectiveLabel, preparedDocument ? providerInputIdentity(documentEnvelope) : sourcePayloadForIdentity(nextSourceFiles, source));
+        const sourceIdentity = preparedDocument ? createSourceIdentity(effectiveLabel, providerInputIdentity(documentEnvelope))
+          : createDesignSourceIdentity(effectiveLabel, nextSourceFiles);
         if ((restore?.showPath || restore?.comparePathView) && (restore.pathSourceUnverified || restore.sourceIdentity?.fingerprint !== sourceIdentity.fingerprint)) {
           emitImportLog("warning", "persistence", "Source changed; saved Show Path endpoints cleared", {
             operation: "show-path.restore", code: "show-path.source-mismatch", moduleName: restore.moduleName, documentId: documentEnvelope.documentId });
@@ -235,7 +252,7 @@ export function createInputController({ state, elements, services, activity, rea
           if (state.document?.documentId) services.workspaceJobs.cancelDocument(state.document.documentId);
           state.document = installInputDocument(services.documents, services.viewSessions, state.document, documentEnvelope);
           state.design = design;
-          state.currentSource = nextSourceFiles.length === 1 ? source : null;
+          state.currentSource = nextSourceFiles.length === 1 ? nextSourceFiles[0].text ?? null : null;
           state.currentSourceLabel = effectiveLabel;
           state.sourceIdentity = sourceIdentity;
           resetDesignWorkspace(state, () => services.singleViewSession.resetNavigation(), compareSync);
@@ -309,7 +326,7 @@ export function createInputController({ state, elements, services, activity, rea
     design, documentEnvelope, searchIndex, nextSourceFiles, effectiveLabel, compareSide, onDesignParsed,
     prevCurrentSnapshot, prevLeftSnapshot, prevRightSnapshot, signal, diagnostics
   }) {
-    const sourceIdentity = createSourceIdentity(effectiveLabel, sourcePayloadForIdentity(nextSourceFiles, ""));
+    const sourceIdentity = createDesignSourceIdentity(effectiveLabel, nextSourceFiles);
     const clearDemoTiming = state.timing?.builtInSample;
     const commit = () => {
       if (activity) onDesignParsed?.();

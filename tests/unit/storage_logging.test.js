@@ -206,7 +206,8 @@ test("bootstrap logs corrupt stored data and still starts with safe defaults", (
 
 test("bootstrap restores valid storage without spurious errors and unload saves it", (t) => {
   const saved = [];
-  const sessionStorage = { getItem: () => '{"version":2,"source":"module top; endmodule"}', setItem: (...args) => saved.push(args) };
+  const sessionStorage = { getItem: key => key === SESSION_STATE_KEY ? '{"version":2,"source":"module top; endmodule"}' : null,
+    setItem: (...args) => saved.push(args) };
   const { restored, log, unload } = boot(t, { sessionStorage, localStorage: { getItem: () => null }, snapshot: { source: "new text" } });
   assert.equal(restored.source, "module top; endmodule");
   unload();

@@ -3,19 +3,18 @@ import { buildWorkspaceGraph, netlistRecognitionOptions } from "./netlist_graph_
 import { queryNetlistView } from "./netlist_view_query.js";
 import { projectNetlistBuses, projectNetlistPath } from "./netlist_bus_projection.js";
 import { graphNodeToObjectRef } from "./graph_object_refs.js";
-import { createDocumentEnvelope, normalizeSourceInput } from "../../contracts/document.js";
+import { importSingleNetlistSource, NETLIST_DOMAIN_ID } from "./design_merge.js";
 import { defineDomainFeature } from "../../contracts/domain_feature.js";
 import { createObjectRef } from "../../contracts/object_ref.js";
 import { createViewQuery } from "../../contracts/view_query.js";
 import { createStructureWorkerRuntime } from "../../analysis/structure_worker_runtime.js";
 import { summarizeStructureWork } from "../../analysis/structure_diagnostics.js";
-import { parseVerilog } from "../../parser/verilogParser.js";
 import { buildDesignSearchIndex, searchDesignIndex } from "../../search/designSearch.js";
 import { analyzeHierarchicalCone, buildModuleConnectivityTemplates, projectHierarchicalCone } from "./hierarchy_connectivity.js";
 import { CELL_NAMING_VERSION } from "../../infer/defaultCellRules.js";
 import { OPERATOR_PROFILE_VERSION } from "../../infer/operator_profiles.js";
 
-export const NETLIST_DOMAIN_ID = "netlist";
+export { NETLIST_DOMAIN_ID };
 export const NETLIST_LEGACY_DIAGRAM_CONTRACT = "netlist-schematic-graph.v1";
 
 const connectivityTemplateCache = new WeakMap();
@@ -53,22 +52,7 @@ export const netlistFeature = defineDomainFeature({
     diagramContract: NETLIST_LEGACY_DIAGRAM_CONTRACT
   },
 
-  importSource(input, context = {}, parse = parseVerilog) {
-    const source = normalizeSourceInput(input);
-    if (source.kind !== "text") throw new Error("Structural Verilog input must be text");
-    const model = parse(source.text);
-    if (model.modules.length === 0) throw new Error("No module declarations found");
-    disambiguateSingleSourceModules(model.modules);
-    const documentId = context.documentId || `netlist:${encodeURIComponent(source.name)}`;
-    return createDocumentEnvelope({
-      documentId,
-      domainId: NETLIST_DOMAIN_ID,
-      sourceRevision: context.sourceRevision || 1,
-      source: { ...source, size: source.text.length },
-      model,
-      diagnostics: model.diagnostics
-    });
-  },
+  importSource: importSingleNetlistSource,
 
   listUnits(document) {
     assertNetlistDocument(document);
@@ -222,28 +206,4 @@ function getConnectivityTemplates(document, options = {}, recognition = netlistR
   const templates = buildModuleConnectivityTemplates(document.model, { ...options, ...recognition });
   connectivityTemplateCache.set(document, { ...identity, templates });
   return templates;
-}
-
-function disambiguateSingleSourceModules(modules) {
-  if (!Array.isArray(modules) || modules.length < 2) return;
-  const counts = new Map();
-  for (const module of modules) {
-    counts.set(module.name, (counts.get(module.name) || 0) + 1);
-  }
-  const hasDuplicates = [...counts.values()].some((count) => count > 1);
-  if (!hasDuplicates) return;
-  const usedNames = new Set(modules.filter((module) => counts.get(module.name) === 1).map((module) => module.name));
-  const nextIndexByName = new Map();
-  for (const module of modules) {
-    const rawName = module.name;
-    if ((counts.get(rawName) || 0) <= 1) continue;
-    const rawDisplayName = module.displayName || rawName;
-    module.originalName = rawName;
-    let suffix = (nextIndexByName.get(rawName) || 0) + 1;
-    while (usedNames.has(`${rawName} #${suffix}`)) suffix += 1;
-    nextIndexByName.set(rawName, suffix);
-    module.name = `${rawName} #${suffix}`;
-    module.displayName = `${rawDisplayName} #${suffix}`;
-    usedNames.add(module.name);
-  }
 }

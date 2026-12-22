@@ -205,6 +205,8 @@ npm run test:liberty-stream-browser
 
 ## P2　网表和跨来源工作区
 
+[开发复查记录](../reports/server_file_ir_p2_2026_12.md)列出同机、Windows 包及真实 SSH 的证据。在 P1 的隔离构建与环境变量基础上增加 `NGB_TEST_NETLIST_IR=1`，同机执行 `npm run test:page-isolation`，真实转发执行 `npm run test:remote-liberty-ir`。该选项选择网表专项，清除后再跑通用隔离场景。
+
 ### 2.1 拆分单文件解析与合并
 
 1. 将 [design_merge](../../src/domains/netlist/design_merge.js) 中按文本解析与模块消歧分开。单文件输出独立模块组。浏览器在组装阶段按原始顺序生成标签和模块键，保持单文件与多文件旧规则。改名只写候选副本。

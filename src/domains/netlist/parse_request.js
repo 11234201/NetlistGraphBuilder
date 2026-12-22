@@ -1,31 +1,22 @@
-import { mergeNetlistSources } from "./design_merge.js";
-import { parseVerilog } from "../../parser/verilogParser.js";
+import { mergeNetlistSources, readNetlistSources } from "./design_merge.js";
 import { getLayoutGoldenState } from "./layout_golden.js";
 import { netlistFeature } from "./netlist_feature.js";
 import { importTimingJson, importTimingSource, mergeImportedTiming } from "./timing_import.js";
 import { jsonAttachmentKind } from "../../contracts/json_attachment.js";
 import { parseJsonAttachmentText } from "../../foundation/json_error_location.js";
 
-// A serial batch keeps the raw, source-local IR inside this Worker. The
-// merge owns module names, so never hand it a cached top-level record.
-export function createNetlistBatchParser(parseSource = parseVerilog) {
+// Cache the original file models only after the new document has an index.
+export function createNetlistBatchParser(parseSource) {
   let previous = [];
   return (request, report) => {
-    if (request.kind !== "verilog" || request.retained === undefined) return parseNetlistRequest(request, report);
+    if (request.kind !== "verilog" || request.retained === undefined) return parseNetlistRequest(request, report, parseSource);
     const { retained } = request;
     if (!Number.isSafeInteger(retained) || retained < 0 || retained > previous.length) {
       throw new RangeError("Invalid Verilog batch prefix");
     }
-    const next = previous.slice(0, retained);
-    const sources = next.map(item => item.source).concat(request.sources);
-    let cursor = 0;
-    const result = parseNetlistRequest({ ...request, sources }, report, text => {
-      const index = cursor++;
-      if (index >= retained) next.push({ source: sources[index], parsed: parseSource(text) });
-      const { parsed } = next[index];
-      return { ...parsed, modules: parsed.modules.map(module => ({ ...module })) };
-    });
-    previous = next;
+    const sources = previous.slice(0, retained).concat(request.sources);
+    const result = parseNetlistRequest({ ...request, sources }, report, parseSource);
+    previous = result.sources;
     return result;
   };
 }
@@ -50,11 +41,11 @@ export function parseNetlistRequest(request, report, parseSource) {
       report({ phase: "parse", detail: "Parsing Verilog" });
       const { sources, context } = request;
       const document = sources.length === 1
-        ? netlistFeature.importSource({ ...sources[0], name: sources[0].name || "Verilog" }, context, parseSource)
+        ? netlistFeature.importSource(sources[0], context, parseSource)
         : mergeNetlistSources(sources, context, parseSource);
-      // Adopt the model and index as snapshot roots together. DocumentStore
-      // can then revalidate the envelope without copying the IR on the UI.
-      return { ...document, searchIndex: index(document, report) };
+      // One structured clone preserves the shared arrays of cells, ports and
+      // connections between source-local modules and their document copies.
+      return { ...document, sources: readNetlistSources(document), searchIndex: index(document, report) };
     }
     default: throw new Error("Unsupported Netlist import request");
   }

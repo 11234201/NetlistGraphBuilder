@@ -1,5 +1,5 @@
 import { batchNeedsNetlist, detectQuickInputKind, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
-import { createRemoteInputSource } from "./remote_input_source.js";
+import { createRemoteInputSource, readRemoteNetlist } from "./remote_input_source.js";
 import { classifyFileInput } from "../contracts/file_input.js";
 import { createNetlistImportBatch, parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
 
@@ -78,7 +78,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             entries.push({ index, file, name:file.name, kind:detectQuickInputKind("", { name:file.name }) });
           throw commandFailure(file.error.code, file.error.message);
         }
-        let kind = classifyFileInput(name, file.name, file.text, { deferJson: mixed });
+        let kind = file.source?.kind ?? classifyFileInput(name, file.name, file.text, { deferJson: mixed });
         let prepared;
         if (kind === "attachment-json") {
           const ticket = ensureRequest();
@@ -92,7 +92,8 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             if (ticket.signal.aborted) throw cancelled();
           }
         }
-        if (file.source && kind !== "liberty") throw commandFailure("WRONG_INPUT_KIND", "Streamed inputs require a Liberty library");
+        if (file.source && kind !== "liberty" && !(kind === "netlist" && file.source.kind === "netlist"))
+          throw commandFailure("WRONG_INPUT_KIND", "Unsupported streamed file type");
         if (!mixed && name.startsWith("design ") && !["netlist", "aig"].includes(kind)) {
           throw commandFailure("WRONG_INPUT_KIND", "Expected a Verilog, DOT or BLIF design");
         }
@@ -173,6 +174,15 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             const append = appendable && (adding || seen.has(kind));
             const view = opts.view;
             const options = { kind, label:file.name, request, append, compareSide };
+            if (kind === "netlist" && file.source) {
+              const target = context().documentVersion;
+              details.operation = "import.remote-netlist";
+              options.preparedNetlist = await readRemoteNetlist(file, id, readFrame,
+                { signal:request.signal, onProgress:request.update });
+              if (request.signal.aborted) throw cancelled();
+              if (target !== context().documentVersion)
+                throw commandFailure("STALE_DOCUMENT", "Document changed during server import");
+            }
             if (netlistBatch && kind === "netlist") options.netlistBatch = netlistBatch;
             if (entry.prepared) options.preparedAttachment = entry.prepared;
             if (level) options.levelFile = level.file;

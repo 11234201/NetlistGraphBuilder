@@ -1,6 +1,7 @@
 import { matchesArchivedOccurrence } from "./archived_occurrence.js";
 import { sameCompareTarget } from "./compare_pair_scope.js";
 import { writeProcessLogSafely } from "./processLog.js";
+import { FILE_SESSION_VERSION, SESSION_CODEC_VERSION } from "../persistence/session_codec.js";
 
 // A resume offer belongs to the exact restored document. It survives another
 // refresh of Single, but cannot follow a new import or override a later Apply.
@@ -33,7 +34,7 @@ export function createSessionComparePair({ readDocument, readFingerprint, readCo
     offers.delete(document);
     try {
       const { version, fingerprint, left, right } = session.comparePair;
-      if (version !== 1 || session.version !== 2 || session.domainId !== document.domainId ||
+      if (version !== 1 || ![SESSION_CODEC_VERSION, FILE_SESSION_VERSION].includes(session.version) || session.domainId !== document.domainId ||
           session.documentId !== document.documentId || !fingerprint || session.sourceIdentity?.fingerprint !== fingerprint ||
           fingerprint !== readFingerprint()) throw new Error("Compare archive version or document changed");
       const side = item => {

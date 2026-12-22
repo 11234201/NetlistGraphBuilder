@@ -210,7 +210,7 @@ class RemoteLibrary(unittest.TestCase):
         self.failure("INVALID_STATE", lambda: self.read(fields, 0))
 
     def test_busy_pool_does_not_spawn_or_keep_an_orphan_input(self):
-        slots = self.service.liberty_pool.slots
+        slots = self.service.ir_pool.slots
         for _ in range(MAX_WORKERS):
             self.assertTrue(slots.acquire(False))
             self.addCleanup(slots.release)

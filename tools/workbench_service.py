@@ -10,7 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 from workbench_protocol import CommandError, InterruptedWorkbenchPoll, completed, error_info, navigation, token
 from workbench_events import WorkbenchEvents
-from liberty_ir_job import InlineLibrary, LibertyIrJob, LibertyIrPool, input_error
+from liberty_ir_job import IDLE_SECONDS, InlineInput, FileIrJob, FileIrPool, input_error
+
+
+MAX_NETLIST_BYTES = 16 * 1024 * 1024
+MAX_BATCH_BYTES = 24 * 1024 * 1024
+MAX_FILE_REFERENCES = 256
+NETLIST_COMMANDS = ("design open", "design add", "compare design")
 
 
 class Page:
@@ -20,6 +26,9 @@ class Page:
         self.resume = token()
         self.connection = None
         self.liberty_ir = False
+        self.netlist_ir = False
+        self.references = OrderedDict()
+        self.restore = None
         self.seen = 0
         self.context = {}
         self.handles = OrderedDict()
@@ -28,6 +37,18 @@ class Page:
 
     def describe(self):
         return dict(self.context, id=self.id, name=self.name, online=bool(self.connection))
+
+    def publish_inputs(self, files, sources):
+        if self.netlist_ir:
+            for file in files:
+                descriptor = file.get("source", {})
+                ref = descriptor.get("serverRef")
+                job = sources.get(descriptor.get("id"))
+                if ref and job and job.source.reference and ref not in self.references:
+                    self.references[ref] = (self.connection, job.source.reference)
+                    if len(self.references) > MAX_FILE_REFERENCES:
+                        self.references.popitem(last=False)
+        return files
 
     def handle(self, path):
         if path in self.paths:
@@ -94,7 +115,7 @@ class WorkbenchService:
         self.changed = threading.Condition()
         self.polling = set()
         self.readers = ThreadPoolExecutor(max_workers=4)
-        self.liberty_pool = LibertyIrPool(liberty_runtime) if liberty_runtime else None
+        self.ir_pool = FileIrPool(liberty_runtime) if liberty_runtime else None
         self.stopping = False
         self.events = WorkbenchEvents(self.pair, log, self.events_changed)
         self.pending_intent = None
@@ -110,6 +131,12 @@ class WorkbenchService:
             except Exception:
                 pass  # Cleanup cannot replace an operation failure.
         job.sources.clear()
+
+    def close_restore(self, page):
+        if page.restore:
+            job, page.restore = page.restore, None
+            job.finished = True
+            self.close_sources(job)
 
     def emit_page(self, page, action):
         fields = {key:page.context[key] for key in ("mode","moduleName","activeSide") if key in page.context}
@@ -155,7 +182,15 @@ class WorkbenchService:
             for page in self.pages.values():
                 if page.connection and now - page.seen >= 45:
                     self.disconnect(page)
-            if self.liberty_pool:
+                elif page.restore:
+                    restore = page.restore
+                    source = next(iter(restore.sources.values()), None)
+                    if source and source.started:
+                        if source.expire(now):
+                            self.close_restore(page)
+                    elif now - restore.at >= IDLE_SECONDS:
+                        self.close_restore(page)
+            if self.ir_pool:
                 for job in self.jobs.values():
                     if job.phase == "executing":
                         for source in job.sources.values():
@@ -171,6 +206,7 @@ class WorkbenchService:
                 self.finish(job, "failed", error=error_info(error))
 
     def disconnect(self, page):
+        self.close_restore(page)
         if page.connection:
             self.emit_page(page, "disconnected")
         page.connection = None
@@ -189,8 +225,8 @@ class WorkbenchService:
             for page in self.pages.values():
                 self.disconnect(page)
         self.readers.shutdown(wait=True)
-        if self.liberty_pool:
-            self.liberty_pool.close()
+        if self.ir_pool:
+            self.ir_pool.close()
 
     def sweep(self):
         self.expire_inactive()
@@ -440,7 +476,7 @@ class WorkbenchService:
         row = self.grammar.rows[name]
         data = {"id":job.id, "name":name, "args":args, "opts":{k:v for k,v in opts.items() if k != "text"},
                 "files":files, "output":bool(row.get("output"))}
-        if self.liberty_pool and files:
+        if self.ir_pool and files:
             data["args"] = args[:row["inputStart"]]
             data["opts"].pop("name", None)
         side = command_side(row,args,opts)
@@ -452,12 +488,31 @@ class WorkbenchService:
             data["currentContext"] = True
         return data
 
+    def input_kind(self, page, name, path, opts):
+        if name == "liberty load" or name == "files import" and re.search(r"\.lib(?:\.gz)?$", path, re.I):
+            return "liberty"
+        if self.ir_pool:
+            implicit = name in NETLIST_COMMANDS and "text" in opts and "name" not in opts
+            if page.netlist_ir and (name in NETLIST_COMMANDS or name == "files import") and (
+                    implicit or re.search(r"\.s?v$", path, re.I)):
+                return "netlist"
+            raise CommandError("UNAVAILABLE", "This page or file type does not support server IR")
+        return None
+
+    def input_limits(self, kind):
+        limits = self.grammar.catalogue["inputTransfer"]
+        return dict(limits, maxBytes=MAX_NETLIST_BYTES) if kind == "netlist" else limits
+
     def inputs(self, job, row, name, args, opts, cwd, browser):
-        if self.liberty_pool and (not job.page.liberty_ir or name not in ("liberty load", "files import")):
-            raise CommandError("UNAVAILABLE", "This development server requires a compatible page and Liberty input")
+        if self.ir_pool and (not job.page.liberty_ir or
+                             name not in ("liberty load", "files import") and
+                             not (job.page.netlist_ir and name in NETLIST_COMMANDS)):
+            raise CommandError("UNAVAILABLE", "This development server requires a compatible page")
         inputs, size = [], 0
         paths = args[row["inputStart"]:]
         for index, arg in enumerate(paths):
+            if self.ir_pool and "\x00" in arg:
+                raise CommandError("INVALID_ARGUMENT", "Invalid input name")
             with self.changed:
                 if job.finished:
                     break
@@ -466,18 +521,18 @@ class WorkbenchService:
             try:
                 if not path:
                     raise CommandError("ACCESS_DENIED","File selection expired")
-                if self.liberty_pool and name == "files import" and not re.search(r"\.lib(?:\.gz)?$",path,re.I):
-                    raise CommandError("UNAVAILABLE", "Only .lib and .lib.gz are enabled in this development server")
-                streamed = "text" not in opts and (name == "liberty load" or
-                           name == "files import" and re.search(r"\.lib(?:\.gz)?$",path,re.I))
-                if self.liberty_pool or streamed:
-                    source_file = (InlineLibrary(names[index], opts["text"]) if "text" in opts else
-                                   self.files.open_source(path,bool(browser),self.grammar.catalogue["inputTransfer"]))
+                kind = self.input_kind(job.page, name, path, opts)
+                if self.ir_pool or (kind == "liberty" and "text" not in opts):
+                    source_file = (InlineInput(names[index], opts["text"]) if "text" in opts else
+                                   self.files.open_source(path, bool(browser), self.input_limits(kind)))
                     input_id = token()
-                    if self.liberty_pool:
-                        compressed = "text" not in opts and source_file.name.lower().endswith(".gz")
-                        source_file = LibertyIrJob(self.liberty_pool, source_file, input_id, compressed)
-                        descriptor = source_file.metadata
+                    if self.ir_pool:
+                        compressed = kind == "liberty" and "text" not in opts and source_file.name.lower().endswith(".gz")
+                        source_file = FileIrJob(self.ir_pool, source_file, input_id, kind, compressed)
+                        descriptor = dict(source_file.metadata)
+                        if kind == "netlist":
+                            descriptor["serverRef"] = token()
+                            size += descriptor["size"]
                     else:
                         descriptor = {"id":input_id,"size":source_file.size,
                                       "chunkBytes":self.grammar.catalogue["inputTransfer"]["chunkBytes"]}
@@ -490,19 +545,19 @@ class WorkbenchService:
                 else:
                     source = {"name":arg,"text":opts["text"]} if "text" in opts else self.files.read(path,bool(browser))
                 size += len(source.get("text","").encode())
-                if size > 24 * 1024 * 1024:
+                if size > MAX_BATCH_BYTES:
                     raise CommandError("FILE_LIMIT","Input batch too large")
                 inputs.append(source)
             except Exception as error:
                 with self.changed:
                     if job.finished:
                         break
-                    shown = input_error(error,names[index]) if self.liberty_pool else error
+                    shown = input_error(error,names[index]) if self.ir_pool else error
                     detail = error_info(shown)
                     if name == "files import" and detail["code"] not in ("ACCESS_DENIED","FILE_LIMIT","UNAVAILABLE"):
                         self.record(job, name, error, "workbench.read_failed", fileName=names[index])
                         inputs.append({"name":names[index],"error":detail})
-                    elif self.liberty_pool:
+                    elif self.ir_pool:
                         raise shown from error
                     elif name == "aig add" or (name == "design add" and job.page.context.get("mode") == "AIG"):
                         raise CommandError(detail["code"],detail["message"],files=[
@@ -510,6 +565,48 @@ class WorkbenchService:
                     else:
                         raise
         return inputs
+
+    def restore_open(self, page, request):
+        ref = request.get("serverRef")
+        saved = page.references.get(ref) if isinstance(ref, str) else None
+        if not saved or saved[0] == page.connection or any(key in request for key in ("path", "text", "argv")):
+            raise CommandError("ACCESS_DENIED", "Select the file again on this page")
+        # Restoration runs before the ordinary poll loop. Keep it out of
+        # command history and give the new connection just one active read.
+        self.close_restore(page)
+        restore = page.restore = Job(token(), page, None, page.id, None)
+        restore.server_ref = ref
+        self.changed.release()
+        try:
+            try:
+                source = self.files.restore_source(saved[1], self.input_limits("netlist"))
+                error = None
+            except Exception as caught:
+                source, error = None, caught
+        finally:
+            self.changed.acquire()
+        if page.restore is not restore or page.connection != restore.connection:
+            if source:
+                source.close()
+            raise CommandError("CANCELLED", "Restore was superseded")
+        if page.references.get(ref) is not saved:
+            if source:
+                source.close()
+            self.close_restore(page)
+            raise CommandError("ACCESS_DENIED", "Saved file reference expired")
+        if error is not None:
+            self.close_restore(page)
+            # The HTTP transport already records access denials.
+            if error_info(error)["code"] != "ACCESS_DENIED":
+                self.record(restore, "restore-open", error, "workbench.restore_failed",
+                            fileName=os.path.basename(saved[1].selected))
+            raise input_error(error, os.path.basename(saved[1].selected))
+        input_id = token()
+        reader = FileIrJob(self.ir_pool, source, input_id, "netlist")
+        restore.sources[input_id] = reader
+        restore.phase = "executing"
+        restore.at = time.monotonic()
+        return {"file": {"name": source.name, "source": dict(reader.metadata, serverRef=ref)}}
 
     def check_document(self, job, p):
         version = p.context.get("documentVersion")
@@ -555,7 +652,8 @@ class WorkbenchService:
                     self.disconnect(p)
                 p.context = {}  # Document versions start again in the new browser connection.
                 p.event_versions.clear()
-                p.liberty_ir = bool(self.liberty_pool and type(b.get("libertyIr")) is int and b["libertyIr"] == 1)
+                p.liberty_ir = bool(self.ir_pool and type(b.get("libertyIr")) is int and b["libertyIr"] == 1)
+                p.netlist_ir = p.liberty_ir and type(b.get("netlistIr")) is int and b["netlistIr"] == 1
                 p.connection = token()
                 p.seen = time.monotonic()
                 if self.pending_intent:
@@ -566,7 +664,7 @@ class WorkbenchService:
                 identity = {"page":p.id, "connection":p.connection, "resume":p.resume, "cancelLane":True,
                             "eventsSubscribed":self.events.subscribed()}
                 if type(b.get("libertyIr")) is int and b["libertyIr"] == 1:
-                    identity["fileInput"] = "ir-v1" if self.liberty_pool else "legacy"
+                    identity["fileInput"] = "ir-v1" if self.ir_pool else "legacy"
                 return identity
             p = self.pages.get(b.get("page"))
             if not p or not p.connection or p.connection != b.get("connection"):
@@ -598,21 +696,35 @@ class WorkbenchService:
                 return listing
             if op == "import":
                 name, _, opts, row = self.grammar.parse(b.get("argv"))
-                if "inputStart" not in row or (opts.get("page") and opts["page"] != p.id):
+                if ("inputStart" not in row or (opts.get("page") and opts["page"] != p.id)
+                        or (self.ir_pool and "text" in opts)):
                     raise CommandError("ACCESS_DENIED","Invalid picker action")
                 return self.command(b,p)
             if op == "poll":
                 self.update_context(b,p)
                 return self.poll(b,p)
-            job = self.lookup(b.get("id"))
+            if op in ("restore-open", "restore-ir", "restore-close"):
+                if not p.netlist_ir:
+                    raise CommandError("UNAVAILABLE", "Netlist restoration is unavailable")
+                if op == "restore-open":
+                    return self.restore_open(p, b)
+                job = p.restore
+                if (not job or job.server_ref != b.get("id") or not isinstance(b.get("inputId"), str)
+                        or b["inputId"] not in job.sources):
+                    raise CommandError("ACCESS_DENIED", "Restore is unavailable or expired")
+                if op == "restore-close":
+                    self.close_restore(p)
+                    return {}
+            else:
+                job = self.lookup(b.get("id"))
             if job.page is not p:
                 raise CommandError("ACCESS_DENIED","Job belongs to another page")
             if op == "status":
                 return job.receipt()
             if op == "inputs" and job.phase in ("delivered","executing"):
-                return {"files":job.payload["files"]}
-            if op in ("input-chunk", "input-ir"):
-                if (op == "input-ir") != bool(self.liberty_pool):
+                return {"files":p.publish_inputs(job.payload["files"], job.sources)}
+            if op in ("input-chunk", "input-ir", "restore-ir"):
+                if (op != "input-chunk") != bool(self.ir_pool):
                     raise CommandError("UNAVAILABLE", "Input protocol not enabled")
                 if job.phase != "executing" or job.connection != p.connection:
                     raise CommandError("INVALID_STATE","Input delivery no longer active")
@@ -626,7 +738,7 @@ class WorkbenchService:
                 self.changed.release()
                 try:
                     try:
-                        result = source.read_frame(b.get("index")) if self.liberty_pool else source.read_chunk(offset)
+                        result = source.read_frame(b.get("index")) if self.ir_pool else source.read_chunk(offset)
                         error = None
                     except Exception as caught:
                         result, error = None, caught
@@ -637,7 +749,9 @@ class WorkbenchService:
                 if error is not None:
                     info = error_info(error)
                     if "inputDiagnostic" in info or info["code"] not in ("INVALID_STATE", "INVALID_ARGUMENT"):
-                        self.record(job,op,error,"workbench.input_failed",fileName=source.name)
+                        if info["code"] != "ACCESS_DENIED":
+                            event = "workbench.restore_failed" if op == "restore-ir" else "workbench.input_failed"
+                            self.record(job, op, error, event, fileName=source.name)
                         # The browser acknowledges the complete mixed batch.
                         # A single failed source must not finalize that receipt.
                         job.sources.pop(input_id,None)
@@ -645,7 +759,9 @@ class WorkbenchService:
                             source.close()
                         except Exception:
                             pass
-                        if self.liberty_pool:
+                        if op == "restore-ir":
+                            self.close_restore(p)
+                        if self.ir_pool:
                             raise input_error(error, source.name)
                     raise error
                 return result
@@ -679,7 +795,7 @@ class WorkbenchService:
                     job.preparing = False
                     if job.finished or p.connection != b.get("connection"):
                         raise CommandError("CANCELLED","Picker job is no longer active")
-                return self.payload(job,name,args,opts,files)
+                return self.payload(job,name,args,opts,p.publish_inputs(files, job.sources))
             if op == "ack":
                 if job.phase == "writing":
                     self.changed.wait_for(lambda: job.finished)

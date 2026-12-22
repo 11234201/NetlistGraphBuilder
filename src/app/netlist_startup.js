@@ -1,6 +1,7 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { sampleNetlist } from "./sampleNetlist.js";
+import { restoreServerSources } from "./remote_connection.js";
 
 export async function initializeNetlist(session, { request, loadDesign, createStartupHandlers,
   fetchStartupManifest, executeStartupManifest,
@@ -40,6 +41,20 @@ export async function initializeNetlist(session, { request, loadDesign, createSt
       return;
     }
     restoring = true;
+    if (session.sourceFiles?.some?.(file => file?.serverRef)) {
+      try {
+        session = await restoreServerSources(session, request);
+        if (!request.isCurrent()) return;
+      } catch (error) {
+        if (!request.isCurrent() || signal?.aborted) return;
+        writeProcessLogSafely(logProcess, "error", "persistence", "Saved server file could not be restored", {
+          operation:"session.restore-files", error, code:readErrorField(error, "code") || "session.restore-failed",
+          fileCount:session.sourceFiles.length, documentId:session.documentId, recovery:"retained-saved-session"
+        });
+        setStatus("Saved server files are unavailable or changed. Saved session retained. Reselect the files.");
+        return;
+      }
+    }
     const first = session.sourceFiles?.find?.(file => typeof file?.text === "string");
     await loadDesign(first?.text ?? session.source ?? "", first?.name || session.sourceLabel || "saved netlist",
       session, { signal, archiveRestore: true, recoverModule });

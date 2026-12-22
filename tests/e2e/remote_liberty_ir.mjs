@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { createFileIrReader } from "../../src/foundation/file_ir_frames.js";
 import { withBrowserTestTimeout } from "./browser_test_session.mjs";
+import { verifyNetlistPages } from "./netlist_ir_pages.mjs";
 
 const { NGB_SSH_HOST: host, NGB_REMOTE_ROOT: root, NGB_LIBERTY_STREAM_SOURCE: source } = process.env;
 assert.ok(host && !/^[-\s]/.test(host), "Set NGB_SSH_HOST");
@@ -34,7 +35,7 @@ let report, state, launcher, samples, frames;
 function failure(error, phase = report.phase) {
   const code = String(error.code || "FAILED");
   report.failures.push({ phase, code: /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "FAILED",
-    location: error.stack?.match(/remote_liberty_ir\.mjs:\d+:\d+/)?.[0] });
+    location: error.stack?.match(/(?:remote_liberty_ir|netlist_ir_pages)\.mjs:\d+:\d+/)?.[0] });
 }
 async function ssh(...args) {
   const { stdout } = await exec("ssh", [...sshOptions, host, remote(args)], { windowsHide: true, timeout: 130000 });
@@ -430,7 +431,13 @@ async function run(adapter) {
     browser = await chromium.launch({ headless:true, executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
     report.chrome = browser.version();
     const context = await browser.newContext({ viewport:{ width:1600, height:1000 } });
-    await verify(context, url, scratch);
+    if (process.env.NGB_TEST_NETLIST_IR === "1") {
+      await verifyNetlistPages({context, url:url.href, report, command, async put(name,text) {
+        const file = posix.join(scratch, name);
+        await ssh("bash", "-ec", 'printf "%s" "$1" > "$2"', "fixture", text, file);
+        return file;
+      }});
+    } else await verify(context, url, scratch);
   } catch (error) {
     failure(error);
   } finally {

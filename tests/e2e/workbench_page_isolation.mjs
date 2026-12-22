@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
 import { writeLargeLiberty } from "./liberty_stream_fixture.mjs";
+import { verifyNetlistPages } from "./netlist_ir_pages.mjs";
 
 // NGB_ADAPTERS=node,python,elf node tests/e2e/workbench_page_isolation.mjs
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -378,8 +379,20 @@ async function verify(adapter) {
       executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     context.setDefaultTimeout(20000);
-    await exerciseLocal(context, ready.url, cli, report);
-    await exercise(context, ready.pairUrl, cli, report);
+    if (process.env.NGB_TEST_NETLIST_IR === "1") {
+      assert.ok(experimental);
+      await verifyNetlistPages({context,url:ready.pairUrl, report,
+        command:({id},...args) => cli("--page",id,...args),
+        async put(name, text) {
+          const file = join(dir, name);
+          await writeFile(file,text);
+          return file;
+        }});
+      report.checks.push("Server netlists, Compare, mixed recovery and changed-file refusal across two pages");
+    } else {
+      await exerciseLocal(context, ready.url, cli, report);
+      await exercise(context, ready.pairUrl, cli, report);
+    }
     await closeBrowserTestResources({ browser });
     browser = null;
     await promisify(execFile)(exe, [...prefix, "stop", "--state-file", state], { ...options, timeout: 15000 });

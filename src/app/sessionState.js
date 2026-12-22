@@ -2,7 +2,7 @@ import { createViewHistoryEntry } from "./viewHistory.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { normalizeFocusedRootNodeIds as normalizePolicyRoots } from "./focusedViewPolicy.js";
 export { SESSION_STATE_KEY, LEGACY_SESSION_STATE_KEY, loadSessionState, saveSessionState } from "../persistence/session_storage.js";
-import { createSourceIdentity } from "../persistence/source_identity.js";
+import { createDesignSourceIdentity, createSourceIdentity, designSourceRef } from "../persistence/source_identity.js";
 import { createObjectRef, isObjectRef } from "../contracts/object_ref.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../layout/providerDefaults.js";
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
@@ -63,17 +63,17 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     state.focusedRootNodeIds,
     state.coneRootNodeId
   );
+  const files = state.sourceFiles?.length > 1 || state.sourceFiles?.[0]?.serverRef
+    ? state.sourceFiles.map(designSourceRef) : null;
+  const label = state.currentSourceLabel || state.document?.source?.name;
   return {
     domainId: state.document?.domainId || "netlist",
     documentId: state.document?.documentId || null,
     unitId: state.currentModule?.name || null,
-    sourceIdentity: state.sourceIdentity || createSourceIdentity(
-      state.currentSourceLabel || state.document?.source?.name,
-      state.currentSource
-    ),
-    source: state.currentSource,
+    sourceIdentity: state.sourceIdentity || (files ? createDesignSourceIdentity(label, files) : createSourceIdentity(label, state.currentSource)),
+    source: files ? null : state.currentSource,
     sourceLabel: state.currentSourceLabel,
-    ...(state.sourceFiles?.length > 1 ? { sourceFiles: state.sourceFiles.map(({ name, text }) => ({ name, text })) } : {}),
+    ...(files && { sourceFiles: files }),
     moduleName: state.currentModule?.name || null,
     ...(selectedObjectRef && { selectedObjectRef: createObjectRef(selectedObjectRef) }),
     compareSync: normalizeCompareSyncSettings(state.compare),

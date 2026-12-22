@@ -1,3 +1,6 @@
+import { readNetlistResult } from "../domains/netlist/remote_netlist.js";
+import { runCooperativeTask } from "../application/cooperative_task.js";
+
 const commandFailure = (code, message, details = {}) => Object.assign(new Error(message), { code, ...details });
 
 export function requireInputProtocol(protocol) {
@@ -11,9 +14,24 @@ export function checkInputFiles(protocol, files) {
   for (const file of files) {
     if (!file || typeof file.name !== "string" || !file.name ||
         Object.keys(file).some(key => key !== "name" && key !== (file.error ? "error" : "source")) ||
-        (!file.error && !isLibraryDescriptor(file.source)))
+        (!file.error && !isLibraryDescriptor(file.source) && !isNetlistDescriptor(file.source)))
       throw commandFailure("INVALID_INPUT_SOURCE", "Expected an authorized file IR descriptor");
   }
+}
+
+function isNetlistDescriptor(source) {
+  return source?.kind === "netlist" && source.version === 1 && source.compressed === false &&
+    typeof source.id === "string" && !!source.id && Number.isSafeInteger(source.size) &&
+    source.size >= 0 && source.size <= 16 * 1024 ** 2 && Object.keys(source).length === 6 &&
+    typeof source.serverRef === "string" && /^[A-Za-z0-9_-]{16,128}$/.test(source.serverRef);
+}
+
+export function readRemoteNetlist(file, jobId, readFrame, { signal, onProgress }) {
+  checkInputFiles("ir-v1", [file]);
+  if (!isNetlistDescriptor(file.source) || typeof readFrame !== "function")
+    throw commandFailure("INVALID_INPUT_SOURCE", "Invalid Verilog IR descriptor");
+  return readNetlistResult(file, (index, abort) => readFrame({id:jobId, inputId:file.source.id, index}, abort),
+    { signal, onProgress, execute: runCooperativeTask });
 }
 
 function isLibraryDescriptor(source) {

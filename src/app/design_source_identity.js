@@ -4,14 +4,10 @@ import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { sampleNetlist } from "./sampleNetlist.js";
 import { matchesArchivedOccurrence } from "./archived_occurrence.js";
 import { sameCompareTarget } from "./compare_pair_scope.js";
+export { legacyDesignSourcePayload as sourcePayloadForIdentity } from "../persistence/source_identity.js";
 
 export function isBuiltInSample(file) {
   return file?.name === "built-in sample" && file.text === sampleNetlist;
-}
-
-export function sourcePayloadForIdentity(sourceFiles, singleSource) {
-  if (sourceFiles.length <= 1) return singleSource;
-  return sourceFiles.map((entry) => `${entry.name}\u0000${entry.text}`).join("\u0001");
 }
 
 export function snapshotModuleIdentity(module) {
@@ -77,22 +73,22 @@ export function pickAddedCompareModule(addedModules, peerModule) {
   return addedModules.find((m) => m.name === rootName) || addedModules[0];
 }
 
-export function prepareDesignSources(state, source, label, restore, append, compareSide) {
-  const validRestoredFiles = Array.isArray(restore?.sourceFiles)
-    ? restore.sourceFiles.filter((entry) => entry && typeof entry.text === "string")
-    : [];
-  const restoreMulti = validRestoredFiles.length > 1;
+export function prepareDesignSources(state, source, label, restore, append, compareSide, preparedNetlist) {
+  const saved = Array.isArray(restore?.sourceFiles) ? restore.sourceFiles : [];
+  const hasServerFiles = saved.some(file => file && Object.hasOwn(file, "serverRef"));
+  // Mixed archives must be validated as a unit. Never drop a missing file.
+  const validRestoredFiles = hasServerFiles ? saved : saved.filter(entry => typeof entry?.text === "string");
+  const restoreMulti = hasServerFiles || validRestoredFiles.length > 1;
   const existingFiles = state.sourceFiles?.length
     ? state.sourceFiles
     : (state.currentSource ? [{ name: state.currentSourceLabel || "Verilog", text: state.currentSource }] : []);
   const targeted = compareSide === "left" || compareSide === "right";
   const sample = existingFiles.length === 1 && isBuiltInSample(existingFiles[0]);
   const canAppend = Boolean(!restoreMulti && state.design && (targeted || append && !sample));
+  const incoming = preparedNetlist ?? { name: label || "Verilog", text: source };
   const nextSourceFiles = restoreMulti
-    ? validRestoredFiles.map((entry) => ({ name: entry.name || "Verilog", text: entry.text }))
-    : canAppend
-      ? [...existingFiles, { name: label, text: source }]
-      : [{ name: label, text: source }];
-  const effectiveLabel = nextSourceFiles.length > 1 ? formatMergedSourceLabel(nextSourceFiles) : label;
+    ? hasServerFiles ? saved : validRestoredFiles.map(entry => ({ name: entry.name || "Verilog", text: entry.text }))
+    : canAppend ? [...existingFiles, incoming] : [incoming];
+  const effectiveLabel = nextSourceFiles.length > 1 ? formatMergedSourceLabel(nextSourceFiles) : nextSourceFiles[0]?.name || label;
   return { nextSourceFiles, restoreMulti, canAppend, effectiveLabel };
 }

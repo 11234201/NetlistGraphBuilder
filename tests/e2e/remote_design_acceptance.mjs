@@ -102,7 +102,7 @@ export async function verifyDesignCommands({run,page,dir}) {
     module ${other}(input a,output y); assign y=a; endmodule`);
   await ok("compare","design","B",added);
   const mergedPair = (await ok("compare","status")).applied;
-  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2"))?.sourceFiles?.length === 2);
+  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v3"))?.sourceFiles?.length === 2);
   await page.keyboard.press("Control+z");
   await page.waitForFunction(name => document.querySelector("#rightModuleSelect").value === name &&
     document.querySelector("#statusBar").textContent.includes("Compare ready"), `${other} [dual.v]`);
@@ -146,7 +146,7 @@ export async function verifyDesignCommands({run,page,dir}) {
   await page.waitForFunction(() => /^p\d+/.test(document.querySelector("#remotePageLabel")?.textContent));
   await page.waitForSelector("#schematicMount svg");
   const savedFiles = await page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2")).sourceFiles.map(file => file.name));
+    JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v3")).sourceFiles.map(file => file.name));
   assert.equal(savedFiles.length, 2);
   assert.ok(savedFiles.some(name => name.endsWith("side design.v")));
   assert.ok(modulesBeforeReload.includes("extra"));

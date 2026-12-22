@@ -161,14 +161,16 @@ static int TestParser() {
     std::string header;
     std::getline(std::cin, header);
     auto input = Json::parse(header);
-    Require(input.size() == 6 && input.at("version") == 1 && input.at("kind") == "liberty",
-            "Unexpected parser descriptor");
     const auto name = ngb::Field(input,"name");
+    const bool netlist = name == "pasted input" || ngb::InputSuffix(name, ".v") || ngb::InputSuffix(name, ".sv");
+    Require(input.size() == 6 && input.at("version") == 1 && input.at("kind") == (netlist ? "netlist" : "liberty"),
+            "Unexpected parser descriptor");
     if (name == "stall.lib") {
         for (;;) pause();
     }
     const std::string text(std::istreambuf_iterator<char>(std::cin), {});
-    Require(input.at("size") == text.size() && text == "library(secret){}", "Parser input was truncated or replaced");
+    Require(input.at("size") == text.size() && text == (netlist ? "module net_secret; endmodule" : "library(secret){}"),
+            "Parser input was truncated or replaced");
     Require(input.at("compressed") == (name == "sample.LIB.GZ"), "Wrong gzip flag");
     if (name == "invalid.lib") {
         Json error = {{"name","SyntaxError"}, {"message","Missing closing brace"}, {"code","liberty.syntax-error"},
@@ -183,10 +185,11 @@ static int TestParser() {
     }
     const auto emit = [&](unsigned index, bool done) {
         Json frame = {{"id",name == "wrong.lib" ? Json("another-job") : input.at("id")},
-                      {"index",index}, {"kind","liberty"}, {"version",1}, {"done",done}, {"tokens",Json::array({0})},
+                      {"index",index}, {"kind",input.at("kind")}, {"version",1}, {"done",done}, {"tokens",Json::array({0})},
                       {"byteLength",3}, {"checksum",30474473}};
         if (name == "empty.lib") frame["tokens"].clear();
         if (name == "zero.lib") frame["byteLength"] = 0;
+        if (name == "wrong-kind.v") frame["kind"] = "liberty";
         std::cout << Json{{"frame",frame}} << std::endl;
     };
     if (name == "exit.lib" || name == "wrong.lib") {
@@ -196,6 +199,191 @@ static int TestParser() {
     emit(0, false);
     emit(1, true);
     return 0;
+}
+
+template <typename Reject>
+static void VerifyNetlistIr(const fs::path &root, Reject reject) {
+    const auto base = root / "workspace";
+    setenv("NGB_EXPERIMENTAL_LIBERTY_IR", "1", 1);
+    auto broker = std::make_shared<ngb::WorkbenchBroker>(
+        ngb::WorkbenchFiles({base.string()}, root / "state", root / "private", root / "logs"),
+        (root / "state").string(), "netlist", +[] { return now.load(); });
+    unsetenv("NGB_EXPERIMENTAL_LIBERTY_IR");
+    const auto join = [&](Json identity = Json::object()) {
+        identity.update(Json{{"version",1},{"op","join"},{"token",broker->m_pair},{"libertyIr",1},
+                             {"netlistIr",1},{"reload",true}});
+        return broker->Handle(identity,false);
+    };
+    auto page = join();
+    const auto peer = join();
+    const auto send = [&](const std::string &op, Json fields = Json::object(), bool other = false) {
+        fields.update(other ? peer : page);
+        fields.update(Json{{"version",1},{"op",op}});
+        return broker->Handle(fields,false);
+    };
+    const auto issue = [&](Json args) {
+        return broker->Handle({{"version",1},{"op","command"},{"argv",args},{"cwd",base.string()},
+                               {"page",page.at("page")}},true);
+    };
+    const std::string secret = "module net_secret; endmodule";
+    for (const auto *name : {"first.V","second.Sv","changed.v","wrong-kind.v","inline.sv"})
+        std::ofstream(base / name) << secret;
+    std::ofstream(root / "external.v") << secret;
+    std::ofstream(base / "cells.lib") << "library(secret){}";
+    const auto begin = [&](Json argv, Json args = Json::array()) {
+        const auto receipt = issue(argv);
+        Require(receipt.at("status") == "queued", "Netlist request was not queued");
+        auto job = send("poll").at("job");
+        const auto id = job.at("id");
+        const auto files = send("inputs",{{"id",id}}).at("files");
+        const auto wire = Json::array({job,files}).dump();
+        Require(job.at("args") == args && !job.at("opts").contains("name") &&
+                wire.find(secret) == std::string::npos && wire.find(root.string()) == std::string::npos,
+                "Netlist command exposed original text or lost its selector");
+        for (const auto &file : files) {
+            const auto source = file.at("source");
+            if (source.at("kind") == "liberty") continue;
+            const auto ref = ngb::Field(source, "serverRef");
+            Require(source.at("kind") == "netlist" && source.at("compressed") == false && source.at("version") == 1 &&
+                    ref.size() == 32 && ref != source.at("id") && !source.contains("chunkBytes") && !file.contains("text"),
+                    "Bad netlist descriptor");
+        }
+        send("grant",{{"id",id}});
+        return Json{{"id",id},{"files",files}};
+    };
+    const auto fields = [](const Json &job, unsigned index = 0) {
+        return Json{{"id",job.at("id")},{"inputId",job.at("files").at(index).at("source").at("id")}};
+    };
+    const auto pull = [&](Json request, int index, const std::string &op = "input-ir") {
+        request["index"] = index;
+        for (int i = 0; i < 6; ++i) {
+            auto reply = send(op,request);
+            if (reply.contains("frame")) return reply.at("frame");
+        }
+        throw std::runtime_error("Netlist parser failed to respond");
+    };
+    const auto ack = [&](const Json &job) { send("ack",{{"id",job.at("id")},{"result",Json::object()}}); };
+    for (const Json argv : {Json{"timing","open","first.V"}, Json{"design","open","cells.lib"},
+                             Json{"files","import","--text",secret}, Json{"design","add","next.v.gz"}})
+        Require(issue(argv).at("error").at("code") == "UNAVAILABLE", "Unsupported file type reached a parser");
+
+    auto job = begin({"files","import",(base / "first.V").string(),"cells.lib","second.Sv"});
+    const auto first = job["files"][0]["source"], second = job["files"][2]["source"];
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto kind = i == 1 ? "liberty" : "netlist";
+        Require(pull(fields(job,i),0).at("kind") == kind && pull(fields(job,i),1).at("done") == true,
+                "Mixed inputs were reordered or decoded as a different kind");
+    }
+    ack(job);
+    job = begin({"compare","design","B","--text",secret},Json::array({"B"}));
+    Require(job["files"][0]["name"] == "pasted input", "Unnamed design text must be a netlist");
+    const auto pasted = job["files"][0]["source"];
+    pull(fields(job),0);
+    pull(fields(job),1);
+    ack(job);
+    job = begin({"design","add","--text",secret,"--name",(base / "inline.sv").string()});
+    const auto named = job["files"][0]["source"];
+    ack(job);
+    job = begin({"design","open",(root / "external.v").string(),"changed.v","wrong-kind.v"});
+    const auto external = job["files"][0]["source"], changed = job["files"][1]["source"];
+    pull(fields(job,1),0);
+    std::ofstream(base / "changed.v") << "changed";
+    reject("FILE_CHANGED",[&] { pull(fields(job,1),1); });
+    reject("INVALID_IR",[&] { pull(fields(job,2),0); });
+    ack(job);
+
+    const auto submit = issue({"files","submit"}).at("requestId");
+    Require(send("poll").at("job").at("id") == submit, "Unexpected picker task");
+    send("grant",{{"id",submit}});
+    const auto selection = send("picker-files",{{"id",submit},
+        {"argv",{"compare","design","A",(base / "second.Sv").string()}}});
+    Require(selection.at("args") == Json::array({"A"}) && selection.dump().find(root.string()) == std::string::npos &&
+            selection.at("files")[0].at("source").at("kind") == "netlist", "Picker lost Compare side or exposed a path");
+    ack({{"id",submit}});
+
+    const auto sized = [&](const char *name, size_t bytes) {
+        const auto path = base / name;
+        std::ofstream(path).close();
+        fs::resize_file(path,bytes);
+    };
+    sized("full.v",16U << 20);
+    sized("half.sv",8U << 20);
+    sized("over.v",(16U << 20) + 1);
+    sized("large.lib",25U << 20);
+    job = begin({"files","import","full.v","large.lib","half.sv"});
+    ack(job);
+    for (const Json argv : {Json{"design","open","over.v"},Json{"files","import","full.v","first.V","half.sv"}})
+        Require(issue(argv).at("error").at("code") == "FILE_LIMIT", "Oversized netlist crossed preflight");
+
+    const auto restore = [&](const Json &source, bool other = false) {
+        return send("restore-open",{{"serverRef",source.at("serverRef")}},other).at("file");
+    };
+    reject("ACCESS_DENIED",[&] { restore(first); });
+    page = join(page);
+    reject("ACCESS_DENIED",[&] { restore(first,true); });
+    reject("ACCESS_DENIED",[&] { restore(external); });
+    reject("ACCESS_DENIED",[&] { restore(pasted); });
+    reject("ACCESS_DENIED",[&] { restore(named); });
+    reject("ACCESS_DENIED",[&] { restore({{"serverRef",(base / "first.V").string()}}); });
+    reject("FILE_CHANGED",[&] { restore(changed); });
+    const auto open = [&](const Json &source) {
+        auto file = restore(source);
+        const auto next = file.at("source");
+        Require(next.at("serverRef") == source.at("serverRef") && next.at("id") != source.at("id") &&
+                file.dump().find(root.string()) == std::string::npos, "Session reused a transient grant or exposed a path");
+        return Json{{"id",next.at("serverRef")},{"inputId",next.at("id")}};
+    };
+    // Restore has its own cancellable slot even with a normal job executing.
+    job = begin({"design","open","second.Sv"});
+    auto old = open(first);
+    chunks.Arm();
+    auto pulling = std::async(std::launch::async,[&] {
+        reject("CANCELLED",[&] { pull(old,0,"restore-ir"); });
+    });
+    chunks.WaitForEntry();
+    auto current = open(second);
+    chunks.Release();
+    pulling.get();
+    for (const auto *key : {"path","text","argv"}) {
+        Json tampered = {{"serverRef",first.at("serverRef")},{key,"first.V"}};
+        reject("ACCESS_DENIED",[&] { send("restore-open",tampered); });
+    }
+    reject("ACCESS_DENIED",[&] { send("restore-close",old); });
+    reject("ACCESS_DENIED",[&] { send("restore-ir",current,true); });
+    reject("INVALID_ARGUMENT",[&] { pull(current,1,"restore-ir"); });
+    const auto frame = pull(current,0,"restore-ir");
+    Require(frame == pull(current,0,"restore-ir") && pull(current,1,"restore-ir").at("done") == true,
+            "Restored frames were not replayable");
+    Require(send("restore-close",current).empty(), "Restore close returned data");
+    reject("ACCESS_DENIED",[&] { pull(current,1,"restore-ir"); });
+    pull(fields(job),0);
+    pull(fields(job),1);
+    ack(job);
+    Require(!send("poll").contains("job"), "Restores entered the normal command queue");
+    old = open(first);
+    page = join(page);
+    reject("ACCESS_DENIED",[&] { pull(old,0,"restore-ir"); });
+    auto stale = open(second);
+    pull(stale,0,"restore-ir");
+    std::ofstream(base / "second.Sv") << "changed";
+    reject("FILE_CHANGED",[&] { pull(stale,1,"restore-ir"); });
+    reject("ACCESS_DENIED",[&] { send("restore-close",stale); });
+    old = open(first);
+    now += 30000;
+    send("pulse");
+    now += 15000;
+    reject("ACCESS_DENIED",[&] { pull(old,0,"restore-ir"); });
+    now = 1000;
+    for (int i = 0; i < 4; ++i) {
+        Json args = {"design","open"};
+        for (int n = 0; n < 64; ++n) args.push_back("first.V");
+        job = begin(args);
+        ack(job);
+    }
+    page = join(page);
+    reject("ACCESS_DENIED",[&] { restore(first); });
+    send("restore-close",open(job.at("files")[0].at("source")));
+    broker->BeginShutdown();
 }
 
 static void VerifyFileIr(const fs::path &root) {
@@ -343,7 +531,7 @@ static void VerifyFileIr(const fs::path &root) {
         auto source = store.OpenInput(path, true, 1024, 64);
         std::weak_ptr<ngb::WorkbenchInput> pinned = source;
         auto workers = std::make_shared<std::atomic<unsigned>>(0);
-        auto transfer = std::make_shared<ngb::FileIrJob>(workers, std::move(source), "verify", false);
+        auto transfer = std::make_shared<ngb::FileIrJob>(workers, std::move(source), "verify", "liberty", false);
         const auto pull = [&](unsigned index) {
             for (int i = 0; i < 6; ++i)
                 if (transfer->ReadFrame(index).contains("frame")) return;
@@ -362,7 +550,7 @@ static void VerifyFileIr(const fs::path &root) {
     {
         auto workers = std::make_shared<std::atomic<unsigned>>(0);
         auto source = std::make_shared<ngb::WorkbenchInput>("inline.lib",secret,64);
-        auto transfer = std::make_shared<ngb::FileIrJob>(workers, source, "expire", false);
+        auto transfer = std::make_shared<ngb::FileIrJob>(workers, source, "expire", "liberty", false);
         const auto later = [] { return std::chrono::steady_clock::now() + std::chrono::seconds(46); };
         transfer->ExpireReplay(later()); // Not started, no lease.
         for (unsigned i = 0; i < 2; ++i) {
@@ -394,6 +582,7 @@ static void VerifyFileIr(const fs::path &root) {
     broker->BeginShutdown();
     drain();
     Require(waitpid(-1,nullptr,WNOHANG) < 0 && errno == ECHILD, "Parser child was not reaped");
+    VerifyNetlistIr(root,reject);
     close(sentinel);
     unsetenv("NGB_TEST_PRIVATE_FD");
 }

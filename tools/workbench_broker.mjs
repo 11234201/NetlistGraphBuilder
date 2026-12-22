@@ -4,6 +4,7 @@ import {resolve, dirname, basename} from "node:path";
 import {failure} from "./workbench_files.mjs";
 import {createWorkbenchEvents} from "./workbench_events.mjs";
 import {createLibertyIrPool, libraryInputError} from "./liberty_ir_job.mjs";
+import {closeRestore, createInputRestore, netlistLimits, rememberSources} from "./workbench_restore.mjs";
 
 export const catalogue =
     JSON.parse(await readFile(new URL("../src/contracts/workbench_commands.json", import.meta.url)));
@@ -84,6 +85,7 @@ export function errorInfo(error) {
 }
 export function createBroker({files, log, libertyIr = false}) {
   const attachLibrary = libertyIr && createLibertyIrPool();
+  const restore = createInputRestore(files, attachLibrary, catalogue.inputTransfer, recordInputFailure);
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
   let serial = 0, waiting = 0, stopping = false, eventsVersion = 0;
   let onLeave, pendingIntent;
@@ -131,6 +133,7 @@ export function createBroker({files, log, libertyIr = false}) {
     if (p.online) emitPage(p, "disconnected");
     notifyPage(p);
     p.online = false;
+    closeRestore(p);
     onLeave?.(p);
     p.handles?.clear();
     p.paths?.clear();
@@ -295,9 +298,12 @@ export function createBroker({files, log, libertyIr = false}) {
     } catch { /* Logging must not prevent cleanup or replace the input failure. */ }
   }
   async function prepareInputs({name, args, opts}, page, cwd, job) {
-    if (libertyIr && (!job.page.libertyIr || !["liberty load", "files import"].includes(name)))
-      throw failure("UNAVAILABLE", "This development server requires a compatible page and Liberty input");
+    const design = ["design open", "design add", "compare design"].includes(name);
+    if (libertyIr && (!job.page.libertyIr || !(name === "liberty load" || name === "files import" ||
+        design && job.page.netlistIr)))
+      throw failure("UNAVAILABLE", "Unsupported file command or incompatible page");
     const inputs = [];
+    const candidates = [];
     let bytes = 0;
     for (const [index, arg] of args.entries()) {
       if (job.finished)
@@ -309,11 +315,13 @@ export function createBroker({files, log, libertyIr = false}) {
         const path = opts.text === undefined ? sourcePath(arg, page, cwd) : arg;
         fileName = basename(path);
         let file;
-        if (libertyIr && name === "files import" && !/\.lib(?:\.gz)?$/i.test(fileName))
-          throw failure("UNAVAILABLE", "Only .lib and .lib.gz are enabled in this development server");
+        const netlist = libertyIr && job.page.netlistIr && (design || name === "files import") &&
+          (/\.(?:sv|v)$/i.test(fileName) || design && opts.text !== undefined && !opts.name);
+        if (libertyIr && !netlist && (design || name === "files import" && !/\.lib(?:\.gz)?$/i.test(fileName)))
+          throw failure("UNAVAILABLE", "Unsupported file type or incompatible page");
         if (libertyIr || opts.text === undefined && (name === "liberty load" || name === "files import" && /\.lib(?:\.gz)?$/i.test(fileName))) {
           const source = opts.text === undefined
-            ? await files.openSource(path,Boolean(page),catalogue.inputTransfer)
+            ? await files.openSource(path,Boolean(page),netlist ? netlistLimits(catalogue.inputTransfer) : catalogue.inputTransfer)
             : inlineLibrary(fileName, opts.text);
           if (job.finished || !job.page.online || job.connection !== job.page.connection) {
             await source.close().catch(() => {});
@@ -322,9 +330,16 @@ export function createBroker({files, log, libertyIr = false}) {
           const inputId = randomUUID();
           job.sources ??= new Map();
           if (libertyIr) {
-            const compressed = opts.text === undefined && /\.gz$/i.test(source.name);
-            job.sources.set(inputId,attachLibrary(source,inputId,compressed));
-            file = {name:source.name,source:{id:inputId,size:source.size,compressed,kind:"liberty",version:1}};
+            const compressed = !netlist && opts.text === undefined && /\.gz$/i.test(source.name);
+            const kind = netlist ? "netlist" : "liberty";
+            job.sources.set(inputId,attachLibrary(source,inputId,compressed,kind));
+            file = {name:source.name,source:{id:inputId,size:source.size,compressed,kind,version:1}};
+            if (netlist) {
+              bytes += source.size;
+              const ref = file.source.serverRef = randomUUID();
+              if (source.fileIdentity) candidates.push([ref, {name:source.name, path, connection:job.connection,
+                ...source.fileIdentity()}]);
+            }
           } else {
             job.sources.set(inputId,source);
             file = {name:source.name,source:{id:inputId,size:source.size,chunkBytes:catalogue.inputTransfer.chunkBytes}};
@@ -352,6 +367,8 @@ export function createBroker({files, log, libertyIr = false}) {
         throw reported;
       }
     }
+    if (candidates.length && !job.finished && job.connection === job.page.connection)
+      rememberSources(job.page, candidates);
     return inputs;
   }
   function inlineLibrary(name, text) {
@@ -599,7 +616,8 @@ export function createBroker({files, log, libertyIr = false}) {
       Object.assign(
           p,
           {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map(),
-           libertyIr: libertyIr && b.libertyIr === 1});
+           libertyIr: libertyIr && b.libertyIr === 1,
+           netlistIr: libertyIr && b.libertyIr === 1 && b.netlistIr === 1});
       if (pendingIntent) {
         Object.assign(pendingIntent, {page:p, connection:p.connection, scope:p.context});
         pendingIntent = null;
@@ -614,6 +632,7 @@ export function createBroker({files, log, libertyIr = false}) {
     if (!p || !p.online || p.connection !== b.connection)
       throw failure("PAGE_UNAVAILABLE", "Page connection expired");
     p.seen = Date.now();
+    if (["restore-open", "restore-ir", "restore-close"].includes(b.op)) return restore(p, b);
     if (b.op === "leave") {
       disconnect(p);
       return {};
@@ -713,7 +732,10 @@ export function createBroker({files, log, libertyIr = false}) {
       closeSources(j);
       j.preparingInputs = true;
       let inputs;
-      try { inputs = await prepareInputs(c, p, files.defaultPath, j); }
+      try {
+        const args = c.args.slice(definitions.get(c.name).inputStart);
+        inputs = await prepareInputs({...c, args}, p, files.defaultPath, j);
+      }
       catch (error) { closeSources(j); throw error; }
       finally { j.preparingInputs = false; }
       if (j.finished || !p.online || p.connection !== b.connection)

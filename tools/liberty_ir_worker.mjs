@@ -4,10 +4,12 @@ import { createLibertyLibraryService } from "../src/domains/netlist/liberty_impo
 import { runCooperativeTask } from "../src/application/cooperative_task.js";
 import { encodeFileIrFrames } from "../src/foundation/file_ir_frames.js";
 import { serializeWorkerError } from "../src/foundation/worker_error.js";
+import { parseVerilog } from "../src/parser/verilogParser.js";
+import { createSourceIdentity } from "../src/persistence/source_identity.js";
 
 // The broker retains the authorised file descriptor. Only this worker sees
 // the byte stream. At most one read and one result frame can be outstanding.
-const { id, name, size, compressed } = workerData;
+const { id, name, size, compressed, kind } = workerData;
 async function* open() {
   for (let offset = 0; offset < size;) {
     parentPort.postMessage({ read: offset });
@@ -19,10 +21,23 @@ async function* open() {
   }
 }
 
-try {
+async function parseNetlist() {
+  if (compressed || size > 16 * 1024 ** 2) throw Object.assign(new Error("Invalid netlist size"), {code:"FILE_LIMIT"});
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of open()) text += decoder.decode(chunk, { stream: true });
+  text += decoder.decode();
+  parentPort.postMessage({ progress: { phase: "parse" } });
+  const parsed = parseVerilog(text);
+  if (!parsed.modules.length)
+    throw Object.assign(new Error("No module declarations found"), { code: "netlist.empty" });
+  return { name, size: text.length, parsed, identity: createSourceIdentity(name, text) };
+}
+
+async function parseLibrary() {
   const library = createLibertyLibraryService({ execute: runCooperativeTask });
   let lastProgress = 0;
-  const model = await library.importText(null, {
+  return library.importText(null, {
     name, source: { open, size, compressed },
     onProgress(update) {
       if (performance.now() - lastProgress < 200) return;
@@ -32,7 +47,11 @@ try {
         : { phase: "parse" } });
     }
   });
-  for (const frame of encodeFileIrFrames(model, { id, kind: "liberty" })) {
+}
+
+try {
+  const model = kind === "netlist" ? await parseNetlist() : await parseLibrary();
+  for (const frame of encodeFileIrFrames(model, { id, kind })) {
     parentPort.postMessage({ frame });
     if (!frame.done) {
       const [next] = await once(parentPort, "message");
