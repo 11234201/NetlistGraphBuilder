@@ -24,6 +24,10 @@ await runBrowserTest(async ({ browser, url }) => {
       const context = await browser.newContext();
       const page = await context.newPage();
       const errors = [];
+      await page.addInitScript(() => {
+        window.startupEventCount = 0;
+        window.addEventListener("ngb-startup-ready", () => window.startupEventCount++);
+      });
       const entered = deferred(), release = deferred(), finished = deferred();
       page.on("pageerror", (error) => errors.push(error.message));
       const source = {kind:"netlist",version:1, size:startupNetlist.length,
@@ -69,6 +73,7 @@ await runBrowserTest(async ({ browser, url }) => {
         await withBrowserTestTimeout(() => finished.promise, 10000, "Obsolete manifest completion");
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.deepEqual(await readView(), before, `${domain}: obsolete ${outcome} must preserve the current document`);
+        assert.equal(await page.evaluate(() => window.startupEventCount), 0);
         assert.deepEqual(errors, []);
         assert.equal(before.domainVisible, domain === "aig");
         cases.push({ domain, obsoleteManifest: outcome, status: "passed" });

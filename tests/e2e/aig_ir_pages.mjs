@@ -133,8 +133,16 @@ export async function verifyAigPages({context, url, command, put, report}) {
   const text = "# " + local + "\n" + await sample("shared_cone.blif");
   await b.page.locator("#aigFileInput").setInputFiles({name:"local.blif",mimeType:"text/plain",buffer:Buffer.from(text)});
   await b.page.locator("#statusBar").filter({hasText:"Loaded local.blif"}).waitFor();
+  // The file commit starts a second worker. Verify its result before replacing
+  // the view or navigating away while the worker is still loading modules.
+  async function checkAnalysis() {
+    await b.page.locator('[data-aig-nav-tab="analysis"]').click();
+    await b.page.locator('[data-aig-analysis-status="complete"]').waitFor();
+  }
+  await checkAnalysis();
   await b.ok("design","info");
   await b.ok("level","open",level);
+  await checkAnalysis();
   await b.reload();
   assert.equal((await b.analysis("a")).topologyLevel,8);
   assert.equal(check.restores,7);

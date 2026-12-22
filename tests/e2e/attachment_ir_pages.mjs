@@ -11,7 +11,7 @@ export async function prepareAttachmentFiles(put) {
   const initial = await put("startup.rpt", timing("X", 0.125));
   const cells = await put("startup.json", config("USER"));
   return {
-    netlist, args:["--netlist", netlist, "--module", "top", "--timing", initial, "--cell-config", cells],
+    netlist, args:["--netlist", netlist, "--module", "top", "--timing", initial, "--cell-config", cells, "--focus", "gate"],
     a:await put("a.timing", timing("X", -0.125)),
     b:await put("b.sta", timing("X", 0.25)),
     extra:await put("extra.log", timing("Y", -0.375)),
@@ -75,11 +75,19 @@ export async function verifyAttachmentPages({context, url, pairUrl, report, comm
   assert.equal(denied.status(), 403);
   assert.equal((await denied.json()).error.code, "ACCESS_DENIED");
   const drain = monitor(context, check);
+  async function assertReady(page) {
+    await page.waitForFunction(() => window.__NGB_STARTUP_READY__?.module === "top");
+    assert.deepEqual(await page.evaluate(() => window.startupEvents), [["top", "gate"]]);
+  }
   async function open(link) {
     const page = await context.newPage();
     page.on("pageerror", () => { check.pageError = true; });
+    await page.addInitScript(() => {
+      window.startupEvents = [];
+      window.addEventListener("ngb-startup-ready", ({detail}) => window.startupEvents.push([detail.module, detail.focus]));
+    });
     await page.goto(link);
-    await page.waitForFunction(() => window.__NGB_STARTUP_READY__?.module === "top");
+    await assertReady(page);
     await page.locator('#schematicMount [data-node-id="cell:gate"]').first().waitFor();
     assert.ok(!page.url().includes("startupIr="));
     return page;
@@ -130,6 +138,7 @@ export async function verifyAttachmentPages({context, url, pairUrl, report, comm
   await drain();
   await a.page.reload();
   assert.equal(await identity(a.page), a.id);
+  await assertReady(a.page);
   await initial(a);
   await slack(b, "X", 0.25);
   report.phase = "golden and cell configuration";

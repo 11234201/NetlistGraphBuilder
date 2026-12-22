@@ -66,28 +66,31 @@ export function createFocusNavigationController({ state, elements, services, act
     });
   }
 
-  function selectStartupModule(moduleName) {
+  function selectStartupModule(moduleName, { signal } = {}) {
+    if (signal?.aborted) return Promise.reject(cancelledFocus());
     const module = findModuleByName(state.design?.modules, moduleName);
     if (!module) return Promise.reject(new Error(`Startup module not found: ${moduleName}`));
     if (state.currentModule?.name === module.name) return Promise.resolve();
     return new Promise((resolve, reject) => services.selectModule(module.name, {
-      onRendered: resolve, onCancelled: () => reject(cancelledFocus()), onFailed: reject
+      signal, onRendered: resolve, onCancelled: () => reject(cancelledFocus()), onFailed: reject
     }));
   }
 
-  function focusStartupCell(value) {
-    return focusStartupCells([value]);
+  function focusStartupCell(value, options) {
+    return focusStartupCells([value], options);
   }
 
-  function focusStartupCells(values) {
+  function focusStartupCells(values, { signal } = {}) {
+    if (signal?.aborted) return Promise.reject(cancelledFocus());
     const focusTargets = (Array.isArray(values) ? values : [values]).map(normalizeStartupFocusTarget);
     const occurrenceTarget = focusTargets.find((target) => target.occurrencePath?.length);
     if (occurrenceTarget && !sameOccurrencePath(state.occurrenceContext?.occurrencePath ?? [], occurrenceTarget.occurrencePath)) {
       return new Promise((resolve, reject) => {
         services.selectModule(state.currentModule.name, {
+          signal,
           rootModuleName: occurrenceTarget.rootModuleName,
           occurrencePath: occurrenceTarget.occurrencePath,
-          onRendered: () => focusStartupCells(values).then(resolve, reject),
+          onRendered: () => focusStartupCells(values, { signal }).then(resolve, reject),
           onCancelled: () => reject(cancelledFocus()), onFailed: reject
         });
       });
@@ -124,7 +127,7 @@ export function createFocusNavigationController({ state, elements, services, act
         readGraph: () => state.graph,
         isReady: () => services.singleViewSession.isWorkspaceReady(),
         resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
-        rebuild: (options) => services.renderCurrentModuleGraph(options),
+        rebuild: (options) => services.renderCurrentModuleGraph({ ...options, signal }),
         onAccepted: () => {
           if (focusTargets[0]?.kind === "net") services.setSelectedNet(focusTargets[0].localId);
           else services.setSelectedNode(firstNodeId);

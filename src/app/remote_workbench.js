@@ -315,6 +315,21 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   }
   async function receive(lane) {
     let healthy = true, pending = null;
+    // A local file can supersede startup while its manifest is in flight.
+    // Defer the first document context until that replacement settles. Keep
+    // the interrupt lane alive and release the listener on page exit.
+    while (!closing && lane !== "cancel" && activity?.snapshot?.().foreground) {
+      let unsubscribe, done;
+      await new Promise(resolve => {
+        done = () => resolve();
+        polling.signal.addEventListener("abort", done, { once: true });
+        unsubscribe = activity.subscribe(({ foreground }) => {
+          if (!foreground) resolve();
+        });
+      });
+      unsubscribe();
+      polling.signal.removeEventListener("abort", done);
+    }
     while (!closing) {
       try {
         if (!pending) {

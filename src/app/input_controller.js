@@ -60,9 +60,10 @@ export function createInputController({ state, elements, services, activity, rea
         if (state.currentModule) return undefined;
         return loadDesign(sampleNetlist, "built-in sample", null, { signal });
       },
-      selectModule: services.selectStartupModule,
-      focusCell: services.focusStartupCell,
-      focusCells: services.focusStartupCells,
+      // Startup navigation belongs to the import until the final view commits.
+      selectModule: name => services.selectStartupModule(name, { signal }),
+      focusCell: target => services.focusStartupCell(target, { signal }),
+      focusCells: targets => services.focusStartupCells(targets, { signal }),
       ready(manifest) {
         const detail = {
           module: state.currentModule?.name || null,

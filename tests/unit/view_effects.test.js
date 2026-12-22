@@ -17,6 +17,7 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { createViewHistoryTransaction } from "../../src/app/viewHistoryTransaction.js";
+import { createBrowserActivity, trackWorkspace } from "../../src/app/workspace_activity.js";
 
 test("effects separate real selection and viewport commands from computation", () => {
   const sessions = createViewSessionStore([{ sessionId: "s", documentId: "d", domainId: "netlist", unitId: "top" }]);
@@ -296,6 +297,31 @@ test("depth and mode actions compute only for changed active queries", () => {
   h.controls.handleFocusedDepthChange();
   h.controls.handleFocusedDepthChange();
   assert.equal(h.events.filter((event) => event === "single").length, 2);
+});
+
+test("startup navigation reuses its import activity and stops on a superseding import", async () => {
+  const h = controllerHarness();
+  const activity = createBrowserActivity();
+  const startup = activity.begin({ operation: "import.startup" });
+  const { signal } = startup;
+  let renders = 0;
+  h.services.renderCurrentModuleGraph = options => {
+    const request = trackWorkspace(activity, options, h.state);
+    assert.equal(request.workspaceActivity, startup);
+    renders++;
+    request.onRendered(h.state.fullGraph);
+  };
+  h.elements.mount.querySelector = () => null;
+  const focus = createFocusNavigationController({ ...h, activity, services: h.servicePort(focusNavigationPorts) });
+  await focus.focusStartupCell("u", { signal });
+  assert.equal(renders, 1);
+  assert.equal(signal.aborted, false);
+  const replacement = activity.begin({ operation: "import.netlist" });
+  await assert.rejects(focus.focusStartupCells(["u"], { signal }), { name: "AbortError" });
+  await assert.rejects(focus.selectStartupModule("top", { signal }), { name: "AbortError" });
+  assert.equal(renders, 1);
+  assert.equal(replacement.signal.aborted, false);
+  replacement.finish();
 });
 
 test("startup Focused cancellation rejects its waiting operation and ignores later success", async () => {

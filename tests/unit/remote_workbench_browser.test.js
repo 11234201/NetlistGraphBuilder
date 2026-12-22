@@ -7,6 +7,7 @@ import { createAigCollection } from "../../src/app/aig_collection.js";
 import { collectionLimits } from "../../src/persistence/aig_collection_storage.js";
 import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { makePickerDocument, descendants, eventOf } from "../helpers/server_picker_dom.js";
 
 import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
@@ -404,6 +405,53 @@ test("AIG capacity and first-layout failures identify the failed file without pu
     return true;
   });
   assert.deepEqual(collection.list(), []);
+});
+
+for (const leave of [false, true]) test(`first work poll waits for the replacement document until ${leave ? "page exit" : "commit"}`, async () => {
+  const activity = createWorkbenchActivity();
+  const files = createImportRequests(activity);
+  files.begin({operation:"import.startup"});
+  const local = files.begin({operation:"import.files"});
+  const polls = [], logs = [], handlers = new Map();
+  const response = value => ({ok:true, json:async () => value});
+  let moduleName, listeners = 0;
+  const w = {
+    location:{hash:"#ngb=token"}, history:{replaceState() {}}, performance:{getEntriesByType:() => []},
+    addEventListener:(name, fn) => handlers.set(name, fn),
+    async fetch(_url, {body, signal}) {
+      const {op, lane, context} = JSON.parse(body);
+      if (op === "join") return response({page:"p1", connection:"c", cancelLane:true});
+      if (op === "leave") return response({});
+      assert.equal(op, "poll");
+      polls.push([lane, context?.moduleName]);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+    }
+  };
+  const element = { append(){}, setAttribute(){}, addEventListener(){}, querySelector:() => element };
+  const document = { body:element, createElement:() => element, getElementById:() => element };
+  const binding = bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
+    activity:{...activity, subscribe(fn) {
+      const off = activity.subscribe(fn);
+      listeners++;
+      return () => { listeners--; off(); };
+    }},
+    readNetlist:() => ({mode:"Single", moduleName}), logProcess:(...args) => logs.push(args)});
+  await untilSettled(() => polls.length > 0, "cancel lane");
+  assert.deepEqual(polls, [["cancel", undefined]]);
+  const latest = files.begin({operation:"import.files"});
+  assert.ok(local.signal.aborted);
+  if (!leave) {
+    moduleName = "latest";
+    latest.finish();
+    await untilSettled(() => polls.length === 2, "first work poll");
+    assert.deepEqual(polls[1], ["work", "latest"]);
+  }
+  handlers.get("pagehide")();
+  await binding;
+  assert.equal(listeners, 0);
+  latest.finish();
+  assert.equal(polls.length, leave ? 1 : 2);
+  assert.deepEqual(logs, []);
 });
 
 for (const live of [false, true]) test(`pagehide cancels both outstanding ${live ? "Live" : "file"} polls before a single independent keepalive leave`, async () => {
