@@ -3,7 +3,8 @@ import { startupParameters } from "./startup_parameters.js";
 import { fetchStartupIr, isPreparedStartup, startupToken } from "./startup_ir.js";
 
 export { normalizeStartupManifest, STARTUP_MANIFEST_VERSION };
-export const STARTUP_MANIFEST_ENDPOINT = "./__ngb_startup__.json";
+// Older hosts serve file bodies on the legacy manifest URL. Never probe it.
+export const STARTUP_MANIFEST_ENDPOINT = "./__ngb_startup_target__.json";
 
 export async function fetchStartupManifest(search, fetchImpl = globalThis.fetch, { signal, windowTarget = globalThis } = {}) {
   const parameters = startupParameters(search);
@@ -11,6 +12,8 @@ export async function fetchStartupManifest(search, fetchImpl = globalThis.fetch,
   const token = startupToken(windowTarget);
   if (token != null) return fetchStartupIr(token, fetchImpl, signal);
   const response = await fetchImpl(STARTUP_MANIFEST_ENDPOINT, { cache: "no-store", ...(signal ? { signal } : {}) });
+  if (response.status === 403 || response.status === 404)
+    throw Object.assign(new Error("Incompatible startup file protocol. Restart the server."), {code:"UNAVAILABLE"});
   if (!response.ok) throw new Error(`Startup manifest request failed: HTTP ${response.status}`);
   const value = await response.json();
   if (value?.version === 2) throw Object.assign(

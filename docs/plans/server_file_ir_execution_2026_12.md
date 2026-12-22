@@ -328,6 +328,8 @@ npm run test:remote-workbench
 
 同一环境单独设 `NGB_TEST_DENSE_IR=1 NGB_ADAPTERS=node` 后运行 `npm run test:remote-liberty-ir`。该场景在远端生成高密度库和网表，记录结果帧字节、回执及 Search-first 查询，不使用用户数据。
 
+在相同的合成库与 SSH 环境中，使用 `NGB_TEST_LIBERTY_ROUTES=1 NGB_ADAPTERS=node npm run test:remote-liberty-ir` 补测三个入口。`liberty load` 按默认等待，`files import` 主动将首次等待设为 1 秒，确认返回 `WAIT_TIMEOUT / executing` 后沿用同一请求号。Open from server 切换到合成库所在的浏览根目录。三次都核对完整帧、首尾 cell、选区和另一页的状态。
+
 **VS Code Remote-SSH 手动复核**。在测试检出目录使用 `./ngb` 或 `bash ngb`，通过转发端口在本机浏览器打开对应配对页面。选择测试网表并记录初始库。浏览器开发者工具保留网络记录，只在受控夹具会话查看请求，敏感内容不得导出。以下示例在 `ngb>` 逐条执行，尖括号替换为实际值。
 
 ```text

@@ -65,8 +65,10 @@ export async function verifyAttachmentPages({context, url, pairUrl, report, comm
   assert.ok(pairUrl.startsWith(url + "&ngb="));
   const pair = new URLSearchParams(new URL(pairUrl).hash.slice(1)).get("ngb");
   assert.ok(pair && !hash.includes(pair));
-  const bare = await context.request.get(origin + "/__ngb_startup__.json");
-  assert.ok(bare.ok() && JSON.stringify(await bare.json()) === '{"version":2}');
+  for (const path of ["/__ngb_startup__.json", "/__ngb_startup_target__.json"]) {
+    const bare = await context.request.get(origin + path);
+    assert.ok(bare.ok() && JSON.stringify(await bare.json()) === '{"version":2}');
+  }
   const denied = await context.request.post(origin + "/__ngb/workbench", {
     headers:{Origin:origin}, data:{version:1, op:"startup-open", startupIr:1, token:pair}
   });

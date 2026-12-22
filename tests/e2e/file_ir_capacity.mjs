@@ -122,6 +122,19 @@ async function workbenchFiles(root, files) {
   const checks = [];
   const design = "module top(); endmodule\n";
   const first = join(root, "one.v"), second = join(root, "two.v");
+  async function checkAdmission(names, exceedsLimit) {
+    const broker = createBroker({ files, log: { error() {} } });
+    try {
+      const page = await broker.handle({ version: 1, op: "join", token: broker.pair, fileIr: 1 }, false);
+      assert.equal(page.fileInput, "ir-v1");
+      const result = await broker.handle({ version: 1, op: "command", cwd: root,
+        page: page.page, argv: ["files", "import", ...names] }, true);
+      if (exceedsLimit) {
+        assert.equal(result.status, "failed");
+        assert.equal(result.error?.code, "FILE_LIMIT");
+      } else assert.equal(result.status, "queued");
+    } finally { broker.close(); }
+  }
   await writeFile(first, design.padEnd(16 * MiB));
   for (const offset of offsets) {
     const size = 16 * MiB + offset;
@@ -129,17 +142,11 @@ async function workbenchFiles(root, files) {
     const pending = files.read(second, true);
     if (offset > 0) await assert.rejects(pending, { code: "FILE_LIMIT" });
     else assert.equal(Buffer.byteLength((await pending).text), size);
+    await checkAdmission(["two.v"], offset > 0);
 
     await writeFile(second, design.padEnd(8 * MiB + offset));
-    const broker = createBroker({ files, log: { error() {} } });
-    try {
-      const page = await broker.handle({ version: 1, op: "join", token: broker.pair }, false);
-      const result = await broker.handle({ version: 1, op: "command", cwd: root,
-        page: page.page, argv: ["files", "import", "one.v", "two.v"] }, true);
-      if (offset > 0) assert.equal(result.error?.code, "FILE_LIMIT");
-      else assert.equal(result.status, "queued");
-      checks.push({ fileBytes: size, batchBytes: 24 * MiB + offset, rejected: offset > 0 });
-    } finally { broker.close(); }
+    await checkAdmission(["one.v", "two.v"], offset > 0);
+    checks.push({ fileBytes: size, batchBytes: 24 * MiB + offset, rejected: offset > 0 });
   }
   return checks;
 }

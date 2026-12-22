@@ -31,6 +31,9 @@ const quote = arg => "'" + String(arg).replaceAll("'", "'\\''") + "'";
 const remote = args => "cd " + quote(root) + " && exec " + args.map(quote).join(" ");
 const exec = promisify(execFile);
 const imports = ["small-A", "small-B", "picker-A", "large-B", "shared-A", "shared-B", "reload-A", "survivor-B"];
+const allRoutes = process.env.NGB_TEST_LIBERTY_ROUTES === "1";
+const largeInputs = allRoutes ? ["large-B", "batch-B", "picker-B"] : ["large-B"];
+imports.push(...largeInputs.slice(1));
 // One adapter at a time. Drain every browser observer and close its SSH
 // process before measuring the next adapter against the same source.
 let report, state, launcher, samples, frames;
@@ -81,7 +84,7 @@ function monitor(page, role, picker) {
         picker.id ??= requestId;
         assert.equal(requestId, picker.id);
       }
-      const id = picker.active ? "picker-A" : requestId;
+      const id = picker.active ? "picker-" + role : requestId;
       assert.ok((imports.includes(id) || id === "bad-A") && id.endsWith("-" + role));
       const stats = report.requests[id] ??= { role, calls: 0, pending: 0, frames: 0, responseBodyBytes: 0,
         frameResponseBytes: 0, decodedFrameBytes: 0, completed: false };
@@ -106,7 +109,7 @@ function monitor(page, role, picker) {
         stats.decodedFrameBytes += content.byteLength;
         stats.frames++;
         stats.completed ||= frame.done;
-        if (id === "large-B") frames.push(frame);
+        if (largeInputs.includes(id)) frames.get(id).push(frame);
       }
     })().catch(error => failure(error, "measure")));
   });
@@ -130,7 +133,7 @@ async function openTab(context, url, role, gate, pin, file) {
   return tab;
 }
 
-async function openFromServer({ page, id, picker }) {
+async function openFromServer({ page, id, picker }, large = false) {
   report.phase = "Open from server";
   const button = page.locator("#serverFiles");
   for (const menu of await button.locator("xpath=ancestor::details").all()) {
@@ -138,8 +141,10 @@ async function openFromServer({ page, id, picker }) {
   }
   await button.click();
   const dialog = page.locator("dialog[open]").filter({ has: page.locator("[data-action]") });
-  await dialog.getByLabel("alpha.lib", { exact: true }).check();
+  if (large) await dialog.locator("[data-roots]").selectOption(posix.dirname(source));
+  await dialog.getByLabel(large ? posix.basename(source) : "alpha.lib", { exact: true }).check();
   picker.active = true;
+  const started = performance.now();
   const [response] = await Promise.all([
     page.waitForResponse(reply => reply.url().endsWith("/__ngb/workbench") &&
       reply.request().method() === "POST" && reply.request().postDataJSON().op === "import"),
@@ -153,6 +158,7 @@ async function openFromServer({ page, id, picker }) {
   await dialog.waitFor({ state: "hidden" });
   picker.active = false;
   assert.ok(picker.id && picker.id === accepted.requestId);
+  return Math.round(performance.now() - started);
 }
 
 async function snapshot(tab, file, cells) {
@@ -350,6 +356,26 @@ async function verify(context, url, scratch) {
   assert.equal(receipt.page, b.id);
   report.final = await Promise.all([snapshot(a, null, 0), snapshot(b, posix.basename(source) + " [interface]", 2)]);
   assert.deepEqual(report.final[0], report.after[0]);
+  if (allRoutes) {
+    const verifyPair = async () => assert.deepEqual(await Promise.all([
+      snapshot(a, null, 0), snapshot(b, posix.basename(source) + " [interface]", 2)
+    ]), report.final);
+    report.phase = "files import with short wait";
+    await ok(b, "liberty", "unload");
+    const start = performance.now();
+    const waiting = await command(b, "--request-id", "batch-B", "--timeout", "1000", "files", "import", source);
+    assert.equal(waiting.error?.code, "WAIT_TIMEOUT");
+    assert.equal(waiting.jobStatus, "executing");
+    assert.equal(waiting.requestId, "batch-B");
+    report.batchWaitMs = Math.round(performance.now() - start);
+    const result = await ok(b, "job", "wait", waiting.requestId);
+    report.batchMs = Math.round(performance.now() - start);
+    assert.deepEqual(result.files.map(file => file.status), ["committed"]);
+    await verifyPair();
+    await ok(b, "liberty", "unload");
+    report.pickerMs = await openFromServer(b, true);
+    await verifyPair();
+  }
   await verifyIsolation(a, b, scratch);
 
   report.phase = "verify frames";
@@ -361,7 +387,10 @@ async function verify(context, url, scratch) {
     const stats = report.requests[name];
     assert.ok(stats.completed && stats.frames >= 1 && stats.calls === stats.frames + stats.pending);
   }
-  frames.sort((left, right) => left.index - right.index);
+  for (const input of largeInputs) verifyModel(frames.get(input).sort((left, right) => left.index - right.index));
+}
+
+function verifyModel(frames) {
   const read = createFileIrReader({ kind: "liberty", id: frames[0].id });
   let model;
   for (const frame of frames) model = read(frame);
@@ -416,7 +445,7 @@ async function run(adapter) {
   report = { adapter, platform: process.platform, ssh: true, phase: "setup", rawRequests: 0, localSourceUploads: 0,
     pageErrors: 0, requests: {}, failures: [] };
   samples = [];
-  frames = [];
+  frames = new Map(largeInputs.map(id => [id, []]));
   let browser, server, closed;
   try {
     const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");

@@ -167,7 +167,7 @@ async function handleRequest(request, response) {
       response.writeHead(403); response.end("Forbidden"); return;
     }
     const url = requestUrl(request);
-    if (url.pathname === STARTUP_ENDPOINT) {
+    if (url.pathname === STARTUP_ENDPOINT || url.pathname === "/__ngb_startup_target__.json") {
       await httpResponses.sendJson(request, response, startupIr ? {version:2} : startupManifest);
       return;
     }

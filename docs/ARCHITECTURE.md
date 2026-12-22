@@ -24,7 +24,7 @@ Node 启动器正常退出时拒绝新命令，通过已认证的两路 `poll` �
 
 页面配对时协商 `fileIr:1`，宿主确认 `fileInput:"ir-v1"`。`inputs` 交付与请求、页面、连接绑定的描述符或单项错误，获准后 `input-ir` 返回进度或[有序结果帧](../src/foundation/file_ir_frames.js)。单帧最多 256 KiB，单次结果最多 8192 帧、256 MiB。身份、顺序、内容或预算校验失败即停止，不回退到正文传输。普通文件每份最多 16 MiB，批次合计 24 MiB。Liberty 的源文件和解压后数据各限 16 GiB。
 
-启动参数中的文件在 `ready` 前解析。公开的 `/__ngb_startup__.json` 对有文件的启动只返回版本标记，`startup-open` 需要独立的限时凭据，`startup-ir` 读取启动快照，`startup-close` 释放读取上下文。普通会话重载通过[原页新连接](../src/app/remote_connection.js)调用 `restore-open`、`restore-ir`、`restore-close`。`serverRef` 只标识来源，宿主仍须重新检查浏览范围、路径和文件身份，页面再核对内容指纹。
+启动参数中的文件在 `ready` 前解析。无凭据的页面只访问 `/__ngb_startup_target__.json`，以免旧服务在探测时返回文件原文。遇到不支持该路径的旧服务时，页面提示重启。带文件启动时，该路径和兼容旧页面的 `/__ngb_startup__.json` 都只返回版本标记。`startup-open` 需要独立的限时凭据，`startup-ir` 读取启动快照，`startup-close` 释放读取上下文。普通会话重载通过[原页新连接](../src/app/remote_connection.js)调用 `restore-open`、`restore-ir`、`restore-close`。`serverRef` 只标识来源，宿主仍须重新检查浏览范围、路径和文件身份，页面再核对内容指纹。
 
 ## 产品范围决策（2026-09-14）
 

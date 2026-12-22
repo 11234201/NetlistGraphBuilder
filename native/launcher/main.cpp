@@ -754,7 +754,7 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
         close(descriptor);
         return;
     }
-    if (path == kStartupEndpoint) {
+    if (path == kStartupEndpoint || path == "/__ngb_startup_target__.json") {
         sendResponse(descriptor, 200, "application/json; charset=utf-8", context->startupJson,
                      headOnly, true);
         close(descriptor);

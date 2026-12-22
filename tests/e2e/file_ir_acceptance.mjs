@@ -1,6 +1,6 @@
 import { observeContext } from "./acceptance_diagnostics.mjs";
 
-const reads = new Set(["inputs", "restore-open", "startup-open", "input-ir", "restore-ir", "startup-ir"]);
+const reads = new Set(["inputs", "restore-open", "startup-open", "picker-files", "input-ir", "restore-ir", "startup-ir"]);
 const markers = [
   "discarded_server_comment_430", "discarded_attachment_source_327", "discarded_server_graph_comment_202612",
   "private_local_comment_351", "local_only_graph_comment_307", "module local_", "module chip(", "module top(",
@@ -9,9 +9,42 @@ const markers = [
   "library(beta){", '{"kind":"netlist-', '{"module":"top","points"'
 ];
 
+function unescapeJson(text) {
+  return text.replace(/\\u([\da-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).replaceAll('\\"', '"');
+}
+
 function hasSource(text) {
-  const plain = text.replaceAll('\\"', '"');
-  return markers.some(marker => plain.includes(marker));
+  const plain = unescapeJson(text);
+  if (markers.some(marker => plain.includes(marker))) return true;
+  for (const [encoded] of plain.matchAll(/[a-z\d+/_-]{12,}={0,2}/gi)) {
+    const decoded = unescapeJson(Buffer.from(encoded, "base64").toString("utf8"));
+    if (markers.some(marker => decoded.includes(marker))) return true;
+  }
+  return false;
+}
+
+// Reassemble only actual string continuations. Adjacent model fields, tabs
+// and replayed frames must never be concatenated to manufacture a marker.
+function checkFragments(streams, frame) {
+  const state = frame.index === 0 ? {next:0, tail:""} : streams.get(frame.id);
+  if (!state || frame.index > state.next) throw new Error("Missing IR frame");
+  if (frame.index < state.next) return false;
+  state.next++;
+  let leaked = false;
+  for (const token of frame.tokens) {
+    const part = Array.isArray(token) && (token[0] === "part" || token[0] === "utf16");
+    if (!part && !state.tail) continue;
+    if (!part && typeof token !== "string") throw new Error("Interrupted IR string");
+    const value = !part ? token : token[0] === "part" ? token[1] :
+      token[1].replace(/..../g, hex => String.fromCharCode(parseInt(hex, 16)));
+    const text = state.tail + value;
+    leaked ||= hasSource(text);
+    // Retain only enough overlap for escaped markers, aligned to Base64 quartets.
+    state.tail = part ? text.slice(Math.max(0, Math.floor((text.length - 512) / 4) * 4)) : "";
+  }
+  if (frame.done && state.tail) throw new Error("Incomplete IR string");
+  streams.set(frame.id, state);
+  return leaked;
 }
 
 function increment(counts, kind) {
@@ -30,6 +63,7 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
   const ir = report.ir = {rawRequests:0, uploads:0, leaked:0, unreadable:0, bytes:0, cancelledFrames:0,
     channels:{"input-ir":0, "restore-ir":0, "startup-ir":0}, frames:{}, completed:{}};
   const pending = [];
+  const pages = new WeakMap();
   const requests = new WeakMap();
   function requestStarted(request) {
     if (request.method() !== "POST") return;
@@ -38,17 +72,26 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
       if (!request.url().endsWith("/__ngb/workbench")) return;
       const {op, inputId, index, id} = request.postDataJSON();
       if (op === "input-chunk") ir.rawRequests++;
-      if (reads.has(op)) requests.set(request, {op, inputId, index, cancelling:scenario === "standard" && id === "shared-A"});
+      requests.set(request, {op:reads.has(op) ? op : "control", inputId, index,
+        cancelling:scenario === "standard" && id === "shared-A"});
     } catch { ir.unreadable++; }
   }
   async function inspect(response, {op, inputId, index, cancelling}) {
-    const body = await response.body();
+    const body = await response.body().catch(error => {
+      // A poll can be interrupted by the intentional page close/reload.
+      if (op === "control" && (response.request().failure() || response.request().frame().page().isClosed())) return null;
+      throw error;
+    });
+    if (!body) return;
     const text = body.toString("utf8");
-    if (hasSource(text)) ir.leaked++;
+    const leaked = hasSource(text);
+    if (leaked) ir.leaked++;
+    if (op === "control") return;
     const packet = JSON.parse(text);
     if (packet.error) return;
     if (op === "manifest") {
-      if (packet.version !== 2 || Object.keys(packet).length !== 1) ir.leaked++;
+      const targetOnly = scenario !== "attachment" && packet.version === 1 && packet.inputs && !Object.keys(packet.inputs).length;
+      if (!targetOnly && (packet.version !== 2 || Object.keys(packet).length !== 1)) ir.leaked++;
     } else if (Object.hasOwn(ir.channels, op)) {
       // A long parse can return several progress replies for the same index.
       if (packet.pending === true && ["read", "parse"].includes(packet.progress?.phase) &&
@@ -60,6 +103,9 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
         ir.unreadable++;
         return;
       }
+      const page = response.request().frame();
+      if (!pages.has(page)) pages.set(page, new Map());
+      if (checkFragments(pages.get(page), frame) && !leaked) ir.leaked++;
       ir.bytes += body.length;
       ir.channels[op]++;
       // The first response held by the cancellation barrier may already
@@ -68,7 +114,7 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
       increment(ir.frames, frame.kind);
       if (frame.done) increment(ir.completed, frame.kind);
     } else {
-      const files = op === "inputs" ? packet.files : op === "restore-open" ? [packet.file] : Object.values(packet.inputs);
+      const files = op === "startup-open" ? Object.values(packet.inputs) : op === "restore-open" ? [packet.file] : packet.files;
       for (const file of files) {
         if (Object.hasOwn(file, "text") || (!file.error && file.source?.version !== 1)) ir.leaked++;
       }
@@ -76,7 +122,7 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
   }
   function responseReceived(response) {
     const request = response.request();
-    const fields = requests.get(request) ?? (request.url().endsWith("/__ngb_startup__.json") && {op:"manifest"});
+    const fields = requests.get(request) ?? (/\/__ngb_startup(?:_target)?__\.json$/.test(request.url()) && {op:"manifest"});
     if (fields) pending.push(inspect(response, fields).catch(() => { ir.unreadable++; }));
   }
   context.on("request", requestStarted);

@@ -57,7 +57,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 return
             if self.server.events.route(self):
                 return
-            if self.path.split("?", 1)[0] == STARTUP_ENDPOINT:
+            if self.path.split("?", 1)[0] in (STARTUP_ENDPOINT, "/__ngb_startup_target__.json"):
                 RESPONSES.send_json(self, lambda: self.startup_json.encode("utf-8"))
                 return
             opened = self.open_asset()

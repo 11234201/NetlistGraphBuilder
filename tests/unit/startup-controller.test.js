@@ -76,9 +76,21 @@ test("startup manifest fetch is opt-in and uses the same-origin endpoint", async
   });
   await assert.rejects(fetchStartupManifest("?startup=1", async () => ({ok:true,json:async () => MANIFEST})),
     {code:"UNAVAILABLE"});
-  assert.equal(requested.url, "./__ngb_startup__.json");
+  assert.equal(requested.url, "./__ngb_startup_target__.json");
   assert.equal(requested.options.cache, "no-store");
   assert.equal(manifest.target.focus, "u0");
+});
+
+test("a legacy launcher cannot send a file when the page requests only startup targets", async () => {
+  const requests = [];
+  for (const status of [403, 404]) {
+    await assert.rejects(fetchStartupManifest("?startup=1", async url => {
+      requests.push(url);
+      if (url === "./__ngb_startup__.json") return { ok: true, json: async () => MANIFEST };
+      return { ok: false, status, json: () => assert.fail("must reject before reading") };
+    }), { code: "UNAVAILABLE" });
+  }
+  assert.deepEqual(requests, ["./__ngb_startup_target__.json", "./__ngb_startup_target__.json"]);
 });
 
 test("AIG reload ignores the page's Debug option while explicit startup and provider URLs still take precedence", async () => {
