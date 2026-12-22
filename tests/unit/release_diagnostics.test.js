@@ -140,10 +140,11 @@ test("file IR wire audit separates progress from frames and counts uploads, raw 
   const report = {}, context = new EventEmitter();
   context.addInitScript = context.exposeFunction = () => {};
   const finish = await observeFileIrAcceptance({context, adapter:"node", scenario:"standard", report});
+  const browserFrame = {};
   function post(op, packet, extra = {}) {
     const data = {op, inputId:"private-id", index:0, ...extra};
     const request = {method:() => "POST", url:() => "http://localhost/__ngb/workbench",
-      postDataJSON:() => data, postData:() => JSON.stringify(data)};
+      frame:() => browserFrame, postDataJSON:() => data, postData:() => JSON.stringify(data)};
     context.emit("request", request);
     context.emit("response", { request:() => request, body:async () => Buffer.from(JSON.stringify(packet)) });
   }
