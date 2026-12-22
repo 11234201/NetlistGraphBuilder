@@ -156,7 +156,7 @@ export async function verifyAttachmentPages({context, url, pairUrl, report, comm
   assert.deepEqual([check.raw,check.uploads,check.leaked], [0,0,0]);
   assert.deepEqual([check.opens,check.closes], [4,4]);
   assert.deepEqual(check.startup, {netlist:4, timing:4, "cell-config":4});
-  assert.deepEqual(check.commands, {netlist:1, timing:4, golden:1, "cell-config":1, "attachment-json":1});
+  assert.deepEqual(check.commands, {netlist:1, timing:4, golden:1, "cell-config":1, auto:1});
   assert.ok(check.diagnostics >= 4);
   await b.page.close();
   delete check.last;

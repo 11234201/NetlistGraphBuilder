@@ -41,6 +41,7 @@ test("files import consumes server attachments in order and generic JSON cannot 
   const frames = new Map(), failures = [];
   const input = (kind, name, text, value = parseTextInput(kind, text, name)) => {
     const source = { kind, id: name, version: 1, compressed: false, size: Buffer.byteLength(text) };
+    if (kind === "auto") source.serverRef = "opaque-auto-file-id";
     frames.set(name, [...encodeFileIrFrames(value, source)]);
     return { name, source };
   };
@@ -54,13 +55,13 @@ test("files import consumes server attachments in order and generic JSON cannot 
   });
   const batch = files => run({ id: "batch", name: "files import", files, opts: {} });
   const result = await batch([input("timing", "one.rpt", first),
-    input("attachment-json", "extra.json", '{"unit":"ps","module":"__proto__","points":{"u/Y":[1000,0,-1000]}}')]);
+    input("auto", "extra.json", '{"unit":"ps","module":"__proto__","points":{"u/Y":[1000,0,-1000]}}')]);
   assert.deepEqual(result.files.map(file => file.status), ["committed", "committed"]);
   assert.equal(state.timing.records.length, 2);
   assert.equal(state.timing.scopes.__proto__[0].slack, -1);
   const config = createEmptyCellConfig();
-  assert.throws(() => input("attachment-json", "config.json", JSON.stringify(config)), /Golden/);
-  const forged = input("attachment-json", "config.json", "{}", { kind: "cell-config", model: config });
+  assert.throws(() => input("auto", "config.json", JSON.stringify(config)), /Golden/);
+  const forged = input("auto", "config.json", "{}", { kind: "cell-config", model: config });
   await assert.rejects(batch([forged]), { code: "IMPORT_FAILED" });
   assert.equal(failures.length, 1);
   assert.equal(failures[0].error.code, "INVALID_INPUT_SOURCE");

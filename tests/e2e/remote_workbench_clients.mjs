@@ -28,7 +28,18 @@ export async function verifyWorkbenchClients({adapter, service, page, dir, proje
     assert.ok(["queued", "reading"].includes(ready.status), JSON.stringify(ready));
     const {job} = await service.page(page, "poll", {waitMs:3000});
     assert.equal(job.id, ready.requestId);
-    assert.equal((await service.page(page, "inputs", {id:job.id})).files[0].text, source);
+    const [file] = (await service.page(page, "inputs", {id:job.id})).files;
+    assert.deepEqual(Object.keys(file).sort(), ["name","source"]);
+    assert.equal(file.source.kind, "auto");
+    assert.equal(file.source.size, Buffer.byteLength(source));
+    assert.deepEqual(job.args, []);
+    assert.ok(!Object.hasOwn(job.opts, "text"));
+    // Check exact CLI argument parity using request identity. The page may
+    // never obtain the original literal, even when a parser cannot classify it.
+    const retry = text => service.admin("command", {id:job.id, page:page.page, cwd:dir,
+      argv:["design","open","--text",text,...(input ? ["--name", "--tcl"] : [])]});
+    assert.equal((await retry(source)).status, "delivered");
+    assert.equal((await retry(source + "!")).error.code, "REQUEST_CONFLICT");
     await service.admin("command", {argv:["job", "cancel", job.id]});
   }
   await t.test(adapter + " CLI preserves option-like source text and decodes Tcl arguments strictly", async () => {

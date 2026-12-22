@@ -6,6 +6,7 @@ import { readLibertySource } from "../../src/domains/netlist/liberty_source.js";
 import { createLibertyLibraryService } from "../../src/domains/netlist/liberty_import.js";
 import { runCooperativeTask } from "../../src/application/cooperative_task.js";
 import { LIBERTY_LIMITS } from "../../src/contracts/liberty.js";
+import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
 import { createRemoteInputSource } from "../../src/app/remote_input_source.js";
 import { createRemoteFileImport } from "../../src/app/remote_file_import.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
@@ -108,48 +109,45 @@ test("cancelling a pending stream releases its reader and cannot replace a newer
   assert.equal(cancelled, true);
 });
 
-test("remote descriptors load through the real Liberty service with request-scoped bounded reads", async () => {
-  const bytes = gzipSync(text), chunkBytes = 17, calls = [], library = service();
+test("remote Liberty inputs use job-scoped frames with validated content, including compressed sources", async () => {
+  const bytes = gzipSync(text), calls = [], library = service();
+  const model = await service().importText(null, {name:"cells.lib.gz",source:source(bytes, 17, true)});
+  const descriptor = {id:"source-1", kind:"liberty", version:1, size:bytes.length, compressed:true};
+  const frames = [...encodeFileIrFrames(model, descriptor)];
   const run = createRemoteFileImport({
     context:() => ({mode:"Single"}), graphs:{}, importRequests:createImportRequests(), priority:() => 0,
     logFile() { assert.fail("successful read should not log failure"); },
-    readChunk:async (request, signal) => {
+    readFrame:async (request, signal) => {
       assert.equal(signal.aborted, false); calls.push(request);
-      const end = Math.min(request.offset + chunkBytes, bytes.length);
-      return {offset:request.offset, data:bytes.subarray(request.offset, end).toString("base64"), eof:end === bytes.length};
+      return {frame:frames[request.index]};
     },
     loadText:async (input, options) => { await library.importText(input, {...options, name:options.label}); return "liberty"; }
   });
-  const result = await run({id:"job-1", name:"liberty load", opts:{}, files:[{
-    name:"cells.lib.gz", source:{id:"source-1", size:bytes.length, chunkBytes}
-  }]});
+  const result = await run({id:"job-1", name:"liberty load", opts:{}, files:[{name:"cells.lib.gz",source:descriptor}]});
   assert.equal(result.files[0].status, "committed");
   assert.equal(library.read().cells.BUF.pins.Y.function, "A");
-  assert.ok(calls.length > 1);
-  assert.ok(calls.every((call, index) => call.id === "job-1" && call.inputId === "source-1" && call.offset === index * chunkBytes));
+  assert.equal(calls.length, frames.length);
+  assert.ok(calls.every((call, index) => call.id === "job-1" && call.inputId === "source-1" && call.index === index));
 });
 
-test("remote source rejects wrong offsets, short data and stale failures without masking the original exception", async () => {
-  const file = {name:"cells.lib", source:{id:"s", size:4, chunkBytes:4}};
-  for (const reply of [{offset:1,data:"YWJjZA==",eof:true}, {offset:0,data:"YQ==",eof:true}, {offset:0,data:"YWJjZA==",eof:false}]) {
+test("remote source rejects legacy bytes and malformed frames, preserving the original read exception", async () => {
+  assert.throws(() => createRemoteInputSource({source:{id:"s",size:4,chunkBytes:4}}, "job", assert.fail),
+    {code:"INVALID_INPUT_SOURCE"});
+  const file = {name:"cells.lib", source:{id:"s",size:4,version:1,kind:"liberty",compressed:false}};
+  for (const reply of [{offset:0,data:"YWJjZA==",eof:true}, {frame:{id:"s",index:1}}]) {
     const input = createRemoteInputSource(file, "job", async () => reply);
-    await assert.rejects(readLibertySource(input), {code:"INVALID_INPUT_CHUNK"});
+    await assert.rejects(service().importText(null, {name:file.name,source:input}), {code:"file-ir.invalid-frame"});
   }
   const original = Object.assign(new Error("changed while reading", {cause:new Error("file stat changed")}), {code:"FILE_CHANGED"});
-  await assert.rejects(readLibertySource(createRemoteInputSource(file, "job", async () => { throw original; })), error => error === original);
+  const input = createRemoteInputSource(file,"job", async () => { throw original; });
+  await assert.rejects(service().importText(null, {name:file.name,source:input}), error => error === original);
 });
 
-test("remote byte chunks preserve every binary value across chunk boundaries", async () => {
+test("local streaming preserves every binary value across chunk boundaries", async () => {
   const expected = Buffer.from(Array.from({ length: 65539 }, (_, index) => index % 256));
-  const chunkBytes = 65536, offsets = [];
-  const input = createRemoteInputSource({name:"binary.lib.gz", source:{id:"binary", size:expected.length, chunkBytes}}, "binary-job", async ({offset}) => {
-    offsets.push(offset);
-    const end = Math.min(offset + chunkBytes, expected.length);
-    return {offset, data:expected.subarray(offset, end).toString("base64"), eof:end === expected.length};
-  });
   const chunks = [];
-  for await (const chunk of input.open()) chunks.push(chunk);
-  assert.deepEqual(offsets, [0, chunkBytes]);
+  for await (const chunk of source(expected, 65536, true).open()) chunks.push(chunk);
+  assert.deepEqual(chunks.map(c => c.length), [65536,3]);
   assert.deepEqual(Buffer.concat(chunks), expected);
 });
 

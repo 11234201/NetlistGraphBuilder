@@ -4,6 +4,7 @@ import {mkdtemp, open, rm, writeFile, utimes} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {createWorkbenchFiles} from "../../tools/workbench_files.mjs";
+import {gzipSync} from "node:zlib";
 import {createBroker, catalogue} from "../../tools/workbench_broker.mjs";
 
 async function fixture(t) {
@@ -23,7 +24,7 @@ async function fixture(t) {
   }};
   const broker = createBroker({files:tracked, log:{error:(...args) => logs.push(args)}});
   t.after(async () => { broker.close(); await rm(root,{recursive:true,force:true}); });
-  const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+  const page = await broker.handle({version:1,op:"join",fileIr:1,token:broker.pair},false);
   const send = (op,fields={}) => broker.handle({version:1,...page,op,...fields},false);
   await send("poll",{context:{documentVersion:1,documentId:"library-test"}});
   async function load(name, action=["liberty","load"]) {
@@ -45,37 +46,57 @@ test("Liberty byte sources are job-scoped, bounded, retryable and do not widen o
   const source = inputs[0].source;
   assert.deepEqual(Object.keys(inputs[0]).sort(),["name","source"]);
   assert.equal(source.size,size);
-  assert.equal(source.chunkBytes,catalogue.inputTransfer.chunkBytes);
-  const chunk = offset => f.send("input-chunk",{id,inputId:source.id,offset});
-  await assert.rejects(chunk(0),{code:"INVALID_STATE"});
+  assert.equal(source.kind,"liberty");
+  assert.equal(source.chunkBytes,undefined);
+  const pull = index => f.send("input-ir",{id,inputId:source.id,index});
+  await assert.rejects(pull(0),{code:"INVALID_STATE"});
   await f.send("grant",{id});
-  for (const offset of [-1,0.5,"0",size+1]) await assert.rejects(chunk(offset),{code:"INVALID_ARGUMENT"});
-  await assert.rejects(f.send("input-chunk",{id,inputId:"not-this-source",offset:0}),{code:"ACCESS_DENIED"});
-  const first = await chunk(0), second = await chunk(source.chunkBytes);
-  assert.equal(Buffer.from(first.data,"base64").length,source.chunkBytes);
-  assert.deepEqual(Buffer.from(first.data,"base64").subarray(-2),Buffer.from([0xf0,0x9f]));
-  assert.deepEqual(Buffer.from(second.data,"base64").subarray(0,2),Buffer.from([0x98,0x80]));
-  assert.deepEqual(await chunk(0),first);
-  assert.deepEqual(await chunk(size),{offset:size,data:"",eof:true});
-  const other = await f.broker.handle({version:1,op:"join",token:f.broker.pair},false);
-  await assert.rejects(f.broker.handle({version:1,...other,op:"input-chunk",id,inputId:source.id,offset:0},false),{code:"ACCESS_DENIED"});
+  for (const index of [-1,0.5,"0",size+1]) await assert.rejects(pull(index),{code:"INVALID_ARGUMENT"});
+  await assert.rejects(f.send("input-ir",{id,inputId:"not-this-source",index:0}),{code:"ACCESS_DENIED"});
+  await assert.rejects(f.send("input-chunk",{id,inputId:source.id,offset:0}),{code:"INVALID_STATE"});
+  const first = await f.opened[0].readBytes(0);
+  const second = await f.opened[0].readBytes(catalogue.inputTransfer.chunkBytes);
+  assert.equal(first.length,catalogue.inputTransfer.chunkBytes);
+  assert.deepEqual(first.subarray(-2),Buffer.from([0xf0,0x9f]));
+  assert.deepEqual(second.subarray(0,2),Buffer.from([0x98,0x80]));
+  assert.deepEqual(await f.opened[0].readBytes(0),first);
+  const other = await f.broker.handle({version:1,op:"join",fileIr:1,token:f.broker.pair},false);
+  await assert.rejects(f.broker.handle({version:1,...other,op:"input-ir",id,inputId:source.id,index:0},false),{code:"ACCESS_DENIED"});
   await f.send("ack",{id,result:{}});
   assert.ok(f.streams.every(closed => closed()));
-  await assert.rejects(chunk(0),{code:"INVALID_STATE"});
-  assert.equal((await f.load("large.lib",["design","open"])).error.code,"FILE_LIMIT");
+  await assert.rejects(pull(0),{code:"INVALID_STATE"});
+  assert.equal((await f.load("large.lib",["timing","open"])).error.code,"FILE_LIMIT");
   assert.equal((await f.load("private.lib")).error.code,"ACCESS_DENIED");
 });
 
-test("small and gzip Liberty files use opaque byte descriptors and retain the original compressed bytes", async t => {
-  const f = await fixture(t), bytes = Buffer.from([31,139,8,0,255]);
+test("gzip Liberty returns a replayable IR frame without the compressed bytes", async t => {
+  const f = await fixture(t), bytes = gzipSync("library(demo){cell(BUF){pin(Y){direction:output;}}}");
   await writeFile(join(f.root,"cell.LIB.GZ"),bytes);
   const {id,inputs} = await f.load("cell.LIB.GZ",["files","import"]);
   await f.send("grant",{id});
-  const result = await f.send("input-chunk",{id,inputId:inputs[0].source.id,offset:0});
-  assert.deepEqual(Buffer.from(result.data,"base64"),bytes);
-  assert.equal(result.eof,true);
+  const pull = () => f.send("input-ir",{id,inputId:inputs[0].source.id,index:0});
+  let result;
+  do { result = await pull(); } while (result.pending);
+  assert.equal(result.frame.kind,"liberty");
+  assert.equal(result.frame.done,true);
+  assert.ok(!JSON.stringify(result).includes(bytes.toString("base64")));
+  assert.deepEqual(await pull(),result);
   await f.send("leave");
   assert.ok(f.streams.every(closed => closed()));
+});
+
+test("a JSON parser exception without a domain code uses the portable parse error", async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.root,"broken.json"),"{");
+  const {id,inputs:[{source}]} = await f.load("broken.json",["files","import"]);
+  await f.send("grant",{id});
+  await assert.rejects(async () => {
+    while ((await f.send("input-ir",{id,inputId:source.id,index:0})).pending) {}
+  },{code:"INPUT_PARSE_FAILED"});
+  assert.equal(f.logs.length,1);
+  assert.equal(f.logs[0][2].code,"INPUT_PARSE_FAILED");
+  assert.equal(f.logs[0][2].requestId,id);
+  assert.ok(f.logs[0][1].stack);
 });
 
 test("a failed source is revoked once while the browser owns the mixed batch receipt", async t => {
@@ -83,21 +104,25 @@ test("a failed source is revoked once while the browser owns the mixed batch rec
   await writeFile(path,"library(a) {}");
   await writeFile(join(f.root,"next.v"),"module next; endmodule");
   const {id,inputs} = await f.load("cell.lib",["files","import","next.v"]);
-  const source = inputs.find(file => file.source).source;
+  const source = inputs.find(file => file.name === "cell.lib").source;
   await f.send("grant",{id});
   await writeFile(path,"library(changed) {}");
-  await assert.rejects(f.send("input-chunk",{id,inputId:source.id,offset:0}),{code:"FILE_CHANGED"});
+  await assert.rejects(f.send("input-ir",{id,inputId:source.id,index:0}),{code:"FILE_CHANGED"});
   const receipt = await f.send("status",{id});
   assert.equal(receipt.status,"executing");
-  assert.equal(inputs.find(file => file.name === "next.v").text,"module next; endmodule");
+  const next = inputs.find(file => file.name === "next.v");
+  assert.equal(next.text,undefined);
+  let netlist;
+  do { netlist = await f.send("input-ir",{id,inputId:next.source.id,index:0}); } while (netlist.pending);
+  assert.equal(netlist.frame.kind,"netlist");
   assert.equal(f.logs.length,1);
   assert.ok(f.logs[0][1] instanceof Error);
-  assert.equal(f.logs[0][2].operation,"input-chunk");
+  assert.equal(f.logs[0][2].operation,"input-ir");
   assert.equal(f.logs[0][2].requestId,id);
   assert.equal(f.logs[0][2].fileName,"cell.lib");
   assert.equal(f.logs[0][2].documentId,"library-test");
   assert.ok(f.streams.every(closed => closed()));
-  await assert.rejects(f.send("input-chunk",{id,inputId:source.id,offset:0}),{code:"ACCESS_DENIED"});
+  await assert.rejects(f.send("input-ir",{id,inputId:source.id,index:0}),{code:"ACCESS_DENIED"});
   const result = {partial:true,files:[{name:"cell.lib",status:"failed"},{name:"next.v",status:"committed"}]};
   const final = await f.send("ack",{id,result});
   assert.equal(final.status,"partial");
@@ -113,8 +138,10 @@ test("disconnect interrupts a pending chunk without logging its late error", asy
   await f.send("grant",{id});
   let release, enter;
   const entered = new Promise(resolve => { enter = resolve; });
-  f.opened[0].readChunk = () => { enter(); return new Promise((resolve,reject) => { release = () => reject(new Error("late I/O failure")); }); };
-  const pending = f.send("input-chunk",{id,inputId:inputs[0].source.id,offset:0});
+  f.opened[0].readBytes = () => { enter(); return new Promise((resolve,reject) => { release = () => reject(new Error("late I/O failure")); }); };
+  const pending = (async () => {
+    for (;;) if (!(await f.send("input-ir",{id,inputId:inputs[0].source.id,index:0})).pending) return;
+  })();
   await entered;
   await f.send("leave");
   release();
@@ -133,7 +160,7 @@ test("picker input retries revoke prior sources and failed batch preparation rel
   const selected = await f.send("picker-files",{id,argv:["files","import","cell.lib"]});
   await assert.rejects(f.send("picker-files",{id,argv:["files","import","cell.lib","large.v"]}),{code:"FILE_LIMIT"});
   assert.ok(f.streams.every(closed => closed()));
-  await assert.rejects(f.send("input-chunk",{id,inputId:selected.files[0].source.id,offset:0}),{code:"ACCESS_DENIED"});
+  await assert.rejects(f.send("input-ir",{id,inputId:selected.files[0].source.id,index:0}),{code:"ACCESS_DENIED"});
 });
 
 test("streamed reads detect a same-size rewrite during a chunk", async t => {
@@ -157,6 +184,6 @@ test("streamed reads detect a same-size rewrite during a chunk", async t => {
   const {id,inputs} = await f.load("changing.lib");
   await f.send("grant",{id});
   mutate = true;
-  await assert.rejects(f.send("input-chunk",{id,inputId:inputs[0].source.id,offset:0}),{code:"FILE_CHANGED"});
+  await assert.rejects(f.send("input-ir",{id,inputId:inputs[0].source.id,index:0}),{code:"FILE_CHANGED"});
   assert.equal(f.logs.length,1);
 });

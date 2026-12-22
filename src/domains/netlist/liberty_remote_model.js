@@ -178,6 +178,10 @@ function* validateModel(model, source, name) {
 
 export async function readRemoteLibertyModel(source, { name = "library.lib", signal, onProgress, execute }) {
   if (!count(source.size, LIBERTY_LIMITS.maxSourceBytes)) invalid("source size");
+  if (source.model) {
+    await execute(validateModel(source.model, source, name), { signal });
+    return adoptWorkerSnapshot(source.model, {signal});
+  }
   const read = createFileIrReader({ id: source.id, kind: "liberty" });
   for (let index = 0; ; ) {
     signal.throwIfAborted();

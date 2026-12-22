@@ -38,10 +38,6 @@ if os.name == "nt":
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 HOST = "127.0.0.1"
 STARTUP_ENDPOINT = "/__ngb_startup__.json"
-GATE_KINDS = set(["AUTO", "AND", "OR", "MUX", "INV", "NAND", "NOR", "XOR", "XNOR", "BUF",
-                  "AO", "OA", "AOI", "OAI", "FA", "HA", "ADDER", "EQ", "LOGIC_NOT", "REGISTER", "LATCH", "SEQUENTIAL",
-                  "CLOCK-GATE", "TRI-STATE", "CONSTANT", "MULTI-OUTPUT", "COMPLEX", "PHYSICAL", "MACRO", "BLACKBOX"])
-PIN_DIRECTIONS = set(["input", "output", "inout", "unknown"])
 RUNNING = True
 
 
@@ -350,34 +346,6 @@ def print_status(path):
     return 0
 
 
-def read_input(path, option):
-    absolute = os.path.abspath(path)
-    try:
-        with open(absolute, "r", encoding="utf-8") as stream:
-            return {"name": os.path.basename(absolute), "text": stream.read()}
-    except (IOError, OSError, UnicodeError) as error:
-        raise ValueError("Cannot read {} file {}: {}".format(option, absolute, error))
-
-
-def validate_cell_config(text):
-    try:
-        value = json.loads(text)
-    except ValueError as error:
-        raise ValueError("Invalid --cell-config JSON: {}".format(error))
-    if not isinstance(value, dict) or value.get("kind") != "netlist-cell-config" or value.get("version") != 1:
-        raise ValueError("Invalid --cell-config schema: expected netlist-cell-config version 1")
-    if set(value.keys()) - set(["kind", "version", "cells"]) or not isinstance(value.get("cells"), dict):
-        raise ValueError("Invalid --cell-config schema: unexpected fields or cells value")
-    for cell_type, definition in value["cells"].items():
-        if (not isinstance(definition, dict) or
-                set(definition.keys()) - set(["displayName", "gateKind", "pins"]) or
-                str(definition.get("gateKind", "")).upper() not in GATE_KINDS):
-            raise ValueError("Invalid --cell-config gate kind for {}".format(cell_type))
-        pins = definition.get("pins")
-        if not isinstance(pins, dict) or any(direction not in PIN_DIRECTIONS for direction in pins.values()):
-            raise ValueError("Invalid --cell-config pin direction for {}".format(cell_type))
-
-
 def startup_target(args):
     target = {}
     for key in ["module", "focus", "fanin_depth", "fanout_depth"]:
@@ -385,18 +353,6 @@ def startup_target(args):
         if value is not None:
             target[{"fanin_depth": "faninDepth", "fanout_depth": "fanoutDepth"}.get(key, key)] = value
     return target
-
-
-def create_manifest(args):
-    inputs = {}
-    if args.cell_config:
-        inputs["cellConfig"] = read_input(args.cell_config, "--cell-config")
-        validate_cell_config(inputs["cellConfig"]["text"])
-    if args.netlist:
-        inputs["netlist"] = read_input(args.netlist, "--netlist")
-    if args.timing:
-        inputs["timing"] = read_input(args.timing, "--timing")
-    return {"version": 1, "inputs": inputs, "target": startup_target(args)}
 
 
 def main(argv=None):
@@ -418,18 +374,21 @@ def main(argv=None):
                 print(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
             print("status={}".format(status))
             return 1 if status == "running" else 0
-        liberty_runtime = None
-        if os.environ.get("NGB_EXPERIMENTAL_LIBERTY_IR") == "1":
-            liberty_runtime = resolve_runtime(ROOT, WINDOWS_PACKAGE)
+        try:
+            file_runtime = resolve_runtime(ROOT, WINDOWS_PACKAGE)
+        except ValueError as error:
+            LOG.write("error", "startup.failed", str(error), error=error,
+                      operation="startup.preflight", code="FILE_IR_UNAVAILABLE")
+            return 2
         provider_token = read_provider_token(token_fd=args.provider_token_fd) if args.provider else None
         startup = None
-        if liberty_runtime and (args.netlist or args.timing or args.cell_config):
+        if args.netlist or args.timing or args.cell_config:
             # Validate before replacing an existing session or publishing ready.
             paths = dict(netlist=args.netlist, timing=args.timing, cellConfig=args.cell_config)
             try:
                 with tempfile.TemporaryDirectory(prefix="ngb-preflight-") as scratch:
                     files = WorkbenchFiles(args.roots, args.state_file or os.path.join(scratch, "state.json"), scratch, LOG)
-                    startup = StartupSnapshot(files, paths, startup_target(args), liberty_runtime,
+                    startup = StartupSnapshot(files, paths, startup_target(args), file_runtime,
                                               grammar.catalogue["inputTransfer"])
             except Exception as error:
                 info = error_info(error)
@@ -438,7 +397,7 @@ def main(argv=None):
                 return 2
             manifest = dict(version=2, inputs=startup.inputs, target=startup.target)
         else:
-            manifest = create_manifest(args)
+            manifest = dict(version=1, inputs={}, target=startup_target(args))
         parent_pid = os.getppid()
         caller_pid = parent_pid
         if args.parent_death and os.name == "nt" and not WINDOWS_PACKAGE and os.environ.get("NGB_LAUNCHER_CMD") == "1":
@@ -509,7 +468,7 @@ def main(argv=None):
     service = None
     try:
         server.files = WorkbenchFiles(args.roots, state["stateFile"], temporary.name, LOG)
-        service = WorkbenchService(grammar,server.files,LOG,liberty_runtime)
+        service = WorkbenchService(grammar,server.files,LOG,file_runtime)
         server.provider = ProviderProxy(args.provider, provider_token, service.pair, LOG)
         def dispatch(body, admin):
             if not admin and body.get("op") in STARTUP_OPS:

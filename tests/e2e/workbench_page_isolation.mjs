@@ -21,10 +21,7 @@ const launchers = {
   windows: [process.env.NGB_WINDOWS_EXE]
 };
 const attachments = process.env.NGB_TEST_ATTACHMENT_IR === "1";
-const experimental = attachments || process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1";
-const adapters = (process.env.NGB_ADAPTERS || (experimental ? "node" : "node,python")).split(",").map(value => value.trim());
-if (experimental) assert.ok(adapters.every(name => ["node", "python", "windows", "elf"].includes(name)),
-  "Experimental Liberty IR requires a supported host with the parser enabled");
+const adapters = (process.env.NGB_ADAPTERS || "node,python").split(",").map(value => value.trim());
 for (const name of adapters) assert.ok(Object.hasOwn(launchers, name), "Unknown adapter: " + name);
 if (adapters.includes("windows")) assert.ok(launchers.windows[0], "Set NGB_WINDOWS_EXE to the offline launcher");
 const output = join(project, "dc_runs");
@@ -32,7 +29,7 @@ await mkdir(output, { recursive: true });
 const dir = await mkdtemp(join(output, "page_isolation_"));
 const shared = join(dir, "shared.lib");
 const malformed = join(dir, "invalid.lib");
-const large = attachments ? undefined : await writeLargeLiberty(shared, 65 * 1024 ** 2);
+const large = attachments || process.env.NGB_TEST_AIG_IR === "1" || process.env.NGB_TEST_NETLIST_IR === "1" ? undefined : await writeLargeLiberty(shared, 65 * 1024 ** 2);
 await writeFile(malformed, 'library(t){cell(C){pin(Y){direction:output\nfunction:"A";}}}');
 
 // Identical basenames make page- or path-insensitive result reuse observable.
@@ -149,20 +146,10 @@ async function openTab(context, url, cli, report) {
 }
 
 async function load(tab, input) {
-  if (experimental) {
-    // Only the library is supported over the experimental transport. Publish
-    // the locally installed document's new revision before targeting it.
-    await tab.page.locator("#fileInput").setInputFiles([input.timing, input.design]);
-    await tab.page.locator("#statusBar").filter({ hasText: "Imported 2/2" }).waitFor();
-    assert.equal((await tab.ok("design", "info")).moduleName, input.name);
-    const batch = await tab.ok("files", "import", input.library);
-    assert.deepEqual(batch.files.map(file => [file.kind, file.status]), [["liberty", "committed"]]);
-  } else {
-    // Deliberately reverse dependency order. Receipts must retain caller order.
-    const batch = await tab.ok("files", "import", input.timing, input.design, input.library);
-    assert.deepEqual(batch.files.map(file => [file.kind, file.status]),
-      [["timing", "committed"], ["netlist", "committed"], ["liberty", "committed"]]);
-  }
+  // Deliberately reverse dependency order. Receipts must retain caller order.
+  const batch = await tab.ok("files", "import", input.timing, input.design, input.library);
+  assert.deepEqual(batch.files.map(file => [file.kind, file.status]),
+    [["timing", "committed"], ["netlist", "committed"], ["liberty", "committed"]]);
   await tab.ok("selection", "set", input.instance);
   return snapshot(tab, input);
 }
@@ -234,21 +221,19 @@ async function logRecords(tab, adapter) {
 
 async function exercise(context, url, cli, report) {
   const frames = [];
-  if (experimental) {
-    report.transport = { rawRequests: 0, irRequests: 0 };
-    const packet = request => request.method() === "POST" && request.url().endsWith("/__ngb/workbench")
-      ? request.postDataJSON() : {};
-    context.on("request", request => {
-      const { op } = packet(request);
-      if (op === "input-chunk") report.transport.rawRequests++;
-      if (op === "input-ir") report.transport.irRequests++;
-    });
-    context.on("response", response => {
-      const { id, op } = packet(response.request());
-      if (op === "input-ir" && id === "shared-B" && response.ok())
-        frames.push(response.json().catch(error => ({ error })));
-    });
-  }
+  report.transport = { rawRequests: 0, irRequests: 0 };
+  const packet = request => request.method() === "POST" && request.url().endsWith("/__ngb/workbench")
+    ? request.postDataJSON() : {};
+  context.on("request", request => {
+    const { op } = packet(request);
+    if (op === "input-chunk") report.transport.rawRequests++;
+    if (op === "input-ir") report.transport.irRequests++;
+  });
+  context.on("response", response => {
+    const { id, op } = packet(response.request());
+    if (op === "input-ir" && id === "shared-B" && response.ok())
+      frames.push(response.json().catch(error => ({ error })));
+  });
   const [a, b] = await Promise.all([openTab(context, url, cli, report), openTab(context, url, cli, report)]);
   assert.notEqual(a.id, b.id);
   report.pages = [a.id, b.id];
@@ -301,14 +286,12 @@ async function exercise(context, url, cli, report) {
   await a.ok("log", "detail", String(sequence));
   const shown = a.page.locator(`[data-log-sequence="${sequence}"] details[open] pre`);
   const displayed = JSON.parse(await shown.innerText());
-  if (experimental) {
-    for (const record of [details, displayed]) {
-      const { stack, line, column } = record.error;
-      assert.deepEqual([line, column], [2, 9]);
-      assert.ok(/liberty_lexer\.js:[1-9]\d*:[1-9]\d*/.test(stack), "Expected lexer frame with line and column");
-      assert.ok(!/file:\/\/\//i.test(JSON.stringify(record)) && !stack.includes(project),
-        "Liberty diagnostic exposed an absolute server path");
-    }
+  for (const record of [details, displayed]) {
+    const { stack, line, column } = record.error;
+    assert.deepEqual([line, column], [2, 9]);
+    assert.ok(/liberty_lexer\.js:[1-9]\d*:[1-9]\d*/.test(stack), "Expected lexer frame with line and column");
+    assert.ok(!/file:\/\/\//i.test(JSON.stringify(record)) && !stack.includes(project),
+      "Liberty diagnostic exposed an absolute server path");
   }
   assert.deepEqual(displayed.error, details.error);
   await a.ok("ui", "panel", "log", "close");
@@ -335,16 +318,14 @@ async function exercise(context, url, cli, report) {
   await b.ok("liberty", "load", beta.library);
   assert.deepEqual(await snapshot(b, beta), beforeB);
   report.checks.push("Replacement, unload, reload and close preserve peer results, receipt and ability to import");
-  if (experimental) {
-    assert.equal(report.transport.rawRequests, 0);
-    assert.ok(report.transport.irRequests > 0);
-    const replies = await Promise.all(frames);
-    for (const reply of replies) assert.ok(!reply.error && (reply.frame || reply.pending === true));
-    const received = replies.map(reply => reply.frame).filter(Boolean);
-    report.transport.sharedFrames = received.length;
-    assert.ok(received.some(frame => frame.done && frame.kind === "liberty" && frame.tokens.length > 0));
-    report.checks.push("Surviving page received a complete Liberty IR without raw file requests");
-  }
+  assert.equal(report.transport.rawRequests, 0);
+  assert.ok(report.transport.irRequests > 0);
+  const replies = await Promise.all(frames);
+  for (const reply of replies) assert.ok(!reply.error && (reply.frame || reply.pending === true));
+  const received = replies.map(reply => reply.frame).filter(Boolean);
+  report.transport.sharedFrames = received.length;
+  assert.ok(received.some(frame => frame.done && frame.kind === "liberty" && frame.tokens.length > 0));
+  report.checks.push("Surviving page received a complete Liberty IR without raw file requests");
   assert.deepEqual(report.pageErrors, []);
 }
 
@@ -352,7 +333,6 @@ async function verify(adapter) {
   const [exe, ...prefix] = launchers[adapter];
   const state = join(dir, adapter + ".state");
   const options = { cwd: project, windowsHide: true, env: { ...process.env, NGB_LOG_DIR: join(dir, adapter + "-logs") } };
-  if (attachments) options.env.NGB_EXPERIMENTAL_LIBERTY_IR = "1";
   async function put(name, text) {
     const file = join(dir, name);
     await writeFile(file, text);
@@ -392,8 +372,11 @@ async function verify(adapter) {
     if (attachments) {
       await verifyAttachmentPages({context, url:ready.url, pairUrl:ready.pairUrl, report, command, files});
       report.checks.push("Startup authorization, refresh, isolated attachments and partial import over IR");
+    } else if (process.env.NGB_TEST_AIG_IR === "1") {
+      const {verifyAigPages} = await import("./aig_ir_pages.mjs");
+      await verifyAigPages({context, url:ready.pairUrl, report, command, put});
+      report.checks.push("AIG collection, Level pairing, recovery and tab isolation over IR");
     } else if (process.env.NGB_TEST_NETLIST_IR === "1") {
-      assert.ok(experimental);
       await verifyNetlistPages({context, url:ready.pairUrl, report, command, put});
       report.checks.push("Server netlists, Compare, mixed recovery and changed-file refusal across two pages");
     } else {

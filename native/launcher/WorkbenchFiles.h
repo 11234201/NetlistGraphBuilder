@@ -6,7 +6,6 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <array>
 #include <set>
 #include <memory>
 #include <cstdint>
@@ -125,7 +124,7 @@ struct WorkbenchFileSnapshot {
     fs::path m_path, m_canonical;
     struct stat m_identity;
 };
-// The descriptor pins the checked file; each response owns only one bounded chunk.
+// The parser pump reads bounded chunks from the pinned, checked descriptor.
 class WorkbenchInput {
     int descriptor_;
     struct stat identity_;
@@ -147,21 +146,6 @@ class WorkbenchInput {
                                     std::error_code(errno, std::generic_category()).message());
         VerifyIdentity(info);
     }
-    static std::string Encode(const std::string &bytes) {
-        static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        std::string encoded;
-        encoded.reserve((bytes.size() + 2) / 3 * 4);
-        for (size_t i = 0; i < bytes.size(); i += 3) {
-            const auto first = static_cast<unsigned char>(bytes[i]);
-            const auto second = i + 1 < bytes.size() ? static_cast<unsigned char>(bytes[i + 1]) : 0;
-            const auto third = i + 2 < bytes.size() ? static_cast<unsigned char>(bytes[i + 2]) : 0;
-            encoded.push_back(alphabet[first >> 2]);
-            encoded.push_back(alphabet[((first & 3) << 4) | (second >> 4)]);
-            encoded.push_back(i + 1 < bytes.size() ? alphabet[((second & 15) << 2) | (third >> 6)] : '=');
-            encoded.push_back(i + 2 < bytes.size() ? alphabet[third & 63] : '=');
-        }
-        return encoded;
-    }
 
   public:
     WorkbenchInput(int descriptor, const struct stat &identity, size_t chunkBytes, const fs::path &path, fs::path canonical)
@@ -175,7 +159,6 @@ class WorkbenchInput {
     WorkbenchInput(const WorkbenchInput &) = delete;
     WorkbenchInput &operator=(const WorkbenchInput &) = delete;
     uint64_t Size() const { return static_cast<uint64_t>(identity_.st_size); }
-    size_t ChunkBytes() const { return chunkBytes_; }
     const std::string &Name() const { return name_; }
     WorkbenchFileSnapshot Snapshot() const {
         if (descriptor_ < 0) throw WorkbenchError("ACCESS_DENIED", "Inline input cannot be reopened");
@@ -212,10 +195,6 @@ class WorkbenchInput {
         }
         Verify();
         return bytes;
-    }
-    Json ReadChunk(uint64_t offset) const {
-        const auto bytes = ReadBytes(offset);
-        return {{"offset", offset}, {"data", Encode(bytes)}, {"eof", offset + bytes.size() == Size()}};
     }
 };
 class WorkbenchFiles {
@@ -292,7 +271,7 @@ class WorkbenchFiles {
             throw;
         }
     }
-    std::shared_ptr<WorkbenchInput> ReopenNetlist(const WorkbenchFileSnapshot &saved, size_t chunkBytes) const {
+    std::shared_ptr<WorkbenchInput> ReopenInput(const WorkbenchFileSnapshot &saved, size_t chunkBytes) const {
         try {
             // An original CLI command may have used a path outside the
             // browser roots. A resume token does not grant CLI privileges.
@@ -305,44 +284,6 @@ class WorkbenchFiles {
             throw WorkbenchError("FILE_CHANGED", "Original server input is unavailable");
         } catch (const WorkbenchError &error) {
             if (error.m_code == "FILE_LIMIT") throw WorkbenchError("FILE_CHANGED", "Server input changed");
-            throw;
-        }
-    }
-    Json Read(const fs::path &path, bool browser) const {
-        auto canonical = Check(path, browser);
-        int fd = open(canonical.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
-        if (fd < 0)
-            throw WorkbenchError(errno == EACCES ? "EACCES" : "READ_FAILED",
-                                 "Cannot open " + path.filename().string());
-        try {
-            Check("/proc/self/fd/" + std::to_string(fd), browser);
-            const auto before = InspectInput(fd);
-            if (!S_ISREG(before.st_mode) || before.st_size > ordinaryInputBytes)
-                throw WorkbenchError("FILE_LIMIT", "Expected a regular file under 16 MiB");
-            std::string text;
-            std::array<char, 65536> buf;
-            for (;;) {
-                auto n = read(fd, buf.data(), buf.size());
-                if (n == 0)
-                    break;
-                if (n < 0 && errno == EINTR)
-                    continue;
-                if (n < 0)
-                    throw WorkbenchError("READ_FAILED", "Cannot read input");
-                if (text.size() + n > static_cast<size_t>(before.st_size))
-                    throw WorkbenchError("FILE_CHANGED", "Input changed");
-                text.append(buf.data(), n);
-            }
-            const auto after = InspectInput(fd);
-            if (text.size() != static_cast<size_t>(before.st_size) || after.st_size != before.st_size ||
-                after.st_mtim.tv_sec != before.st_mtim.tv_sec || after.st_mtim.tv_nsec != before.st_mtim.tv_nsec ||
-                after.st_ctim.tv_sec != before.st_ctim.tv_sec || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
-                throw WorkbenchError("FILE_CHANGED", "Input changed");
-            Json result = {{"name", path.filename().string()}, {"text", std::move(text)}};
-            close(fd);
-            return result;
-        } catch (...) {
-            close(fd);
             throw;
         }
     }

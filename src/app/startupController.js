@@ -15,6 +15,8 @@ export async function fetchStartupManifest(search, fetchImpl = globalThis.fetch,
   const value = await response.json();
   if (value?.version === 2) throw Object.assign(
     new Error("Startup files require authorization. Reopen the launch link or reselect the files."), {code:"ACCESS_DENIED"});
+  if (value?.inputs && Object.keys(value.inputs).length)
+    throw Object.assign(new Error("Incompatible startup file protocol. Restart the server."), {code:"UNAVAILABLE"});
   return normalizeStartupManifest(value);
 }
 

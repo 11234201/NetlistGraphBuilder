@@ -20,11 +20,11 @@ async function fixture(t) {
   await writeFile(path,text);
   const logs = [];
   const files = await createWorkbenchFiles([root], () => false);
-  const broker = createBroker({ files, libertyIr:true, log:{error(...values) { logs.push(values); }} });
+  const broker = createBroker({ files, log:{error(...values) { logs.push(values); }} });
   t.after(async () => { broker.close(); await rm(root, {recursive:true,force:true}); });
   const pages = [];
   const joinPage = async (options = {}) => {
-    const page = await broker.handle({op:"join",token:broker.pair,version:1,libertyIr:1,netlistIr:1,...options},false);
+    const page = await broker.handle({op:"join",token:broker.pair,version:1,fileIr:1,...options},false);
     pages.push(page);
     return page;
   };
@@ -93,7 +93,7 @@ test("structural IR is authorized by page and connection and restores alongside 
 
 test("unnegotiated and oversized netlists refuse the whole batch; inline text does not grant restore",async t=>{
   const f = await fixture(t);
-  assert.equal((await f.issue(["design","open",name],await f.joinPage({netlistIr:0}))).error.code,"UNAVAILABLE");
+  assert.equal((await f.issue(["design","open",name],await f.joinPage({fileIr:0}))).error.code,"UNAVAILABLE");
   const inline = await f.load(["design","open","--text",text]);
   const next = await f.joinPage({page:f.page.page,resume:f.page.resume,reload:true});
   await assert.rejects(f.send("restore-open",{serverRef:inline.serverRef},next),{code});

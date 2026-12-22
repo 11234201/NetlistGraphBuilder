@@ -1,4 +1,4 @@
-"""Optional, job-scoped file parser process for Python and Windows hosts."""
+"""Job-scoped file parser process for Python and Windows hosts."""
 import json
 import os
 import re
@@ -25,16 +25,19 @@ WINDOW_FLAGS = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW on Pytho
 def resolve_runtime(root, packaged=False):
     default = os.path.dirname(root) if packaged else root
     binary = "ngb-file-ir.exe" if os.name == "nt" else "ngb-file-ir"
-    path = os.environ.get("NGB_FILE_IR_RUNTIME", os.path.join(default, "runtime", binary))
+    path = os.path.join(default, "runtime", binary)
+    if not packaged:
+        path = os.environ.get("NGB_FILE_IR_RUNTIME", path)
+    requirement = "the bundled " + binary if packaged else "runtime/" + binary + " or an absolute NGB_FILE_IR_RUNTIME"
     if not os.path.isabs(path) or not os.path.isfile(path) or not os.access(path, os.X_OK):
-        raise ValueError("Experimental Liberty IR requires the packaged parser or an absolute NGB_FILE_IR_RUNTIME")
+        raise ValueError("Server file imports require " + requirement)
     try:
         result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=5, creationflags=WINDOW_FLAGS)
     except (OSError, subprocess.SubprocessError):
-        raise ValueError("Could not start the experimental Liberty IR parser") from None
-    if result.returncode or result.stdout.rstrip(b"\r\n") != b"ngb-file-ir/1":
-        raise ValueError("Expected the ngb-file-ir/1 parser")
+        raise ValueError("Could not start ngb-file-ir. Check " + requirement) from None
+    if result.returncode or result.stdout.rstrip(b"\r\n") != b"ngb-file-ir/2":
+        raise ValueError("Expected the ngb-file-ir/2 parser")
     return path
 
 
@@ -49,9 +52,10 @@ def input_error(error, name):
 
 
 def parser_error(value):
-    def clean(item, depth=0):
+    def clean(item, depth=0, location=False):
         fields = {}
-        for key in ("name", "message", "code", "stack"):
+        keys = ("file", "severity", "message", "code", "objectId") if location else ("name", "message", "code", "stack")
+        for key in keys:
             text = item.get(key)
             if isinstance(text, str):
                 text = re.sub(r"file:///.*?/(src|tools)/", r"ngb:/\1/", text[:8192])
@@ -59,6 +63,17 @@ def parser_error(value):
         for key in ("line", "column"):
             if type(item.get(key)) is int:
                 fields[key] = item[key]
+        if location:
+            if "/" in fields.get("file", "") or "\\" in fields.get("file", ""):
+                fields.pop("file")
+            for key in ("inputCount", "work", "limit", "nodes"):
+                if type(item.get(key)) is int and item[key] >= 0:
+                    fields[key] = item[key]
+            if "objectId" in item and item["objectId"] is None:
+                fields["objectId"] = None
+            return fields
+        if isinstance(item.get("diagnostic"), dict):
+            fields["diagnostic"] = clean(item["diagnostic"], depth, True)
         if depth < 3 and isinstance(item.get("cause"), dict):
             fields["cause"] = clean(item["cause"], depth + 1)
         return fields

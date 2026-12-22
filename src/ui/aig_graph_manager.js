@@ -13,7 +13,7 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
 
   function syncNotice() {
     const messages = [];
-    if (unsaved) messages.push("No AIG graphs are saved. Download files in Graphs before refreshing, or remove graphs and retry.");
+    if (unsaved) messages.push("No AIG graphs are saved. Download local files in Graphs before refreshing, or remove graphs and retry.");
     const mismatches = read().graphs.filter(row => row.levelIssue);
     if (mismatches.length) messages.push("Unverified levels · " + mismatches.map(row => row.id).join(", ") + ". Review graphs to open without levels.");
     if (recovering && !mismatches.length) messages.push("AIG restore did not finish. Retry, open in Search-first or choose another graph.");
@@ -37,7 +37,7 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
   }
   function show() {
     const { graphs, limit, characters, characterLimit } = read();
-    const saved = unsaved ? "No graphs saved. Download files before refreshing." : recovering
+    const saved = unsaved ? "No graphs saved. Download local files before refreshing." : recovering
       ? "Choose a graph to recover." : graphs.some(graph => graph.levelIssue)
         ? "Review unverified levels before opening the affected graphs." : "All graphs saved for refresh.";
     get("aigGraphsSummary").textContent = `${graphs.length} / ${limit} graphs · ${characters.toLocaleString()} / ${characterLimit.toLocaleString()} characters including levels. ${saved}`;
@@ -56,8 +56,8 @@ export function createAigGraphManager({ document, read, choose, remove, retrySav
       info.append(name, detail);
       row.append(info);
       if (unsaved || graph.levelIssue) {
-        button(row, "Download AIG", () => saveFile(graph.id, false));
-        if (graph.levelFileName) button(row, "Download Level", () => saveFile(graph.id, true));
+        if (!graph.serverGraph) button(row, "Download AIG", () => saveFile(graph.id, false));
+        if (graph.levelFileName && !graph.serverLevel) button(row, "Download Level", () => saveFile(graph.id, true));
       }
       if (!graph.levelIssue && (recovering || !graph.active)) {
         button(row, recovering && graph.active ? "Retry" : "Open", () => {

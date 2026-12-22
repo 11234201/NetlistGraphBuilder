@@ -8,6 +8,7 @@ import { createFileIrReader } from "../../src/foundation/file_ir_frames.js";
 import { assertEquivalentInput, parseBrowserInput, serverInputSamples } from "../support/server_input_baseline.js";
 import { createLibertyLibraryService } from "../../src/domains/netlist/liberty_import.js";
 import { runCooperativeTask } from "../../src/application/cooperative_task.js";
+import { CELL_CONFIG_GATE_KINDS } from "../../src/infer/cellConfig.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { createSourceIdentity } from "../../src/persistence/source_identity.js";
 
@@ -18,7 +19,7 @@ const options = { windowsHide: true, env: { PATH: "/no-system-runtime", SystemRo
 const version = spawnSync(binary, ["--version"], options);
 assert.ifError(version.error);
 assert.equal(version.status, 0);
-assert.equal(version.stdout.trim(), "ngb-file-ir/1");
+assert.equal(version.stdout.trim(), "ngb-file-ir/2");
 const licenses = spawnSync(binary, ["--licenses"], options);
 assert.equal(licenses.status, 0);
 assert.match(licenses.stdout, /QUICKJS-NG-LICENSE/);
@@ -48,7 +49,7 @@ function check({ kind, name, text }, { data = Buffer.from(text), size = data.len
     value = read(packet.frame);
   }
   assert.ok(value);
-  if (kind === "netlist") {
+  if (["netlist","aig","level"].includes(kind)) {
     const original = new TextDecoder().decode(data);
     assert.deepEqual(value.identity, createSourceIdentity(name, original));
     assert.equal(value.name, name);
@@ -64,12 +65,17 @@ for (const sample of samples) {
   console.log("PASS", sample.kind, sample.name);
 }
 
-for (const sample of samples.filter(s => s.name.endsWith(".json") && s.kind !== "cell-config")) {
-  const result = check({...sample, kind:"attachment-json"});
+for (const sample of samples.filter(s => s.kind !== "cell-config")) {
+  const result = check({...sample, kind:"auto"});
   assert.equal(result.kind, sample.kind);
-  assertEquivalentInput(result.model, await parseBrowserInput(sample));
+  const structured = ["aig","netlist","level"].includes(sample.kind);
+  if (structured) assert.deepEqual(result.model.identity, createSourceIdentity(sample.name, sample.text));
+  assertEquivalentInput(structured ? result.model.parsed : result.model, await parseBrowserInput(sample));
   assert.ok(!JSON.stringify(result).includes("discard-me"));
 }
+const cells = Object.fromEntries(CELL_CONFIG_GATE_KINDS.map((gateKind,i) => ["C"+i, {gateKind,pins:{}}]));
+const config = {kind:"cell-config", name:"cells.json", text:JSON.stringify({kind:"netlist-cell-config",version:1,cells})};
+assertEquivalentInput(check(config), await parseBrowserInput(config));
 const badConfig = check({kind:"cell-config", name:"bad.json", text:"PRIVATE_CONFIG_SOURCE"}, {failure:true});
 assert.ok(!JSON.stringify(badConfig).includes("PRIVATE_CONFIG_SOURCE"));
 assert.ok(badConfig.line && badConfig.column);

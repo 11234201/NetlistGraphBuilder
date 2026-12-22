@@ -34,9 +34,9 @@ class Attachments(unittest.TestCase):
         self.addCleanup(self.host.close)
         self.page = self.join()
 
-    def join(self, liberty=1, attachments=1):
+    def join(self, version=1):
         return self.host.handle(dict(version=1, op="join", token=self.host.pair,
-                                     libertyIr=liberty, attachmentIr=attachments), False)
+                                     fileIr=version), False)
 
     def issue(self, args, page=None):
         return self.host.handle(dict(version=1, op="command", argv=args, cwd=str(self.root),
@@ -61,7 +61,8 @@ class Attachments(unittest.TestCase):
     def read(self, rid, file, kind):
         self.assertEqual(set(file), {"name", "source"})
         source = file["source"]
-        self.assertEqual(set(source), {"kind", "version", "id", "compressed", "size"})
+        self.assertEqual(set(source), {"kind", "version", "id", "compressed", "size"} |
+                         ({"serverRef"} if kind == "auto" else set()))
         self.assertEqual((source["kind"], source["version"], source["compressed"]), (kind, 1, False))
         for _ in range(20):
             reply = self.send("input-ir", id=rid, inputId=source["id"], index=0)
@@ -84,9 +85,9 @@ class Attachments(unittest.TestCase):
                 self.send("ack", id=rid, result={})
 
     def test_auto_detection_and_mixed_failure_preserve_remaining_inputs(self):
-        cases = [("first." + ext, REPORT, "timing") for ext in ("timing", "RPT", "log", "sta")]
-        cases.extend([("bad.json", "{", "attachment-json"), ("time.json", TIMING_JSON, "attachment-json"),
-                      ("view.json", GOLDEN, "attachment-json")])
+        cases = [("first." + ext, REPORT, "auto") for ext in ("timing", "RPT", "log", "sta")]
+        cases.extend([("bad.json", "{", "auto"), ("time.json", TIMING_JSON, "auto"),
+                      ("view.json", GOLDEN, "auto")])
         for name, text, _ in cases:
             (self.root / name).write_bytes(text.encode())
         rid, files = self.queue(["files", "import"] + [name for name, _, _ in cases])
@@ -96,18 +97,18 @@ class Attachments(unittest.TestCase):
                     self.read(rid, file, kind)
             else:
                 tokens = self.read(rid, file, kind)
-                if kind == "attachment-json":
-                    self.assertIn("timing" if name == "time.json" else "golden", tokens)
+                self.assertIn("golden" if name == "view.json" else "timing", tokens)
         self.log.write.assert_called_once()
         details = self.log.write.call_args[1]
         self.assertEqual(details["requestId"], rid)
         self.assertEqual(details["operation"], "input-ir")
+        self.assertEqual(details["code"], "INPUT_PARSE_FAILED")
         self.assertTrue(details["inputDiagnostic"]["stack"])
         self.assertFalse(self.host.jobs[rid].finished)
         self.send("ack", id=rid, result={"partial": True})
 
     def test_capability_and_input_budgets_precede_delivery(self):
-        for page in (self.join(0), self.join(1, 0), self.join(1, True)):
+        for page in (self.join(0), self.join("1"), self.join(True)):
             for args in (["timing", "open", "a.rpt"], ["files", "import", "a.json"]):
                 self.assertEqual(self.issue(args, page)["error"]["code"], "UNAVAILABLE")
         for name, size in [("large.rpt", 17), ("one.rpt", 16), ("two.json", 9)]:

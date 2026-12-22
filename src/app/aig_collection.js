@@ -1,5 +1,10 @@
 import { aigSourceCharacters, collectionLimits } from "../persistence/aig_collection_storage.js";
-import { createSourceIdentity } from "../persistence/source_identity.js";
+import { aigFileIdentity } from "../persistence/aig_source.js";
+
+function sameSource(left, right) {
+  return left.name === right.name && left.serverRef === right.serverRef &&
+    (left.serverRef ? left.parsed === right.parsed : left.text === right.text);
+}
 
 export function createAigCollection({ validate, activate, render }) {
   let entries = [], activeId = null, serial = 0, pendingBatch = null;
@@ -22,7 +27,7 @@ export function createAigCollection({ validate, activate, render }) {
     ...(source.levelFile ? { levelFileName: source.levelFile.name } : {})
   }));
   function make(source) {
-    return { id: "g" + ++serial, source, identity: createSourceIdentity(source.name, source.text), view: {}, geometryIdentity: {} };
+    return { id: "g" + ++serial, source, identity: aigFileIdentity(source), view: {}, geometryIdentity: {} };
   }
   function changed() { render(list(), activeId); }
   function commit(source, id, request) {
@@ -36,7 +41,7 @@ export function createAigCollection({ validate, activate, render }) {
     } else {
       const batch = pendingBatch;
       const acceptingBatch = batch && (!request || batch.request === request) &&
-        source.name === batch.first.name && source.text === batch.first.text && !batch.request.signal.aborted;
+        sameSource(source, batch.first) && !batch.request.signal.aborted;
       entries = acceptingBatch ? batch.entries : [make(source)];
       entries[0].geometryIdentity = geometryIdentity(null, request);
       pendingIdentities.delete(request);
@@ -50,7 +55,7 @@ export function createAigCollection({ validate, activate, render }) {
   }
   function restore(saved) {
     entries = saved.entries.map((entry) => ({ ...entry, geometryIdentity: {},
-      identity: entry.identity || createSourceIdentity(entry.source.name, entry.source.text) }));
+      identity: entry.identity || aigFileIdentity(entry.source) }));
     activeId = saved.activeId;
     serial = Math.max(serial, saved.serial || 0, ...entries.map(({ id }) => Number(id.slice(1))));
     return entries.find((entry) => entry.id === activeId);
@@ -145,6 +150,9 @@ export function createAigCollection({ validate, activate, render }) {
     return { added: list().slice(oldLength), activeGraphId: activeId, graphCount: entries.length };
   }
   function checkReplacement(source) {
+    const current = find(activeId);
+    if (!current || !sameSource(current.source, source))
+      throw Object.assign(new Error("The target AIG changed"), { code: "aig.level.graph-changed" });
     const characters = entries.reduce((sum, entry) => sum + aigSourceCharacters(entry.id === activeId ? source : entry.source), 0);
     if (characters > collectionLimits.characters) throw Object.assign(new Error("AIG collection capacity exceeded"), { code: "COLLECTION_LIMIT" });
   }
@@ -165,7 +173,9 @@ export function createAigCollection({ validate, activate, render }) {
         characters: collectionLimits.characters - remaining.characters,
         graphs: list().map((graph, index) => {
           const { focus, presentationPolicy } = entries[index].view;
-          return { ...graph, characters: aigSourceCharacters(entries[index].source), levelIssue: Boolean(entries[index].levelIssue),
+          const { source, levelIssue } = entries[index];
+          return { ...graph, characters: aigSourceCharacters(source), levelIssue: Boolean(levelIssue),
+            serverGraph: Boolean(source.serverRef), serverLevel: Boolean(source.levelFile?.serverRef),
             viewMode: focus?.viewMode || "whole", path: Boolean(focus?.showPath?.enabled),
             viewStyle: presentationPolicy?.viewStyle };
         }) };

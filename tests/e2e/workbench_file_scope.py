@@ -41,6 +41,21 @@ class FileScopeTest(unittest.TestCase):
         with patch("workbench_server_files.os.getcwd", return_value=str(self.cwd)):
             return WorkbenchFiles(list(roots), str(self.state), str(self.private), self.log)
 
+    def read(self, files, path, browser):
+        source = files.open_source(str(path), browser, Grammar(str(ROOT)).catalogue["inputTransfer"])
+        try:
+            return source.read_bytes(0).decode("utf8")
+        finally:
+            source.close()
+
+    def assert_local_input(self, files):
+        item, = files
+        self.assertEqual(set(item), {"name", "source"})
+        self.assertEqual(item["name"], "local.v")
+        self.assertEqual(item["source"]["kind"], "netlist")
+        self.assertEqual(item["source"]["size"], len("local fixture"))
+        self.assertIn("serverRef", item["source"])
+
     def assert_denied(self, operation):
         with self.assertRaises(CommandError) as failure:
             operation()
@@ -51,17 +66,17 @@ class FileScopeTest(unittest.TestCase):
         self.assertEqual(canonical(files.default_path), canonical(str(self.cwd)))
         self.assertEqual(canonical(files.list(None)["path"]), canonical(str(self.cwd)))
         self.assertEqual(files.list(str(self.base))["total"], 2)
-        self.assertEqual(files.read(str(self.sibling / "outside.v"), True)["text"], "sibling fixture")
+        self.assertEqual(self.read(files, self.sibling / "outside.v", True), "sibling fixture")
         self.assertIn(filesystem_root(files.default_path), files.roots)
-        self.assert_denied(lambda: files.read(str(self.state), True))
+        self.assert_denied(lambda: self.read(files, self.state, True))
         self.assert_denied(lambda: files.list(str(self.private)))
 
     def test_explicit_roots_keep_their_scope_and_first_directory(self):
         files = self.files([str(self.sibling)])
         self.assertEqual(canonical(files.list(None)["path"]), canonical(str(self.sibling)))
         self.assert_denied(lambda: files.list(str(self.cwd)))
-        self.assert_denied(lambda: files.read(str(self.cwd / "local.v"), True))
-        self.assertEqual(files.read(str(self.cwd / "local.v"), False)["text"], "local fixture")
+        self.assert_denied(lambda: self.read(files, self.cwd / "local.v", True))
+        self.assertEqual(self.read(files, self.cwd / "local.v", False), "local fixture")
         if os.name != "nt":
             linked = self.sibling / "outside-link"
             linked.symlink_to(self.cwd, target_is_directory=True)
@@ -82,15 +97,15 @@ class FileScopeTest(unittest.TestCase):
             self.assertEqual(files.check("\\\\server\\share\\design.v", True), "\\\\server\\share\\design.v")
 
     def test_browser_relative_inputs_use_launch_directory(self):
-        service = WorkbenchService(Grammar(str(ROOT)), self.files(), self.log)
+        service = WorkbenchService(Grammar(str(ROOT)), self.files(), self.log, Mock())
         self.addCleanup(service.close)
-        joined = service.handle({"version":1, "op":"join", "token":service.pair}, False)
+        joined = service.handle({"version":1, "op":"join", "token":service.pair, "fileIr":1}, False)
         response = service.handle(dict(joined, version=1, op="import", id="relative-import",
                                        argv=["design", "open", "local.v"]), False)
         self.assertEqual(response["status"], "queued")
         service.handle(dict(joined, version=1, op="poll"), False)
         inputs = service.handle(dict(joined, version=1, op="inputs", id="relative-import"), False)
-        self.assertEqual(inputs["files"], [{"name":"local.v", "text":"local fixture"}])
+        self.assert_local_input(inputs["files"])
         service.handle(dict(joined, version=1, op="grant", id="relative-import"), False)
         service.handle(dict(joined, version=1, op="ack", id="relative-import", result={}), False)
         picker = service.handle({"version":1, "op":"command", "argv":["files", "submit"], "page":joined["page"]}, True)
@@ -98,14 +113,14 @@ class FileScopeTest(unittest.TestCase):
         service.handle(dict(joined, version=1, op="grant", id=picker["requestId"]), False)
         selected = service.handle(dict(joined, version=1, op="picker-files", id=picker["requestId"],
                                        argv=["files", "import", "local.v"]), False)
-        self.assertEqual(selected["files"], [{"name":"local.v", "text":"local fixture"}])
+        self.assert_local_input(selected["files"])
         self.log.write.assert_not_called()
 
     def test_permission_failure_preserves_original_error_and_request_context(self):
         files = self.files()
-        service = WorkbenchService(Grammar(str(ROOT)), files, self.log)
+        service = WorkbenchService(Grammar(str(ROOT)), files, self.log, Mock())
         self.addCleanup(service.close)
-        joined = service.handle({"version":1, "op":"join", "token":service.pair}, False)
+        joined = service.handle({"version":1, "op":"join", "token":service.pair, "fileIr":1}, False)
         body = json.dumps(dict(joined, version=1, op="list", id="denied-directory",
                                path=str(self.sibling))).encode("utf8")
         headers = Message()

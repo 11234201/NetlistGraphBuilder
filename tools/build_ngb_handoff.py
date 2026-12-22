@@ -12,13 +12,14 @@ import tarfile
 import zipfile
 
 # Relative to the repository root. No logs, build trees, .git, or internal designs.
-DIRECTORIES = ("native/", "src/", "vendor/", "tools/eda/", "examples/yosys_adapter/",
+DIRECTORIES = ("tools/vendor/acorn/", "native/", "src/", "vendor/", "tools/eda/", "examples/yosys_adapter/",
                "tests/helpers/", "tests/native/")
 FILES = """
 CMakeLists.txt index.html styles.css package.json ngb
 tools/verify_ngb_handoff.py tools/launcher-options.mjs tools/launcher-state.mjs tools/terminal_log.sh
 tools/serve.mjs tools/http_responses.mjs tools/log_retention.mjs tools/provider_proxy.mjs tools/terminal_log.mjs
 tools/serve.py tools/http_responses.py tools/log_retention.py tools/provider_proxy.py tools/terminal_log.py
+tools/build_file_ir_runtime.mjs tools/module_graph.mjs tools/liberty_ir_*.mjs tools/liberty_ir_job.py
 tools/workbench_*.mjs tools/workbench_*.py tools/mock_*.mjs
 tools/hierarchy_provider.mjs tools/hierarchy_http.mjs tools/hierarchy_index.mjs tools/large_corpus_provider.mjs
 tools/index_hierarchy.py tools/index_large_corpus.py tools/hierarchy_timing.mjs tools/hierarchy_timing.tcl

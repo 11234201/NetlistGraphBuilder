@@ -1,3 +1,11 @@
+#include <dirent.h>
+// Override only this translation unit's cleanup calls. This also works on
+// compatibility toolchains without GNU ld's --wrap option.
+namespace ngb {
+dirent *ReadDirectory(DIR *);
+constexpr auto readdir = &ReadDirectory;
+int unlink(const char *);
+}
 #include "LogRetention.h"
 
 #include <fstream>
@@ -11,21 +19,19 @@ const char* logName = "native-1-2147483647.error.jsonl";
 }
 
 // Inject OS failures at the boundary, without changing the production cleanup API.
-extern "C" dirent* __real_readdir(DIR*);
-extern "C" int __real_unlink(const char*);
-extern "C" dirent* __wrap_readdir(DIR* scan) {
-    if (!failScan) return __real_readdir(scan);
+dirent* ngb::ReadDirectory(DIR* scan) {
+    if (!failScan) return ::readdir(scan);
     if (yieldedCandidate) { errno = EIO; return 0; }
     dirent* entry;
-    while ((entry = __real_readdir(scan)) != 0) {
+    while ((entry = ::readdir(scan)) != 0) {
         if (std::string(entry->d_name) == logName) { yieldedCandidate = true; return entry; }
     }
     return 0;
 }
-extern "C" int __wrap_unlink(const char* path) {
+int ngb::unlink(const char* path) {
     if (failDelete) { errno = EACCES; return -1; }
-    if (concurrentDelete) { __real_unlink(path); errno = ENOENT; return -1; }
-    return __real_unlink(path);
+    if (concurrentDelete) { ::unlink(path); errno = ENOENT; return -1; }
+    return ::unlink(path);
 }
 
 namespace {

@@ -31,13 +31,13 @@ with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())
 
     def run(*arguments):
         result = subprocess.run(list(map(str, arguments)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                universal_newlines=True, timeout=90)
+                                universal_newlines=True, timeout=150)
         if result.returncode:
             raise RuntimeError(result.stdout)
         return result.stdout
 
     run("cmake", "-S", checkout / "native", "-B", build, "-DCMAKE_BUILD_TYPE=Release",
-        "-DNGB_INSTALL_BINDIR=libexec/eda")
+        "-DNGB_INSTALL_BINDIR=libexec/eda", "-DNGB_FILE_IR=OFF")  # Existing caches cannot select the text protocol.
     asset_build = ("cmake", "--build", build, "--target", "ngb-embedded-assets")
     run(*asset_build)
     generated = build / "generated/embedded_assets.cpp"
@@ -66,12 +66,21 @@ with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())
     stamp = generated.stat().st_mtime_ns
     run("cmake", "--build", build, "-j2")
     assert generated.stat().st_mtime_ns == stamp, "link build rewrote current asset bundle"
+    parser = build / "file_ir/parser_modules.h"
+    stamp = parser.stat().st_mtime_ns
+    run("cmake", "--build", build, "-j2")
+    assert parser.stat().st_mtime_ns == stamp, "no-op build rewrote parser"
+    with (checkout / "native/file_ir/parse_text.js").open("a") as stream:
+        stream.write("\n// Parser dependency probe\n")
+    run("cmake", "--build", build, "--target", "ngb-file-ir", "-j2")
+    assert parser.stat().st_mtime_ns != stamp, "parser ignored changes to its shared entry"
     prefix = root / "install"
     run("cmake", "--install", build, "--prefix", prefix)
     assert (prefix / "libexec/eda/ngb").is_file()
     assert (prefix / "share/netlist_graph_builder/ngb.tcl").is_file()
     assert (prefix / "share/netlist_graph_builder/ngb_shell.py").is_file()
-    run(prefix / "libexec/eda/ngb", "--licenses")
+    licenses = run(prefix / "libexec/eda/ngb", "--licenses")
+    assert "QUICKJS-NG-LICENSE.txt" in licenses and "ZLIB-LICENSE.txt" in licenses
 
     # EDA parent owns installation policy; add_subdirectory must not force it.
     parent = root / "eda"
@@ -85,6 +94,17 @@ add_subdirectory("%s/native" ngb)
     run("cmake", "--build", root / "parent-build", "--target", "ngb", "-j2")
     run("cmake", "--install", root / "parent-build", "--prefix", root / "disabled-install")
     assert not (root / "disabled-install").exists()
+
+    # A checkout with the expected filenames but no pinned revision is not a valid dependency.
+    untrusted = root / "not a dependency"
+    untrusted.mkdir()
+    for name in ("inflate", "inffast", "inftrees", "zutil", "crc32", "adler32"):
+        (untrusted / (name + ".c")).touch()
+    (untrusted / "LICENSE").touch()
+    run("cmake", "-S", parent, "-B", root / "parent-build", "-DNGB_ZLIB_DIR=" + str(untrusted))
+    invalid = subprocess.run(["cmake", "--build", str(root / "parent-build"), "--target", "ngb-file-ir-verify"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+    assert invalid.returncode != 0, "unverified parser source accepted by an incremental build"
 
     # A release must fail closed if the required catalogue attribution is absent.
     (checkout / "src/infer/builtin_cell_catalog_notice.txt").unlink()

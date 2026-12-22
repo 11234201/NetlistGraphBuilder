@@ -1,7 +1,7 @@
 param(
   [switch]$SkipTests,
   [string]$PackageSuffix = "",
-  [string]$ExperimentalFileIrDirectory = "",
+  [string]$FileIrDirectory = $env:NGB_FILE_IR_DIRECTORY,
   [string]$AcceptanceReport = $env:NGB_RELEASE_REPORT
 )
 
@@ -9,8 +9,8 @@ $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "dist"))
 
-if ($ExperimentalFileIrDirectory -and -not $PackageSuffix) {
-  throw "The experimental parser is restricted to development packages with a suffix."
+if (-not $FileIrDirectory) {
+  $FileIrDirectory = Join-Path $repoRoot "runtime"
 }
 
 function Assert-BuildPath([string]$Path) {
@@ -132,15 +132,13 @@ foreach ($file in @("serve.py", "liberty_ir_job.py", "workbench_startup_ir.py", 
 $pythonBuild = if ($env:NGB_BUILD_PYTHON) { $env:NGB_BUILD_PYTHON } else { "python" }
 & $pythonBuild -I (Join-Path $repoRoot "tools\windows-launcher\package_runtime.py") $packageRoot
 if ($LASTEXITCODE -ne 0) { throw "Could not build the private Windows runtime." }
-if ($ExperimentalFileIrDirectory) {
-  $parserDirectory = (Resolve-Path -LiteralPath $ExperimentalFileIrDirectory).Path
-  $parser = Join-Path $parserDirectory "ngb-file-ir.exe"
-  $protocol = & $parser --version
-  if ($LASTEXITCODE -ne 0 -or $protocol -cne "ngb-file-ir/1") { throw "Incompatible offline file parser." }
-  Copy-Item -LiteralPath $parser -Destination (Join-Path $packageRoot "runtime")
-  foreach ($notice in @("QUICKJS-NG-LICENSE.txt", "ZLIB-LICENSE.txt")) {
-    Copy-Item -LiteralPath (Join-Path $parserDirectory $notice) -Destination $packageRoot
-  }
+$parserDirectory = (Resolve-Path -LiteralPath $FileIrDirectory).Path
+$parser = Join-Path $parserDirectory "ngb-file-ir.exe"
+$protocol = & $parser --version
+if ($LASTEXITCODE -ne 0 -or $protocol -cne "ngb-file-ir/2") { throw "Incompatible offline file parser." }
+Copy-Item -LiteralPath $parser -Destination (Join-Path $packageRoot "runtime")
+foreach ($notice in @("QUICKJS-NG-LICENSE.txt", "ZLIB-LICENSE.txt")) {
+  Copy-Item -LiteralPath (Join-Path $parserDirectory $notice) -Destination $packageRoot
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot "tools\eda\ngb.tcl") -Destination $packageRoot
 

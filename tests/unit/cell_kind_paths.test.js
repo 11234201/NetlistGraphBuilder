@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { parseTextInput } from "../../native/file_ir/parse_text.js";
 import test from "node:test";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
@@ -80,11 +80,11 @@ function assertTraversable(sample, graph = sample.graph) {
   assert.deepEqual(sample.design, sample.original, "graph and path construction preserve parser IR");
 }
 
-test("Python service and browser accept the same Cell Config gate kinds", () => {
-  const service = readFileSync(new URL("../../tools/serve.py", import.meta.url), "utf8");
-  const declaration = service.match(/^GATE_KINDS\s*=\s*set\((\[[\s\S]*?\])\)/m);
-  assert.ok(declaration, "the service gate-kind declaration is available for compatibility checking");
-  assert.deepEqual(sorted(JSON.parse(declaration[1])), sorted(CELL_CONFIG_GATE_KINDS));
+test("server parser and browser accept the same Cell Config gate kinds", () => {
+  for (const gateKind of CELL_CONFIG_GATE_KINDS) {
+    const input = JSON.stringify({kind:"netlist-cell-config",version:1,cells:{CELL:{gateKind,pins:{}}}});
+    assert.deepEqual(parseTextInput("cell-config",input,"cells.json"),parseCellConfig(input));
+  }
 });
 
 test("compound and adder naming produces explicit kinds and complete paths through each output", () => {

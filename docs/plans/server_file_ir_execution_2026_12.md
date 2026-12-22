@@ -2,7 +2,7 @@
 
 [实施计划](server_file_ir_import_2026_12.md) · [验收标准](server_file_ir_acceptance_2026_12.md) · [现有导入行为](../guide/02-import-and-libraries.md)
 
-**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[首轮记录](../reports/server_file_ir_p0_2026_12.md)列出已实现的基准、双页用例和源码 Node 的 Liberty 原型。其余工作按 P0 至 P5 逐项核对。默认启动行为仍按旧版执行。
+**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[首轮记录](../reports/server_file_ir_p0_2026_12.md)列出已实现的基准、双页用例和源码 Node 的 Liberty 原型。其余工作按 P0 至 P5 逐项核对。[P4 复查](../reports/server_file_ir_p4_2026_12.md)起，所有服务器文件默认使用 IR，原文通道已移除。
 
 ## 先验证页面隔离（AC-33）
 
@@ -11,20 +11,18 @@
 1. 在同一服务上运行[本地双页用例](../../tests/e2e/workbench_page_isolation.mjs)。未配对页使用本地文件，检查零上传、搜索、选区、缩放、历史和刷新。配对页先分别载入文件名相同、内容不同的设计、库和 Timing。
 2. 两页同时读同一份库。收到首个数据响应后暂停交付，验证跨页取消无效。只取消 A，放行迟到响应。A 留旧库，B 正常提交并执行排队查询。再注入 A 的坏库，核对单条错误、Log 与 JSONL，以及 B 的状态和日志。
 3. 在 A 替换、卸库、刷新、关闭后分别核对 B。B 必须能继续导入。每种宿主生成独立的 `dc_runs/page_isolation_*/<宿主>.json`，核对 `failure` 为空和全部断言。Windows 按 5.3 单独运行。
-4. **另在客户端走真实 SSH**，按 5.1 对照三种远端宿主的 `page-isolation` 和 A1 至 A6。实验路径另跑下方大库用例。本机加延迟不能代替此项。对照 [AC-33 全表](server_file_ir_acceptance_2026_12.md)补测自动化尚未覆盖的组合，特别是 Compare、断线重连和旧连接。
+4. **另在客户端走真实 SSH**，按 5.1 对照三种远端宿主的 `page-isolation` 和 A1 至 A6。另跑下方大库用例。本机加延迟不能代替此项。对照 [AC-33 全表](server_file_ir_acceptance_2026_12.md)补测自动化尚未覆盖的组合，特别是 Compare、断线重连和旧连接。
 
 ~~~bash
-unset NGB_EXPERIMENTAL_LIBERTY_IR
 NGB_ADAPTERS=node,python,elf npm run test:page-isolation
-NGB_ADAPTERS=node NGB_EXPERIMENTAL_LIBERTY_IR=1 npm run test:page-isolation
 ~~~
 
-## P1 实验入口
+## P1 库导入复验入口
 
-在独立源码检出使用 Node 18 或更高版本。只对本次进程启用开关。服务器端仅开启 Liberty。其他服务器文件、混合批次及启动文件暂不支持。先用浏览器的本地选择器打开网表，再在对应页面执行库命令。多个配对页请先用 `pages` 确认目标并用 `use <页面 ID>` 选中。
+在独立源码检出使用 Node 18 或更高版本。先用浏览器的本地选择器打开网表，再在对应页面执行库命令。多个配对页请先用 `pages` 确认目标并用 `use <页面 ID>` 选中。
 
 ~~~bash
-NGB_RUNTIME=node NGB_EXPERIMENTAL_LIBERTY_IR=1 bash ngb
+NGB_RUNTIME=node bash ngb
 ~~~
 
 ~~~text
@@ -33,20 +31,20 @@ liberty status
 files import /path/to/next.lib.gz
 ~~~
 
-用网络记录核对出现 `input-ir`，其中进度回执和结果帧分别计数。禁止出现 `input-chunk`、原文、提取后的接口文本或服务端文件路径。停止该实例，去掉开关重新启动即可回到基线。四种宿主的实际结果见 [P1 复查](../reports/server_file_ir_p1_2026_12.md)。Python 源码入口使用 0.3 节生成的绝对路径，或项目私有的 `runtime/ngb-file-ir`。构建 ELF 时须启用 `NGB_FILE_IR`。离线解析器或协议不兼容时启动报错。
+用网络记录核对出现 `input-ir`，其中进度回执和结果帧分别计数。禁止出现 `input-chunk`、原文、提取后的接口文本或服务端文件路径。旧行为仅能在隔离的历史检出对照。四种宿主的实际结果见 [P1 复查](../reports/server_file_ir_p1_2026_12.md)。Python 源码入口使用 0.3 节生成的绝对路径，或项目私有的 `runtime/ngb-file-ir`。构建 ELF 时默认嵌入解析器。离线解析器或协议不兼容时启动报错。
 
 ~~~bash
-NGB_RUNTIME=python NGB_EXPERIMENTAL_LIBERTY_IR=1 bash ngb
-cmake -S native -B build-elf -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON -DNGB_FILE_IR=ON \
+NGB_RUNTIME=python bash ngb
+cmake -S native -B build-elf -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON \
   -DNGB_QUICKJS_DIR="$NGB_QUICKJS_DIR" -DNGB_ZLIB_DIR="$NGB_ZLIB_DIR"
 cmake --build build-elf --parallel 4
 ctest --test-dir build-elf --output-on-failure
 python3 -B tests/e2e/workbench_liberty_ir.py
 NGB_ADAPTERS=node,python,elf NGB_NATIVE_BINARY="$PWD/build-elf/ngb" \
-  NGB_EXPERIMENTAL_LIBERTY_IR=1 npm run test:page-isolation
+  npm run test:page-isolation
 ~~~
 
-先按 5.1 配置 SSH。在客户端用 `NGB_ADAPTERS=node,python,elf` 运行 `npm run test:remote-liberty-ir`，`NGB_NATIVE_BINARY`、`NGB_FILE_IR_RUNTIME`、`NGB_LIBERTY_STREAM_SOURCE` 填远端绝对路径。Windows 使用 `npm run release:windows -- -PackageSuffix ir-dev -SkipTests -ExperimentalFileIrDirectory <本机解析器目录>`，目录须同时包含程序和两份许可。按 5.3 设置可执行文件，设置 `NGB_EXPERIMENTAL_LIBERTY_IR=1` 和 `NGB_ADAPTERS=windows` 后单独运行双页验证。
+先按 5.1 配置 SSH。在客户端用 `NGB_ADAPTERS=node,python,elf` 运行 `npm run test:remote-liberty-ir`，`NGB_NATIVE_BINARY`、`NGB_FILE_IR_RUNTIME`、`NGB_LIBERTY_STREAM_SOURCE` 填远端绝对路径。Windows 使用 `npm run release:windows -- -PackageSuffix ir-dev -SkipTests -FileIrDirectory <本机解析器目录>`，目录须同时包含程序和两份许可。按 5.3 设置可执行文件，设置 `NGB_ADAPTERS=windows` 后单独运行双页验证。
 
 ## 开始每个工作包之前
 
@@ -106,7 +104,7 @@ npm run benchmark:liberty-stream-browser
 
 ~~~bash
 unset NGB_LIBERTY_HOST_BINARY
-NGB_EXPERIMENTAL_LIBERTY_IR=1 NGB_LIBERTY_DATA_DELAY_MS=35 npm run benchmark:liberty-stream-browser
+NGB_LIBERTY_DATA_DELAY_MS=35 npm run benchmark:liberty-stream-browser
 ~~~
 
 在有 SSH 和浏览器的客户端按 5.1 设置 `NGB_SSH_HOST` 和 `NGB_REMOTE_ROOT`，将 `NGB_LIBERTY_STREAM_SOURCE` 设为**服务器上**已生成的合成库绝对路径。使用客户端专用的 `NGB_LIBERTY_STREAM_OUTPUT` 或清除此变量。运行 `npm run test:remote-liberty-ir`，核对实际 SSH 转发、两个独立页面、末尾 cell、传输和首次回执。
@@ -264,6 +262,8 @@ python3 -B tests/e2e/vscode_task_startup.py
 
 ## P4　AIG、混合批次与退役清理
 
+同机与真实 SSH 沿用上面的两个双页入口，分别设置 `NGB_TEST_AIG_IR=1`。用独立进程运行各场景，不要同时设置多个场景变量。
+
 ### 4.1 图模型及 Level/CI
 
 沿 [AIG 导入](../../src/domains/aig/aig_import.js) 分出结构声明、规范化结果、来源和名称映射。将 [Level 读取](../../src/domains/aig/aig_level_text.js) 与 [CI 读取](../../src/domains/aig/aig_ci_level_text.js) 产出的结构化行交给浏览器。浏览器决定配对、绑定与层级传播。映射 ID 还原为共享记录，保留极性、来源和指向原始字段的行列号。
@@ -295,7 +295,7 @@ npm run test:mapping-compare
 现有入口如下。先重建 ELF，完成各阶段专项测试，再在无测试过滤的环境运行。下列脚本各自的宿主名称不同。选择器脚本只接受 npm 与 python，ELF 和 Windows 的选择器覆盖要在跨宿主测试中补足。
 
 ```bash
-unset NGB_TEST_GROUPS NGB_PROTOCOL_ADAPTERS NGB_CHECK_ARCHIVE NGB_EXPERIMENTAL_LIBERTY_IR
+unset NGB_TEST_GROUPS NGB_PROTOCOL_ADAPTERS NGB_CHECK_ARCHIVE NGB_TEST_ATTACHMENT_IR NGB_TEST_AIG_IR NGB_TEST_NETLIST_IR
 npm test
 npm run test:architecture
 npm run test:docs

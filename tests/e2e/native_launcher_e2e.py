@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 BINARY = Path(sys.argv.pop(1)).resolve()
@@ -49,6 +50,13 @@ class NativeLauncherTest(unittest.TestCase):
         return subprocess.run([str(self.binary)] + list(args), cwd=str(self.root), env=self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
 
+    def post(self, base, op, **fields):
+        payload = json.dumps(dict(fields, version=1, op=op)).encode("utf8")
+        req = Request(base + "/__ngb/workbench", data=payload,
+                      headers={"Content-Type": "application/json", "Origin": base})
+        with urlopen(req, timeout=5) as response:
+            return json.load(response)
+
     def start(self, *args):
         child = subprocess.Popen([str(self.binary), "start", "--port", "0", "--no-open",
                                   "--state-file", str(self.state)] + list(args),
@@ -67,7 +75,7 @@ class NativeLauncherTest(unittest.TestCase):
 
     def test_single_file_assets_manifest_http_and_stop(self):
         netlist = self.root / "net list.v"
-        netlist.write_text("module top(input a, output z); assign z=a; endmodule", encoding="utf8")
+        netlist.write_text("// private-source\nmodule top(input a, output z); assign z=a; endmodule", encoding="utf8")
         child, ready = self.start("--netlist", str(netlist), "--module", "top", "--fanin-depth", "0")
         base = "http://127.0.0.1:%s" % ready["port"]
         assets = ["index.html", "styles.css", "vendor/elkjs-0.11.1/lib/elk.bundled.js",
@@ -88,10 +96,30 @@ class NativeLauncherTest(unittest.TestCase):
             self.assertEqual(response.headers["Content-Encoding"], "gzip")
             self.assertEqual(gzip.decompress(response.read()), (SOURCE / "index.html").read_bytes())
         with urlopen(base + "/__ngb_startup__.json", timeout=3) as response:
-            manifest = json.load(response)
-            self.assertEqual(manifest["inputs"]["netlist"]["text"], netlist.read_text())
-            self.assertEqual(manifest["target"]["faninDepth"], 0)
+            self.assertEqual(json.load(response), {"version": 2})
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+        token = parse_qs(urlsplit(ready["url"]).fragment)["startupIr"][0]
+        pair = parse_qs(urlsplit(ready["pairUrl"]).fragment)
+        self.assertEqual(pair["startupIr"], [token])
+        self.assertNotIn(token, self.state.read_text())
+        with self.assertRaises(HTTPError) as denied:
+            self.post(base, "startup-open", token=pair["ngb"][0], startupIr=1)
+        self.assertEqual(denied.exception.code, 403)
+        denied.exception.close()
+        manifest = self.post(base, "startup-open", token=token, startupIr=1)
+        self.assertEqual(manifest["target"], {"module": "top", "faninDepth": 0})
+        self.assertEqual(manifest["version"], 2)
+        source = manifest["inputs"]["netlist"]["source"]
+        self.assertEqual(source["kind"], "netlist")
+        self.assertEqual(source["size"], netlist.stat().st_size)
+        netlist.unlink()
+        frame = self.post(base, "startup-ir", access=manifest["access"], inputId=source["id"], index=0)["frame"]
+        self.assertEqual((frame["kind"], frame["id"], frame["done"]), ("netlist", source["id"], True))
+        self.assertIn("top", frame["tokens"])
+        self.assertNotIn("private-source", json.dumps([manifest, frame]))
+        self.assertEqual(self.post(base, "startup-close", access=manifest["access"]), {})
+        for log in (self.root / "logs").glob("*.jsonl"):
+            self.assertNotIn(token, log.read_text())
         self.assertNotIn("assign", json.dumps(ready))
         self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o600)
         for path, expected in [("/%2e%2e/CMakeLists.txt", 403), ("/%00", 400), ("/absent", 404)]:
@@ -102,6 +130,7 @@ class NativeLauncherTest(unittest.TestCase):
         status = self.command("status", "--state-file", str(self.state))
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn(b"status=running", status.stdout)
+        self.assertNotIn(token.encode("ascii"), status.stdout)
         pages = self.command("cmd", "--state-file", str(self.state), "--json", "pages")
         self.assertEqual(pages.returncode, 0, pages.stderr)
         self.assertEqual(json.loads(pages.stdout)["status"], "committed")
@@ -116,6 +145,42 @@ class NativeLauncherTest(unittest.TestCase):
             absent = self.command(operation, "--state-file", str(self.state))
             self.assertEqual(absent.returncode, 0)
             self.assertEqual(absent.stdout.strip(), b"status=stopped")
+
+    def test_parser_runs_in_copied_executable_and_preserves_kinds(self):
+        self.env["NGB_EXPERIMENTAL_LIBERTY_IR"] = "0"  # An old environment cannot downgrade the protocol.
+        _, ready = self.start("--no-interactive", "--browse-root", str(self.root))
+        base = "http://127.0.0.1:%s" % ready["port"]
+        token = parse_qs(urlsplit(ready["pairUrl"]).fragment)["ngb"][0]
+        page = self.post(base, "join", token=token, fileIr=1)
+        self.assertEqual(page["fileInput"], "ir-v1")
+        cases = [("probe.blif", "# private-source\n.model top\n.inputs a b\n.outputs y\n.names a b y\n11 1\n.end\n", "aig"),
+                 ("ci.level", "ci,newCiLv\na,0\n", "level"), ("other.csv", "ci,newCiLv\nb,1\n", "auto"),
+                 ("tiny.lib", "library(demo) { cell (BUF) { pin(A) { direction : input; } } }", "liberty")]
+        for name, text, _ in cases:
+            (self.root / name).write_text(text)
+        args = ["files", "import"] + [item[0] for item in cases]
+        receipt = self.post(base, "import", argv=args, **page)
+        job = self.post(base, "poll", **page)["job"]
+        self.assertEqual(job["id"], receipt["requestId"])
+        self.assertEqual(job["args"], [])
+        files = self.post(base, "inputs", id=job["id"], **page)["files"]
+        self.assertEqual(len(files), len(cases))
+        self.post(base, "grant", id=job["id"], **page)
+        for file, (name, _, kind) in zip(files, cases):
+            source = file["source"]
+            self.assertEqual((file["name"], source["kind"]), (name, kind))
+            self.assertEqual("serverRef" in source, kind != "liberty")
+            self.assertNotIn("text", file)
+            for _ in range(10):
+                response = self.post(base, "input-ir", id=job["id"], inputId=source["id"], index=0, **page)
+                if "frame" in response:
+                    break
+            frame = response["frame"]
+            self.assertEqual((frame["kind"], frame["id"], frame["done"]), (kind, source["id"], True))
+            self.assertNotIn("private-source", json.dumps(frame))
+            if kind == "auto":
+                self.assertIn("level", frame["tokens"])
+        self.post(base, "ack", id=job["id"], result={}, **page)
 
     def raw(self, port, request, fragment=False):
         with socket.create_connection(("127.0.0.1", port), timeout=4) as connection:
@@ -180,6 +245,17 @@ class NativeLauncherTest(unittest.TestCase):
         invalid = self.command("start", "--state-file", str(self.state), "--replace", "--netlist", str(self.root / "missing.v"))
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIsNone(child.poll())
+        netlist = self.root / "valid.v"
+        netlist.write_text("module top(input a,output z); assign z=a; endmodule")
+        for arg, code in [("--module", "startup.module-not-found"), ("--focus", "startup.focus-not-found")]:
+            failed = self.command("start", "--state-file", str(self.state), "--replace", "--netlist", str(netlist),
+                                  arg, "missing", "--no-open")
+            self.assertEqual(failed.returncode, 2)
+            self.assertEqual(failed.stdout, b"")
+            self.assertIn(code.encode("ascii"), failed.stderr)
+            self.assertIn(b"parse_text.js", failed.stderr)
+            self.assertEqual(self.state.read_bytes(), original)
+            self.assertIsNone(child.poll())
         replacement, new_ready = self.start("--replace")
         child.wait(timeout=4)
         self.assertIsNone(replacement.poll())
@@ -214,6 +290,8 @@ class NativeLauncherTest(unittest.TestCase):
         license_output = self.command("--licenses")
         self.assertEqual(license_output.returncode, 0)
         self.assertIn(b"Eclipse Public License", license_output.stdout)
+        self.assertIn(b"QUICKJS-NG-LICENSE.txt", license_output.stdout)
+        self.assertIn(b"ZLIB-LICENSE.txt", license_output.stdout)
         self.assertIn(b"Viz.js 3.31.0 (MIT)", license_output.stdout)
         self.assertIn(b"Graphviz 16.1.0 (EPL-2.0)", license_output.stdout)
         self.assertIn(b"Expat 2.8.5 (MIT)", license_output.stdout)

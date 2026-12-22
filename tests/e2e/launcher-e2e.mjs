@@ -7,6 +7,7 @@ import { basename, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { workbenchCall } from "../../tools/workbench_ipc.mjs";
+import { fetchStartupIr } from "../../src/app/startup_ir.js";
 import { verifyLoopbackForwarding } from "./loopback_forwarding.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -72,8 +73,9 @@ async function verifyInvalidConfig(command, prefix, label, cellConfigPath = badC
     logs, event: "startup.failed", exitCode: 2
   });
   assert.match(failure.details.error.message, /cell.config|schema|kind/i);
-  assert.equal(failure.details.error.name, label === "python" ? "ValueError" : "LauncherArgumentError");
-  assert.match(failure.details.error.stack, label === "python" ? /validate_cell_config/ : /createStartupManifest/);
+  assert.equal(failure.details.operation,"startup.parse");
+  assert.ok(failure.details.error.name);
+  assert.match((label === "python" ? failure.details.inputDiagnostic : failure.details.error).stack, /parseCellConfig|cellConfig\.js|parse_text\.js/);
   if (cellConfigPath === badGateKindPath) assert.match(failure.details.error.message, /gate kind/i);
 }
 
@@ -161,10 +163,15 @@ async function verifyLauncher(command, prefix, label, cellConfigPath = configPat
     }
     const response = await fetch(new URL("/__ngb_startup__.json", ready.url));
     assert.equal(response.status, 200);
-    const manifest = await response.json();
-    assert.equal(manifest.inputs.netlist.text.includes("BUF u0"), true);
+    assert.deepEqual(await response.json(), {version:2});
+    const {hash,origin} = new URL(ready.url);
+    const token = new URLSearchParams(hash.slice(1)).get("startupIr");
+    assert.ok(token && ready.pairUrl.startsWith(ready.url + "&ngb="));
+    const manifest = await fetchStartupIr(token, (url,opts) => fetch(origin + url,
+      {...opts, headers:{...opts.headers, Origin:origin}}));
+    assert.equal(manifest.inputs.netlist.preparedNetlist.parsed.modules[0].cells[0].instance, "u0");
     assert.equal(manifest.inputs.cellConfig.name, basename(cellConfigPath));
-    assert.deepEqual(JSON.parse(manifest.inputs.cellConfig.text), JSON.parse(await readFile(cellConfigPath, "utf8")));
+    assert.deepEqual(manifest.inputs.cellConfig.preparedAttachment, JSON.parse(await readFile(cellConfigPath, "utf8")));
     assert.deepEqual(manifest.target, { module: "top", focus: "u0", faninDepth: 2, fanoutDepth: 1 });
   } finally {
     if (child.pid && child.exitCode === null && child.signalCode === null) {

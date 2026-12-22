@@ -1,5 +1,6 @@
 import { restoreWorkerError } from "../foundation/worker_error.js";
-import { readRemoteNetlist, requestInputFrame } from "./remote_input_source.js";
+import { readRemoteResult } from "./remote_attachment_input.js";
+import { requestInputFrame } from "./remote_input_source.js";
 import { createDesignSourceIdentity, designSourceRef } from "../persistence/source_identity.js";
 
 // A reload may need to reauthorize saved inputs before the first work poll.
@@ -26,7 +27,7 @@ export async function workbenchCall(w, identity, op, fields = {}, keepalive = fa
 }
 
 export function joinRemotePage(w, token, page, resume, signal) {
-  return workbenchCall(w, null, "join", { token, page, resume, libertyIr:1, netlistIr:1, attachmentIr:1,
+  return workbenchCall(w, null, "join", { token, page, resume, fileIr:1,
     reload:w.performance.getEntriesByType("navigation")[0]?.type === "reload" }, false, signal);
 }
 
@@ -40,11 +41,20 @@ export async function restoreServerSources(session, {signal, update}, w = global
   const expected = createDesignSourceIdentity(session.sourceLabel, files);
   if (expected.fingerprint !== session.sourceIdentity?.fingerprint || expected.size !== session.sourceIdentity.size)
     unavailable();
+  const restored = await restoreSources(files, {signal, onProgress:update}, w, true);
+  return { ...session, sourceFiles:restored };
+}
+
+export function restoreAigSources(files, options, w = globalThis) {
+  return restoreSources(files, options, w, false);
+}
+
+async function restoreSources(files, {signal, onProgress}, w, netlist) {
   const token = w.sessionStorage.getItem("ngb.remote.token");
   const saved = JSON.parse(w.sessionStorage.getItem("ngb.remote.page") || "null");
   const hash = new URLSearchParams(w.location.hash.slice(1));
   if (!token || !saved?.page || !saved.resume || hash.has("ngb") || hash.has("page")) unavailable();
-  const identity = await joinRemotePage(w, token, saved.page, saved.resume, signal);
+  const identity = earlyConnections.get(w) ?? await joinRemotePage(w, token, saved.page, saved.resume, signal);
   earlyConnections.set(w, identity);
   if (identity.page !== saved.page || identity.fileInput !== "ir-v1") unavailable();
   const call = (op, fields, abort) => workbenchCall(w, identity, op, fields, false, abort);
@@ -57,12 +67,17 @@ export async function restoreServerSources(session, {signal, update}, w = global
       restored.push(ref);
       continue;
     }
-    const { file } = await call("restore-open", {serverRef:ref.serverRef}, signal);
+    let file;
     try {
+      ({ file } = await call("restore-open", {serverRef:ref.serverRef}, signal));
       if (file?.name !== ref.name || file.source?.serverRef !== ref.serverRef) unavailable();
-      const result = await readRemoteNetlist(file, ref.serverRef, pull, {signal, onProgress:update});
+      const {kind, prepared:result} = await readRemoteResult(file, ref.serverRef, pull, {signal, onProgress});
+      if (netlist ? kind !== "netlist" : kind !== ref.kind || !["aig","level"].includes(kind)) unavailable();
       if (result.identity.fingerprint !== ref.identity.fingerprint || result.identity.size !== ref.identity.size) unavailable();
       restored.push(result);
+    } catch (error) {
+      if (netlist || signal?.aborted || error.name === "AbortError") throw error;
+      restored.push({error});
     } finally {
       if (file?.source?.id) {
         // The service also expires an abandoned recovery. Never hide a read error.
@@ -71,5 +86,5 @@ export async function restoreServerSources(session, {signal, update}, w = global
     }
   }
   signal?.throwIfAborted();
-  return { ...session, sourceFiles:restored };
+  return restored;
 }

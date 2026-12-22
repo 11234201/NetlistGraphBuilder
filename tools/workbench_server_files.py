@@ -3,7 +3,6 @@ import os
 import stat
 import sys
 import tempfile
-import base64
 import threading
 from collections import namedtuple
 from contextlib import contextmanager
@@ -137,10 +136,6 @@ class WorkbenchInputSource:
             owner, self.owner = self.owner, None
             owner.__exit__(None,None,None)
 
-    def read_chunk(self, offset):
-        content = self.read_bytes(offset)
-        return {"offset":offset,"data":base64.b64encode(content).decode("ascii"),"eof":offset+len(content) == self.size}
-
     def verify_unchanged(self):
         # The descriptor may already be closed. Recheck the selected name,
         # including redirected parent directories, without reopening for data.
@@ -230,23 +225,6 @@ class WorkbenchFiles:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise CommandError("FILE_LIMIT", "Expected a regular file")
             yield (stream, actual) if include_path else stream
-
-    def read(self, path, browser):
-        with self.regular(path, browser) as stream:
-            before = os.fstat(stream.fileno())
-            if before.st_size > 16 * 1024 * 1024:
-                raise CommandError("FILE_LIMIT", "Expected a regular file under 16 MiB")
-            content = bytearray()
-            while len(content) <= before.st_size:
-                chunk = stream.read(min(65536,before.st_size + 1 - len(content)))
-                if not chunk:
-                    break
-                content.extend(chunk)
-            after = os.fstat(stream.fileno())
-            if (len(content), after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
-                    before.st_size, before.st_size, before.st_mtime_ns, before.st_ctime_ns):
-                raise CommandError("FILE_CHANGED", "File changed while reading")
-        return {"name": os.path.basename(path), "text": content.decode("utf-8", "replace")}
 
     def open_source(self, path, browser, limits):
         owner = self.regular(path,browser,include_path=True)

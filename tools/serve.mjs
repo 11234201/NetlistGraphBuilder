@@ -15,7 +15,6 @@ import { createProviderProxy, readProviderToken } from "./provider_proxy.mjs";
 import {
   STARTUP_ENDPOINT,
   createReadyRecord,
-  createStartupManifest,
   getLauncherHelp,
   parseLauncherArgs
 } from "./launcher-options.mjs";
@@ -48,7 +47,7 @@ try {
     console.log(getLauncherHelp());
     process.exit(0);
   }
-  if (process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1" && Object.values(options.inputs).some(Boolean)) {
+  if (Object.values(options.inputs).some(Boolean)) {
     try {
       startupIr = await createStartupIr(options, path => log.contains(path) ||
         Boolean(options.stateFile && path === resolve(options.stateFile)));
@@ -57,7 +56,7 @@ try {
       log.error("startup.failed", error, {operation:"startup.parse", code:error.code || "INPUT_PARSE_FAILED"});
       process.exit(2);
     }
-  } else startupManifest = await createStartupManifest(options);
+  } else startupManifest = {version:1, inputs:{}, target:{...options.target}};
   if (options.providerUrl) providerToken = readProviderToken({tokenFd:options.providerTokenFd});
 } catch (error) {
   log.error("startup.failed", error, error.code === "INVALID_BIND_HOST"

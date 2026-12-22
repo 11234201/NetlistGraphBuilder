@@ -22,7 +22,7 @@ export async function remoteHost(options, log, onStop, startupIr) {
   try {
     guard = privatePathGuard(state, dir, log);
     broker = createBroker({files: await createWorkbenchFiles(options.browseRoots || [], guard), log,
-      libertyIr: process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1", startupIr});
+      startupIr});
     control = await createControlServer(dir, (req, res) => void route(req, res, true));
     control.on("tlsClientError", error => log.error("workbench.access_denied", error,
       {operation:"control.connect", code:"ACCESS_DENIED"}));

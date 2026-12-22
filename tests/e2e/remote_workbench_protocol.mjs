@@ -12,15 +12,16 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { access, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
+import { createFileIrReader } from "../../src/foundation/file_ir_frames.js";
 
 const run = promisify(execFile);
 const project = fileURLToPath(new URL("../..",import.meta.url));
 const binary = resolve(process.argv[2] || join(project,"build/native/ngb"));
 const python = process.argv[3] || "/usr/bin/python3";
-const cap = 128 * 1024;
+const cap = 512 * 1024;
 
-// The kernel accepts the first 128 KiB of a large export, then rejects its next
-// write with EFBIG. Both launchers use their production file-writing code.
+// This process-wide limit must fit the protocol failure logs too. The 1 MiB
+// SVG export still fails halfway with EFBIG in the production write path.
 const limitedExec = [
   "import os, resource, signal, sys",
   "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)",
@@ -81,7 +82,11 @@ async function start(adapter, dir, roots, defaultState=false, cwd=dir) {
     const token=new URLSearchParams(new URL(ready.pairUrl).hash.slice(1)).get("ngb");
     const admin=(op,fields={})=>post({socketPath:state.control,path:"/"},{version:1,op,...fields});
     const page=(identity,op,fields={})=>post({hostname:"127.0.0.1",port:ready.port,path:"/__ngb/workbench"},{version:1,op,...identity,...fields});
-    const register=()=>page({},"join",{token});
+    const register=async (capabilities={fileIr:1})=>{
+      const identity=await page({},"join",{token,...capabilities});
+      assert.equal(identity.fileInput,capabilities.fileIr===1 ? "ir-v1" : undefined);
+      return identity;
+    };
     const browserResponse=payload=>post({hostname:"127.0.0.1",port:ready.port,path:"/__ngb/workbench"},payload,true);
     async function stop() {
       if(child.exitCode!==null || child.signalCode!==null)return;
@@ -102,6 +107,30 @@ async function start(adapter, dir, roots, defaultState=false, cwd=dir) {
     return {admin,page,register,browserResponse,stop,stateFile,status,cleanup,shell,stream,cli,
       assertRedacted:text=>assert.ok(!text.includes(token),"Pairing credential leaked")};
   }catch(e){child.kill();await done;throw e;}
+}
+
+async function inputFrame(s,page,id,inputId,index=0,op="input-ir") {
+  for(let attempt=0;attempt<30;attempt++) {
+    const reply=await s.page(page,op,{id,inputId,index});
+    if(!reply.pending) return reply;
+    assert.ok(["read","parse"].includes(reply.progress?.phase));
+  }
+  throw new Error("IR response timeout: "+id);
+}
+
+async function readInput(s,page,id,source,op="input-ir") {
+  const read=createFileIrReader(source);
+  for(let index=0;;index++) {
+    const {frame,error}=await inputFrame(s,page,id,source.id,index,op);
+    assert.ok(frame,error?.code);
+    assert.equal(frame.index,index);
+    const result=read(frame);
+    if(!index) {
+      const retry=await inputFrame(s,page,id,source.id,index,op);
+      assert.deepEqual(retry.frame,frame,"same-frame retry must be idempotent");
+    }
+    if(frame.done) return {model:result,frames:index+1};
+  }
 }
 
 async function check(adapter,s,dir,roots,t){
@@ -389,7 +418,7 @@ async function check(adapter,s,dir,roots,t){
     assert.equal((await wait()).status,"waiting");
     assert.equal((await wait()).page,reserved.id);
     const params=new URLSearchParams(reserved.href.split("#")[1]);
-    const page=await s.page({},"join",{token:params.get("ngb"),page:reserved.id,resume:params.get("resume")});
+    const page=await s.page({},"join",{token:params.get("ngb"),fileIr:1,page:reserved.id,resume:params.get("resume")});
     const ready=await wait();
     assert.equal(ready.status,"committed");
     assert.equal(ready.page,reserved.id);
@@ -586,60 +615,143 @@ async function check(adapter,s,dir,roots,t){
     assert.ok(!JSON.stringify(foreign).includes("probe-private-marker"));
     await s.page(other,"leave");
   });
-  await t.test(adapter+" Liberty input chunks stay bounded, pinned and owned by the executing job",async scope=>{
+  await t.test(adapter+" outdated pages cannot request file data or trigger server reads",async scope=>{
+    const path=join(roots[0],"probe.v");
+    await utimes(path,0,1);
+    for(const capabilities of [{},{libertyIr:1,netlistIr:1,attachmentIr:1},{fileIr:true}]) {
+      const page=await s.register(capabilities);
+      scope.after(()=>s.page(page,"leave"));
+      const failure=await s.admin("command",{page:page.page,argv:["files","import",path]});
+      assert.equal(failure.error?.code,"UNAVAILABLE");
+      assert.ok(!(await s.page(page,"poll")).job);
+      assert.equal((await s.page(page,"import",{argv:["design","open",path]})).error?.code,"UNAVAILABLE");
+      for (const op of ["inputs","input-ir","picker-files","restore-open","restore-ir","restore-close"]) {
+        const denied=await s.page(page,op,{id:"no-grant"});
+        assert.equal(denied.error?.code,"UNAVAILABLE");
+      }
+    }
+    assert.equal((await stat(path)).atimeMs,0);
+  });
+  await t.test(adapter+" renewed page can restore the original IR kinds without sharing file grants",async scope=>{
+    const page=await s.register(), peer=await s.register();
+    scope.after(async()=>{ await s.page(page,"leave"); await s.page(peer,"leave"); });
+    const sources=[
+      ["netlist","chip.v","module top; endmodule"],
+      ["aig","cut.blif",".model cut\n.inputs a b\n.outputs y\n.names a b y\n11 1\n.end\n"],
+      ["level","cut.level","ci,newCiLv\na,2\n"],
+      ["auto","auto.csv","ci,newCiLv\nb,3\n"]
+    ];
+    const paths=await Promise.all(sources.map(async ([,name,text])=>{
+      const path=join(roots[0],adapter+"-"+name);
+      await writeFile(path,text);
+      return path;
+    }));
+    const id="mixed-restore";
+    const receipt=await s.admin("command",{id,page:page.page,argv:["files","import",...paths]});
+    assert.equal(receipt.status,"queued");
+    assert.deepEqual((await s.page(page,"poll")).job.args,[]);
+    const {files}=await s.page(page,"inputs",{id});
+    assert.deepEqual(files.map(f=>f.source.kind),sources.map(([kind])=>kind));
+    assert.ok(!JSON.stringify(files).includes(dir));
+    await s.page(page,"grant",{id});
+    const fingerprints=[];
+    for(const {source} of files) {
+      const {serverRef}=source;
+      assert.ok(serverRef && serverRef!==source.id);
+      for (const owner of [page,peer])
+        assert.equal((await s.page(owner,"restore-open",{serverRef})).error?.code,"ACCESS_DENIED");
+      const {model}=await readInput(s,page,id,source);
+      if (source.kind==="auto") assert.equal(model.kind,"level");
+      const identity=(source.kind==="auto" ? model.model : model).identity;
+      assert.ok(identity.fingerprint);
+      fingerprints.push(identity.fingerprint);
+    }
+    await s.page(page,"ack",{id,result:{}});
+    const renewed=await s.register({fileIr:1,page:page.page,resume:page.resume,reload:true});
+    scope.after(()=>s.page(renewed,"leave"));
+    assert.equal(renewed.page,page.page);
+    assert.ok(renewed.connection!==page.connection);
+    for (const [index,{source}] of files.entries()) {
+      const {serverRef}=source;
+      const open=identity=>s.page(identity,"restore-open",{serverRef});
+      assert.equal((await open(page)).error?.code,"PAGE_UNAVAILABLE");
+      const restored=(await open(renewed)).file.source;
+      assert.notEqual(restored.id,source.id);
+      assert.deepEqual(restored,{...source,id:restored.id});
+      const ticket={id:serverRef,inputId:restored.id};
+      assert.equal((await s.page(peer,"restore-ir",{...ticket,index:0})).error?.code,"ACCESS_DENIED");
+      const {model}=await readInput(s,renewed,serverRef,restored,"restore-ir");
+      assert.equal((source.kind==="auto" ? model.model : model).identity.fingerprint,fingerprints[index]);
+      assert.deepEqual(await s.page(renewed,"restore-close",ticket),{});
+      assert.equal((await s.page(renewed,"restore-ir",{...ticket,index:0})).error?.code,"ACCESS_DENIED");
+    }
+    await writeFile(paths[0],"module changed; endmodule");
+    const changed=await s.page(renewed,"restore-open",{serverRef:files[0].source.serverRef});
+    assert.equal(changed.error?.code,"FILE_CHANGED");
+  });
+  await t.test(adapter+" IR inputs stay bounded, pinned and owned by the executing job",async scope=>{
     const policy=JSON.parse(await readFile(join(project,"src/contracts/workbench_commands.json"),"utf8")).inputTransfer;
     const page=await s.register(), foreign=await s.register();
     scope.after(async()=>{ await s.page(page,"leave"); await s.page(foreign,"leave"); });
     await s.page(page,"poll",{context:{mode:"Single",documentId:"streamed-library",documentVersion:1}});
-    const path=join(roots[0],adapter+"-stream.lib"), size=2**32+17;
-    const input=await open(path,"w");
-    try { await input.truncate(size); await input.write(Buffer.from("library(test) {"),0,15,0); }
-    finally { await input.close(); }
+    const path=join(roots[0],adapter+"-stream.lib");
     async function prepare(id,argv=["liberty","load",path]) {
       assert.equal((await s.admin("command",{id,page:page.page,argv,cwd:roots[0]})).status,"queued");
-      assert.equal((await s.page(page,"poll")).job.id,id);
+      const {job}=await s.page(page,"poll");
+      assert.equal(job.id,id);
+      assert.deepEqual(job.args,[]);
+      assert.ok(!Object.hasOwn(job.opts,"text"));
       const {files}=await s.page(page,"inputs",{id});
       assert.equal(files.length,1);
-      assert.equal(files[0].text,undefined);
-      assert.equal(files[0].source.chunkBytes,policy.chunkBytes);
-      assert.equal(typeof files[0].source.id,"string");
-      return files[0].source;
+      assert.deepEqual(Object.keys(files[0]).sort(),["name","source"]);
+      const {source}=files[0];
+      assert.deepEqual(Object.keys(source).sort(),["compressed","id","kind","size","version"]);
+      assert.equal(source.kind,"liberty");
+      assert.equal(source.version,1);
+      assert.equal(typeof source.id,"string");
+      return source;
     }
+    // Exercise 64-bit metadata without parsing a 4 GiB sparse test file.
+    const input=await open(path,"w"), size=2**32+17;
+    try { await input.truncate(size); } finally { await input.close(); }
+    assert.equal((await prepare("stream-wide")).size,size);
+    assert.equal((await s.admin("command",{argv:["job","cancel","stream-wide"]})).status,"cancelled");
+    const cells=Array.from({length:500},(_,i)=>"cell(C"+i+"){pin(X){direction:input;}}");
+    await writeFile(path,"/* probe-private-marker */ library(test){"+cells.join("")+"}");
     const id="stream-pinned", source=await prepare(id);
-    assert.equal(source.size,size);
-    const chunk=(offset,identity=page,inputId=source.id,jobId=id)=>s.page(identity,"input-chunk",{id:jobId,inputId,offset});
-    assert.equal((await chunk(0)).error.code,"INVALID_STATE");
+    assert.equal(source.size,(await stat(path)).size);
+    const pull=(index,identity=page,inputId=source.id,jobId=id)=>inputFrame(s,identity,jobId,inputId,index);
+    assert.equal((await pull(0)).error.code,"INVALID_STATE");
     await s.page(page,"grant",{id});
-    assert.equal((await chunk(0,foreign)).error.code,"ACCESS_DENIED");
-    assert.equal((await chunk(0,page,"unknown-token")).error.code,"ACCESS_DENIED");
-    for (const offset of [-1,0.5,"0",size+1,null])
-      assert.equal((await chunk(offset)).error.code,"INVALID_ARGUMENT");
-    const first=await chunk(0);
-    assert.equal(first.offset,0); assert.equal(first.eof,false);
-    assert.equal(Buffer.from(first.data,"base64").length,policy.chunkBytes);
-    assert.equal(Buffer.from(first.data,"base64").subarray(0,15).toString(),"library(test) {");
-    assert.deepEqual(await chunk(0),first,"offset retries must return the same bytes");
-    const tail=await chunk(2**32);
-    assert.equal(tail.offset,2**32); assert.equal(tail.eof,true);
-    assert.equal(Buffer.from(tail.data,"base64").length,17);
-    assert.deepEqual(await chunk(size),{offset:size,data:"",eof:true});
+    const legacy=await s.page(page,"input-chunk",{id,inputId:source.id,offset:0});
+    assert.equal(legacy.error?.code,"INVALID_STATE");
+    assert.ok(!legacy.data && !legacy.frame);
+    assert.equal((await pull(0,foreign)).error.code,"ACCESS_DENIED");
+    assert.equal((await pull(0,page,"unknown-token")).error.code,"ACCESS_DENIED");
+    for (const index of [-1,0.5,"0",1,null])
+      assert.equal((await pull(index)).error.code,"INVALID_ARGUMENT");
+    const {model,frames}=await readInput(s,page,id,source);
+    assert.ok(frames>1);
+    assert.equal(Object.keys(model.cells).length,cells.length);
+    assert.ok(model.cells.C499 && !JSON.stringify(model).includes("probe-private-marker"));
+    assert.equal((await pull(frames)).error.code,"INVALID_ARGUMENT");
     await s.page(page,"ack",{id,result:{loaded:true}});
-    assert.equal((await chunk(0)).error.code,"INVALID_STATE");
+    assert.equal((await pull(0)).error.code,"INVALID_STATE");
     const second=await prepare("stream-other");
     await s.page(page,"grant",{id:"stream-other"});
-    assert.equal((await chunk(0,page,source.id,"stream-other")).error.code,"ACCESS_DENIED");
+    assert.equal((await pull(0,page,source.id,"stream-other")).error.code,"ACCESS_DENIED");
     assert.notEqual(second.id,source.id);
     await s.page(page,"ack",{id:"stream-other",error:{code:"CANCELLED",message:"Cancelled"}});
-    assert.equal((await chunk(0,page,second.id,"stream-other")).error.code,"INVALID_STATE");
+    assert.equal((await pull(0,page,second.id,"stream-other")).error.code,"INVALID_STATE");
 
-    const compressed=gzipSync("library(small) { cell(A) {} }");
+    const compressed=gzipSync("library(small) { cell(A){pin(X){direction:input;}} }");
     const gzipPath=join(roots[0],adapter+"-small.LIB.GZ");
     await writeFile(gzipPath,compressed);
     const zipped=await prepare("stream-gzip",["files","import",gzipPath]);
+    assert.equal(zipped.compressed,true);
+    assert.equal(zipped.size,compressed.length);
     await s.page(page,"grant",{id:"stream-gzip"});
-    const bytes=await chunk(0,page,zipped.id,"stream-gzip");
-    assert.deepEqual(Buffer.from(bytes.data,"base64"),compressed);
-    assert.equal(bytes.eof,true);
+    assert.ok((await readInput(s,page,"stream-gzip",zipped)).model.cells.A);
     await s.page(page,"ack",{id:"stream-gzip",result:{loaded:true}});
 
     const pickerId="stream-picker";
@@ -649,16 +761,26 @@ async function check(adapter,s,dir,roots,t){
     const choose=()=>s.page(page,"picker-files",{id:pickerId,argv:["files","import",gzipPath]});
     const previous=(await choose()).files[0].source;
     const replacement=(await choose()).files[0].source;
-    assert.equal((await chunk(0,page,previous.id,pickerId)).error.code,"ACCESS_DENIED");
-    assert.deepEqual(Buffer.from((await chunk(0,page,replacement.id,pickerId)).data,"base64"),compressed);
+    assert.equal((await pull(0,page,previous.id,pickerId)).error.code,"ACCESS_DENIED");
+    assert.ok((await readInput(s,page,pickerId,replacement)).model.cells.A);
     await s.page(page,"ack",{id:pickerId,result:{loaded:true}});
+
+    const badId="parse-liberty-failure", badPath=join(roots[0],adapter+"-bad.lib");
+    await writeFile(badPath,'library(t){cell(C){pin(Y){direction:output\nfunction:"A";}}}');
+    const bad=await prepare(badId,["liberty","load",badPath]);
+    await s.page(page,"grant",{id:badId});
+    const rejected=await pull(0,page,bad.id,badId);
+    assert.equal(rejected.error?.code,"liberty.syntax-error");
+    assert.ok(rejected.error.inputDiagnostic?.stack && !rejected.frame);
+    assert.equal((await pull(0,page,bad.id,badId)).error?.code,"ACCESS_DENIED");
+    await s.page(page,"ack",{id:badId,error:{code:rejected.error.code,message:"Parser failed"}});
 
     const changedId="stream-changed", changed=await prepare(changedId);
     await s.page(page,"grant",{id:changedId});
     const modifying=await open(path,"r+");
     try { await modifying.write(Buffer.from("!"),0,1,1); } finally { await modifying.close(); }
-    assert.equal((await chunk(0,page,changed.id,changedId)).error.code,"FILE_CHANGED");
-    assert.equal((await chunk(0,page,changed.id,changedId)).error.code,"ACCESS_DENIED");
+    assert.equal((await pull(0,page,changed.id,changedId)).error.code,"FILE_CHANGED");
+    assert.equal((await pull(0,page,changed.id,changedId)).error.code,"ACCESS_DENIED");
     assert.equal((await s.admin("status",{id:changedId})).status,"executing");
     assert.equal((await s.page(page,"ack",{id:changedId,error:{code:"FILE_CHANGED",message:"Input changed"}})).status,"failed");
     const logs=protocolLogs(dir, adapter);
@@ -666,7 +788,7 @@ async function check(adapter,s,dir,roots,t){
       .map(name=>readFile(join(logs,name),"utf8")))).flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)))
       .filter(row=>row.details?.requestId===changedId && row.details?.code==="FILE_CHANGED");
     assert.equal(records.length,1,"one owning diagnostic for a changed streamed source");
-    assert.equal(records[0].details.operation,"input-chunk");
+    assert.equal(records[0].details.operation,"input-ir");
     assert.equal(records[0].details.page,page.page);
     assert.equal(records[0].details.documentId,"streamed-library");
     assert.equal(records[0].details.code,"FILE_CHANGED");
@@ -676,11 +798,15 @@ async function check(adapter,s,dir,roots,t){
     await s.admin("command",{id:mixedId,page:page.page,argv:["files","import",gzipPath,join(roots[0],"probe.v")]});
     assert.equal((await s.page(page,"poll")).job.id,mixedId);
     const mixed=(await s.page(page,"inputs",{id:mixedId})).files;
-    assert.equal(mixed[1].text,"// probe-private-marker");
+    assert.equal(mixed[1].source.kind,"netlist");
+    assert.ok(!JSON.stringify(mixed).includes("probe-private-marker"));
     await s.page(page,"grant",{id:mixedId});
     await writeFile(gzipPath,gzipSync("library(changed) {}"));
-    assert.equal((await chunk(0,page,mixed[0].source.id,mixedId)).error.code,"FILE_CHANGED");
+    assert.equal((await pull(0,page,mixed[0].source.id,mixedId)).error.code,"FILE_CHANGED");
     assert.equal((await s.admin("status",{id:mixedId})).status,"executing");
+    const sibling=await readInput(s,page,mixedId,mixed[1].source);
+    assert.equal(sibling.model.parsed.modules[0].name,"probe");
+    assert.ok(!JSON.stringify(sibling.model).includes("probe-private-marker"));
     const partial={partial:true,files:[{name:mixed[0].name,status:"failed"},{name:mixed[1].name,status:"committed"}]};
     const mixedReceipt=await s.page(page,"ack",{id:mixedId,result:partial});
     assert.equal(mixedReceipt.status,"partial");
@@ -689,12 +815,15 @@ async function check(adapter,s,dir,roots,t){
     const departed=await prepare("stream-departed");
     await s.page(page,"grant",{id:"stream-departed"});
     await s.page(page,"leave");
-    assert.equal((await chunk(0,page,departed.id,"stream-departed")).error.code,"PAGE_UNAVAILABLE");
+    assert.equal((await pull(0,page,departed.id,"stream-departed")).error.code,"PAGE_UNAVAILABLE");
     const tooLarge=await open(path,"r+");
     try { await tooLarge.truncate(policy.maxBytes+1); } finally { await tooLarge.close(); }
     const excess=await s.admin("command",{id:"stream-too-large",page:foreign.page,argv:["liberty","load",path]});
     assert.equal(excess.error.code,"FILE_LIMIT");
-    const plain=await s.admin("command",{id:"stream-ordinary-limit",page:foreign.page,argv:["design","open",path]});
+    const ordinary=join(roots[0],adapter+"-oversize.sv");
+    const large=await open(ordinary,"w");
+    try { await large.truncate(16*1024*1024+1); } finally { await large.close(); }
+    const plain=await s.admin("command",{id:"stream-ordinary-limit",page:foreign.page,argv:["design","open",ordinary]});
     assert.equal(plain.error.code,"FILE_LIMIT","ordinary files must keep their small-text limit");
   });
   await t.test(adapter+" R13 kernel-injected partial SVG write preserves the previous output and removes temporary file",async()=>{
@@ -752,7 +881,7 @@ test("Linux workbench launcher protocol",{timeout:120000},async t=>{
     }
     if (adapters.includes("python")) await t.test("Python picker cancellation suppresses file and transport errors",
       () => run(python,[join(project,"tests/e2e/workbench_picker_disconnect.py")]));
-    await writeFile(join(roots[0],"probe.v"),"// probe-private-marker");
+    await writeFile(join(roots[0],"probe.v"),"// probe-private-marker\nmodule probe; endmodule");
     await writeFile(join(roots[0],"unreadable.v"),"unreadable-private-marker",{mode:0});
     await mkdir(join(roots[1],"child"));
     await writeFile(join(roots[1],"child","prefix-hidden.v"),"");
@@ -795,8 +924,14 @@ test("Linux workbench launcher protocol",{timeout:120000},async t=>{
           await session.page(page,"import",{id,argv:["design","open","relative.v"]});
           const delivery=await session.page(page,"poll",{waitMs:3000});
           assert.equal(delivery.job?.id,id);
-          assert.equal((await session.page(page,"inputs",{id})).files[0].text,"module relative; endmodule");
-          await session.admin("command",{argv:["job","cancel",id]});
+          const [file]=(await session.page(page,"inputs",{id})).files;
+          assert.equal(file.name,"relative.v");
+          assert.equal(file.source.kind,"netlist");
+          assert.ok(!Object.hasOwn(file,"text"));
+          await session.page(page,"grant",{id});
+          const {model}=await readInput(session,page,id,file.source);
+          assert.equal(model.parsed.modules[0].name,"relative");
+          await session.page(page,"ack",{id,result:{}});
           await session.stop();
         } finally { await session.cleanup(); await chmod(denied,0o700); }
       });

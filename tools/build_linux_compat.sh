@@ -4,9 +4,11 @@ set -euo pipefail
 Usage() {
     cat <<'EOF'
 Usage: bash tools/build_linux_compat.sh [--build-dir DIR] [--jobs N]
-       [--toolchain FILE] [--max-glibc VERSION] [--abi-only BINARY]
+       [--toolchain FILE | --zig FILE] [--max-glibc VERSION] [--abi-only BINARY]
 
 Run inside the target build environment, such as a manylinux2014 container.
+Set NGB_QUICKJS_DIR and NGB_ZLIB_DIR to the pinned source checkouts.
+On newer x86-64 Linux hosts, --zig FILE selects Zig's glibc 2.17 toolchain.
 The default glibc ceiling is 2.17. --abi-only checks an existing binary.
 EOF
 }
@@ -29,16 +31,18 @@ buildDir="$projectDir/dc_runs/linux_compat/build"
 maxGlibc=2.17
 jobs=2
 toolchain=
+zig=
 binary=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h) Usage; exit 0 ;;
-        --build-dir|--jobs|--toolchain|--max-glibc|--abi-only)
+        --build-dir|--jobs|--toolchain|--zig|--max-glibc|--abi-only)
             [[ $# -ge 2 && -n $2 && $2 != --* ]] || InvalidArgument 'Missing option value'
             case "$1" in
                 --build-dir) buildDir=$2 ;;
                 --jobs) jobs=$2 ;;
                 --toolchain) toolchain=$2 ;;
+                --zig) zig=$2 ;;
                 --max-glibc) maxGlibc=$2 ;;
                 --abi-only) binary=$2 ;;
             esac
@@ -51,6 +55,13 @@ done
 if [[ -n $toolchain ]]; then
     [[ -f $toolchain && -z $binary ]] || InvalidArgument 'Expected an existing toolchain file in build mode'
     toolchain=$(cd -- "$(dirname -- "$toolchain")" && printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$toolchain")")
+fi
+if [[ -n $zig ]]; then
+    [[ -z $toolchain && -z $binary && $(uname -m) == x86_64 ]] ||
+        InvalidArgument 'Use --zig alone in x86-64 build mode'
+    zig=$(command -v -- "$zig") || InvalidArgument 'Zig compiler not found'
+    [[ -f $zig && -x $zig && $zig != *';'* ]] || InvalidArgument 'Expected a Zig executable'
+    zig=$(cd -- "$(dirname -- "$zig")" && printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$zig")")
 fi
 
 stage=prepare
@@ -71,6 +82,11 @@ if [[ -z $binary ]]; then
     cmakeOptions=(-DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON -DNGB_STATIC_LIBSTDCPP=ON "-DNGB_TCLSH=$tclsh")
     if [[ -n $toolchain ]]; then
         cmakeOptions+=("-DCMAKE_TOOLCHAIN_FILE=$toolchain")
+    elif [[ -n $zig ]]; then
+        export ZIG_GLOBAL_CACHE_DIR="$buildDir/zig-cache" ZIG_LOCAL_CACHE_DIR="$buildDir/zig-local"
+        cmakeOptions+=("-DCMAKE_C_COMPILER=$zig;cc;-target;x86_64-linux-gnu.2.17"
+                      "-DCMAKE_CXX_COMPILER=$zig;c++;-target;x86_64-linux-gnu.2.17"
+                      "-DCMAKE_USER_MAKE_RULES_OVERRIDE=$projectDir/native/cmake/zig_compat.cmake")
     fi
     cmake -S "$projectDir" -B "$buildDir" "${cmakeOptions[@]}"
     stage=build
@@ -124,8 +140,10 @@ if ! LC_ALL=C awk -v maximum="$maxGlibc" '
         next
     }
     FILENAME == ARGV[2] {
-        if ($2 == "(NEEDED)" && $NF ~ /^\[lib(stdc\+\+|gcc_s)\.so([.]|\])/) {
+        if ($2 == "(NEEDED)" && $NF ~ /^\[lib(stdc\+\+|c\+\+|c\+\+abi|gcc_s)\.so([.]|\])/) {
             report("linux-compat.dynamic-cxx-runtime", "DT_NEEDED", $NF)
+        } else if ($2 == "(NEEDED)" && $NF !~ /^\[(lib(c|m|pthread|dl|rt)|ld-linux[-a-zA-Z0-9_]*)\.so([.]|\])/) {
+            report("linux-compat.unexpected-runtime", "DT_NEEDED", $NF)
         }
         next
     }
@@ -167,6 +185,8 @@ if [[ $runTests == 1 ]]; then
         unset LD_LIBRARY_PATH LD_PRELOAD
         ./ngb --help > help.log
         ./ngb --licenses > licenses.log
+        licenses=$(<licenses.log)
+        [[ $licenses == *QUICKJS-NG-LICENSE.txt* && $licenses == *ZLIB-LICENSE.txt* ]]
         "$python" "$projectDir/tests/e2e/native_launcher_e2e.py" ./ngb "$projectDir"
         "$tclsh" "$projectDir/tests/e2e/native_launcher_tcl.test.tcl" "$runtimeDir/ngb" "$projectDir/tools/eda/ngb.tcl"
     ) 2>&1 | tee "$buildDir/standalone.log"

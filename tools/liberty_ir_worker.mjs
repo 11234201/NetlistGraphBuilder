@@ -56,5 +56,7 @@ try {
     }
   }
 } catch (error) {
-  parentPort.postMessage({ error: serializeWorkerError(error) });
+  const diagnostic = serializeWorkerError(error);
+  diagnostic.code ||= "INPUT_PARSE_FAILED";
+  parentPort.postMessage({ error: diagnostic });
 }

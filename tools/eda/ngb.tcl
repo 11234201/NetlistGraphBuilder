@@ -520,14 +520,22 @@ proc ::ngb::Unsubscribe {stateFile topic} {
     if {![dict size [dict get $selectionStreams $stateFile callbacks]]} {CloseEvents $stateFile}
 }
 
-proc ::ngb::Subscribe {stateFile topic callback} {
+proc ::ngb::PairCredentials {stateFile portName tokenName} {
     variable sessions
+    upvar 1 $portName port $tokenName token
+    # A launch ticket can precede the workbench credential. Never send it to
+    # command or event endpoints, which require the separate ngb token.
+    return [expr {[dict exists $sessions $stateFile pairUrl] &&
+        [regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#(?:startupIr=[a-zA-Z0-9_-]{16,128}&)?ngb=([a-zA-Z0-9_-]+)(?:&|$)} \
+            [dict get $sessions $stateFile pairUrl] -> port token] && $port >= 1 && $port <= 65535}]
+}
+
+proc ::ngb::Subscribe {stateFile topic callback} {
     variable selectionStreams
     variable selectionErrors
     set stateFile [file normalize $stateFile]
     if {![llength $callback]} {return -code error -errorcode {NGB INVALID_ARGUMENT} "Selection callback required"}
-    if {![dict exists $sessions $stateFile pairUrl] ||
-        ![regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#ngb=([a-zA-Z0-9-]+)(?:&|$)} [dict get $sessions $stateFile pairUrl] -> port token]} {
+    if {![PairCredentials $stateFile port token]} {
         return -code error -errorcode {NGB EVENT_SESSION_REQUIRED} "OnSelection requires a session managed by StartGui"
     }
     if {[dict exists $selectionStreams $stateFile]} {
@@ -702,12 +710,10 @@ proc ::ngb::DecodeReply {bytes {expected {}}} {
 }
 
 proc ::ngb::FastRequest {stateFile json {timeoutMs 5000} {expected {}}} {
-    variable sessions
     variable serial
     variable pending
     variable replies
-    if {![regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#ngb=([a-zA-Z0-9-]+)(?:&|$)} \
-        [dict get $sessions $stateFile pairUrl] -> port token] || $port < 1 || $port > 65535} {
+    if {![PairCredentials $stateFile port token]} {
         FastError UNSAFE_ARGUMENT "Expected a managed loopback session"
     }
     set body [encoding convertto utf-8 $json]

@@ -109,10 +109,7 @@ export async function createWorkbenchFiles(paths, protectedFile) {
         } finally { busy = false; }
       }
       return {name:basename(path), size, close, readBytes, verifyUnchanged,
-        fileIdentity: () => ({ canonical, stamp }), async readChunk(offset) {
-        const bytes = await readBytes(offset);
-        return {offset,data:bytes.toString("base64"),eof:offset+bytes.length === size};
-      }};
+        fileIdentity: () => ({ canonical, stamp })};
     } catch (error) { await file.close().catch(() => {}); throw error; }
   }
   async function list(path, filter, number, browser = true, prefix = false) {

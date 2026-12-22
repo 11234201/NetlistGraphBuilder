@@ -1,3 +1,5 @@
+import { parseTextInput } from "../../native/file_ir/parse_text.js";
+import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeNetlistSources, parseNetlistSource, readNetlistSources } from "../../src/domains/netlist/design_merge.js";
@@ -745,7 +747,7 @@ test("a failed import log sink cannot replace the original parse error or discar
 test("startup logger failures allow both manifest import and recovery from a non-Error rejection", async () => {
   const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
   const originalFetch = globalThis.fetch;
-  Object.defineProperty(globalThis, "location", { configurable: true, value: { search: "?startup=1" } });
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { search: "?startup=1", hash:"#startupIr=launch" } });
   try {
     for (const valid of [true, false]) {
       const state = createHarnessState();
@@ -756,10 +758,15 @@ test("startup logger failures allow both manifest import and recovery from a non
         logs.push({ level, phase, message, details });
         throw new Error("log unavailable");
       };
-      globalThis.fetch = async () => {
+      const name = "remote.v", text = "module remote(); endmodule";
+      const source = {kind:"netlist", id:"remote", version:1, size:text.length, compressed:false,serverRef:"ref-remote-source"};
+      const [frame] = encodeFileIrFrames(parseTextInput("netlist",text,name),source);
+      globalThis.fetch = async (_, options) => {
         if (!valid) throw null;
-        return { ok: true, json: () => ({ version: 1,
-          inputs: { netlist: { text: "module remote(); endmodule", name: "remote.v" } }, target: {} }) };
+        const {op} = JSON.parse(options.body);
+        return {ok:true, json:() => op === "startup-open" ?
+          {version:2,access:"startup",inputs:{netlist:{source,name}},target:{}} :
+          op === "startup-ir" ? {frame} : {}};
       };
       await controller.initializeApplication(null);
       assert.equal(state.currentSourceLabel, valid ? "remote.v" : "built-in sample");

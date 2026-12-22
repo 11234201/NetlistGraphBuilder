@@ -1,8 +1,4 @@
-import { basename, resolve } from "node:path";
-import { readFile } from "node:fs/promises";
-import { parseDesignSource } from "../src/app/designInput.js";
-import { parseCellConfig } from "../src/infer/cellConfig.js";
-import { parseTimingLog } from "../src/timing/timingParser.js";
+import { resolve } from "node:path";
 import { parseProviderEndpoint } from "./provider_proxy.mjs";
 import { httpOrigin } from "./workbench_http.mjs";
 
@@ -109,36 +105,6 @@ export function parseLauncherArgs(argv, options = {}) {
   return result;
 }
 
-export async function createStartupManifest(options, readText = (path) => readFile(path, "utf8")) {
-  const manifest = { version: 1, inputs: {}, target: { ...options.target } };
-  let design = null;
-  for (const kind of ["cellConfig", "netlist", "timing"]) {
-    const path = options.inputs[kind];
-    if (!path) continue;
-    let text;
-    try {
-      text = await readText(path);
-    } catch (error) {
-      throw new LauncherArgumentError(`Cannot read --${toKebab(kind)} file ${path}: ${error.message}`);
-    }
-    try {
-      if (kind === "cellConfig") parseCellConfig(text);
-      if (kind === "netlist") design = parseDesignSource(text);
-      if (kind === "timing") {
-        const timing = parseTimingLog(text);
-        if ((timing.recordCount || timing.scopeCount || timing.instanceCount || 0) === 0) {
-          throw new Error("no timing records recognized");
-        }
-      }
-    } catch (error) {
-      throw new LauncherArgumentError(`Invalid --${toKebab(kind)} file ${path}: ${error.message}`);
-    }
-    manifest.inputs[kind] = { name: basename(path), text };
-  }
-  validateTarget(manifest.target, design);
-  return manifest;
-}
-
 export function buildStartupUrl(port, manifest, host = defaultHost) {
   const url = new URL(httpOrigin(host, port));
   if (hasStartupRequest(manifest)) url.searchParams.set("startup", "1");
@@ -186,19 +152,6 @@ export function getLauncherHelp(command = "node tools/serve.mjs") {
     "  -h, --help             show this help";
 }
 
-function validateTarget(target, design) {
-  if (!design) return;
-  const module = target.module
-    ? design.modules.find((item) => item.name === target.module || item.displayName === target.module)
-    : design.modules[0];
-  if (target.module && !module) throw new LauncherArgumentError(`Module not found in netlist: ${target.module}`);
-  if (!target.focus || !module) return;
-  const focus = target.focus.replace(/^cell:/, "");
-  if (!module.cells.some((cell) => cell.instance === focus || cell.instanceDisplayName === focus)) {
-    throw new LauncherArgumentError(`Focus cell not found in module ${module.name}: ${target.focus}`);
-  }
-}
-
 function hasStartupRequest(manifest) {
   return Object.keys(manifest.inputs).length > 0 || Object.keys(manifest.target).length > 0;
 }
@@ -217,8 +170,4 @@ function parseDepth(value, label) {
     throw new LauncherArgumentError(`${label} must be an integer from 0 to 99`);
   }
   return depth;
-}
-
-function toKebab(value) {
-  return value.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`);
 }

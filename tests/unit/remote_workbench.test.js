@@ -116,7 +116,7 @@ test("deferred navigation expires once and still returns its receipt if logging 
   now += catalogue.navigation.intentTtlMs;
   const expired = await broker.handle(command,true);
   assert.equal(expired.status,"failed"); assert.equal(expired.error.code,"STALE_DOCUMENT");
-  const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+  const page = await broker.handle({version:1,op:"join",token:broker.pair,fileIr:1},false);
   assert.equal((await broker.handle({...page,version:1,op:"poll"},false)).job,undefined);
   assert.deepEqual(await broker.handle(command,true),expired);
   assert.equal(rows.length,1); assert.equal(rows[0][0],"warning");
@@ -130,7 +130,7 @@ test("expiration rejects an old pulse between sweeps and cannot steal a deferred
   t.mock.method(Date, "now", () => now);
   const broker = createBroker({files:{},log:{}});
   t.after(broker.close);
-  const join = () => broker.handle({version:1,op:"join",token:broker.pair},false);
+  const join = () => broker.handle({version:1,op:"join",token:broker.pair,fileIr:1},false);
   const old = await join();
   now += 45000;
   await broker.handle({version:1,op:"command",id:"next",argv:["--deferred","view","whole"]},true);
@@ -143,7 +143,7 @@ test("a failing diagnostic sink cannot make stale incremental work deliverable",
   const logs = [];
   const broker = createBroker({files:{},log:{error(...args) { logs.push(args); throw new Error("sink failed"); }}});
   t.after(broker.close);
-  const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+  const page = await broker.handle({version:1,op:"join",token:broker.pair,fileIr:1},false);
   const send = (op, documentVersion) => broker.handle({...page,version:1,op,context:{documentVersion}},false);
   await send("context-update",1);
   await broker.handle({version:1,op:"command",id:"stale",argv:["focus","add","u"]},true);
@@ -160,15 +160,15 @@ test("pending picker reads discard late success or failure when their page disco
     const logs = [];
     let enter, finish;
     const started = new Promise(resolve => { enter = resolve; });
-    const files = {roots:["/tmp"], defaultPath:"/tmp", read() {
+    const files = {roots:["/tmp"], defaultPath:"/tmp", openSource() {
       enter();
       return new Promise((resolve, reject) => {
-        finish = () => readFails ? reject(new Error("late read")) : resolve({name:"one.v", text:"fixture"});
+        finish = () => readFails ? reject(new Error("late read")) : resolve({name:"one.v", size:7,async close(){}});
       });
     }};
     const broker = createBroker({files,log:{error:(...args) => logs.push(args)}});
     t.after(broker.close);
-    const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+    const page = await broker.handle({version:1,op:"join",token:broker.pair,fileIr:1},false);
     const send = (op,fields={}) => broker.handle({version:1,...page,op,...fields},false);
     const {requestId:id} = await broker.handle({version:1,op:"command",argv:["files","submit"],page:page.page},true);
     await send("poll");
@@ -192,7 +192,7 @@ test("control calls require an expected PID and shutdown refuses new jobs", asyn
 test("launcher shutdown wakes both authenticated lanes, refuses new jobs and waits for page leave", async t => {
   const broker = createBroker({files:{roots:[]}, log:{}});
   t.after(broker.close);
-  const page = await broker.handle({version:1, op:"join", token:broker.pair}, false);
+  const page = await broker.handle({version:1, op:"join", token:broker.pair,fileIr:1}, false);
   const send = (op, fields = {}) => broker.handle({version:1, op, ...page, ...fields}, false);
   const pending = ["cancel", "work"].map(lane => send("poll", {lane, waitMs:5000}));
   let stopped = false;
@@ -224,7 +224,7 @@ test("an outstanding directory listing cannot issue file handles after its page 
   const listing = new Promise(resolve => { complete = resolve; });
   const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp", list:() => listing},log:{error(){}}});
   t.after(broker.close);
-  const join = fields => broker.handle({version:1,op:"join",token:broker.pair,...fields},false);
+  const join = fields => broker.handle({version:1,op:"join",token:broker.pair,fileIr:1,...fields},false);
   const first = await join();
   const send = (identity, op) => broker.handle({version:1,...identity,op,path:"/tmp"},false);
   const pending = send(first,"list");
@@ -243,7 +243,7 @@ test("R13 duplicate acknowledgements share the export failure and preserve a new
   const logs = [];
   const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp", output:() => output},log:{error:(...args) => logs.push(args)}});
   t.after(broker.close);
-  const page = await broker.handle({version:1,op:"join",token:broker.pair}, false);
+  const page = await broker.handle({version:1,op:"join",token:broker.pair,fileIr:1}, false);
   const send = (op,fields = {}) => broker.handle({version:1,op,...page,...fields}, false);
   const run = argv => broker.handle({version:1,op:"command",argv,page:page.page}, true);
   await send("poll", {context:{documentVersion:1}});
@@ -267,11 +267,11 @@ test("R13 duplicate acknowledgements share the export failure and preserve a new
 });
 test("R04 idle poll wakes on enqueue and large inputs stay bound to the receiving connection", async t => {
   const text = "private-source-text";
-  const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp",read:async () => ({name:"top.v",text})},log:{error(){}}});
+  const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp",openSource:async () => ({name:"top.v",size:text.length,async close(){}})},log:{error(){}}});
   t.after(broker.close);
   const run = (op, args, admin = false) => broker.handle({version:1,op,...args},admin);
-  const page = await run("join",{token:broker.pair});
-  const other = await run("join",{token:broker.pair});
+  const page = await run("join",{token:broker.pair,fileIr:1});
+  const other = await run("join",{token:broker.pair,fileIr:1});
   const polling = run("poll",{...page,waitMs:5000});
   await run("command",{id:"separate",argv:["open","top.v"],page:page.page},true);
   const {job} = await polling;
@@ -279,7 +279,10 @@ test("R04 idle poll wakes on enqueue and large inputs stay bound to the receivin
   assert.equal(job.hasInputs,true);
   assert.ok(!JSON.stringify(job).includes(text));
   await assert.rejects(run("inputs",{...other,id:job.id}),{code:"ACCESS_DENIED"});
-  assert.equal((await run("inputs",{...page,id:job.id})).files[0].text,text);
+  const [file] = (await run("inputs",{...page,id:job.id})).files;
+  assert.equal(file.source.kind,"netlist");
+  assert.equal(file.source.size,text.length);
+  assert.equal(Object.hasOwn(file,"text"), false);
   await run("command",{argv:["job","cancel",job.id]},true);
   await assert.rejects(run("inputs",{...page,id:job.id}),{code:"INVALID_STATE"});
 });
@@ -332,10 +335,10 @@ test("R03/R04 cancellation at file read, delivery and grant; scoped receipts and
   const broker = createBroker({
     files: {
       roots: ["/tmp"], defaultPath:"/tmp",
-      async read() {
+      async openSource() {
         reads++;
         await gate;
-        return {name: "a", text: "abc"};
+        return {name:"a",size:3,async close(){}};
       }
     },
     log: {error() {}}
@@ -343,7 +346,7 @@ test("R03/R04 cancellation at file read, delivery and grant; scoped receipts and
   t.after(broker.close);
   const admin = (op, fields = {}) => broker.handle({version: 1, op, ...fields}, true);
   const page = (op, p, fields = {}) => broker.handle({version: 1, op, ...p, ...fields}, false);
-  const p = await page("join", {}, {token: broker.pair});
+  const p = await page("join", {}, {token:broker.pair,fileIr:1});
   const command = (id, ...argv) => admin("command", {id, argv, page: p.page, cwd: "/tmp"});
   await assert.rejects(command("name","page","rename",p.page,"p2"), {code:"NAME_CONFLICT"});
   await command("reserve","page","new","--name","eco");
@@ -368,7 +371,7 @@ test("R03/R04 cancellation at file read, delivery and grant; scoped receipts and
   await page("ack", p, {id: "exec", result: ["top"]});
   assert.deepEqual((await command("exec", "module", "list")).result, ["top"]);
   await assert.rejects(command("exec", "module", "open", "different"), {code: "REQUEST_CONFLICT"});
-  const clone = await page("join", {}, {token: broker.pair, page: p.page, resume: p.resume, reload: false});
+  const clone = await page("join", {}, {token:broker.pair,fileIr:1, page: p.page, resume: p.resume, reload: false});
   assert.notEqual(clone.page, p.page);
   await assert.rejects(page("status", clone, {id: "exec"}), {code: "ACCESS_DENIED"});
   await command("unknown", "module", "list");
@@ -376,7 +379,7 @@ test("R03/R04 cancellation at file read, delivery and grant; scoped receipts and
   await page("grant", p, {id: "unknown"});
   await page("leave", p);
   assert.equal((await admin("status", {id: "unknown"})).status, "unknown");
-  const again = await page("join", {}, {token: broker.pair, page: p.page, resume: p.resume, reload: true});
+  const again = await page("join", {}, {token:broker.pair,fileIr:1, page: p.page, resume: p.resume, reload: true});
   assert.equal(again.page, p.page);
   assert.equal((await page("poll", again)).job, undefined);
   assert.equal((await page("poll", clone)).job, undefined);
@@ -484,19 +487,26 @@ test("R05 file import detects truncation and same-size regeneration between real
   const errors = [];
   const broker = createBroker({files, log: {error: (...fields) => errors.push(fields)}});
   t.after(broker.close);
-  const page = await broker.handle({version:1, op:"join", token:broker.pair}, false);
+  const page = await broker.handle({version:1, op:"join", token:broker.pair,fileIr:1}, false);
   for (const [id, replacement] of [["truncate", "x"], ["rewrite", "new-text"]]) {
     await writeFile(path, "original");
     await utimes(path, new Date(0), new Date(0));
     regenerate = () => writeFile(path, replacement);
     const receipt = await broker.handle({version:1, op:"command", id, argv:["design","open",path]}, true);
-    assert.equal(receipt.status, "failed");
-    assert.equal(receipt.error.code, "FILE_CHANGED");
+    assert.equal(receipt.status, "queued");
+    const send = (op, fields = {}) => broker.handle({version:1, ...page, op, id, ...fields}, false);
+    assert.equal((await send("poll")).job.id, id);
+    const inputId = (await send("inputs")).files[0].source.id;
+    assert.ok((await send("grant")).granted);
+    await assert.rejects(async () => {
+      while ((await send("input-ir", {inputId, index:0})).pending) { /* await the first frame */ }
+    }, {code:"FILE_CHANGED"});
+    await send("ack", {error:{code:"FILE_CHANGED", message:"File changed"}});
     assert.equal((await broker.handle({version:1, op:"poll", ...page}, false)).job, undefined);
     const scope = errors.filter(([, , details]) => details.requestId === id);
     assert.equal(scope.length, 1);
     assert.equal(scope[0][1].code, "FILE_CHANGED");
-    assert.deepEqual(scope[0][2], {requestId:id, page:page.page, operation:"design open",code:"FILE_CHANGED"});
+    assert.deepEqual(scope[0][2], {requestId:id, page:page.page, operation:"input-ir",fileName:"changing.v",code:"FILE_CHANGED"});
     assert.equal((await files.read(path, true)).text, replacement);
   }
   await writeFile(path, "");

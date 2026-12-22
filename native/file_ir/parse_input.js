@@ -22,7 +22,7 @@ function run({ id, name, version, kind, size, compressed, target }) {
   const library = kind === "liberty";
   check(version === 1 && typeof id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(id) &&
     typeof name === "string" && name.length && !/[/\\\0\r\n]/.test(name) &&
-    ["liberty", "netlist", "timing", "golden", "attachment-json", "cell-config", "aig", "level"].includes(kind) &&
+    ["liberty", "netlist", "timing", "golden", "auto", "cell-config", "aig", "level"].includes(kind) &&
     typeof compressed === "boolean" && (library || !compressed), "INVALID_ARGUMENT", "Invalid input descriptor");
   check(Number.isSafeInteger(size) && size >= 0 &&
     size <= (library ? LIBERTY_LIMITS.maxSourceBytes : 16 * 1024 ** 2), "FILE_LIMIT", "File exceeds byte limit");

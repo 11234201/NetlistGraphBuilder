@@ -201,7 +201,7 @@ u/Y 1000 0 -1000
 
 现有同源 Cell Config 持久化策略保持不变。偏好共享不能作为跨页覆盖文档和活动状态的理由。每次保留运行方式、宿主、两页 ID、脱敏请求 ID、操作前后摘要及逐项断言。任一适用环境缺证据则阻塞，出现一次串页即失败。P0 先在现有实装取得隔离基线，随后每新增一条 IR 路径都要复验，P5 按交付宿主复验。
 
-复验入口见[执行手册](server_file_ir_execution_2026_12.md)。`test:page-isolation` 核查同机双页，`test:remote-workbench` 核查真实 SSH 多宿主，`test:remote-liberty-ir` 核查真实 SSH 的 Node、Python 和 ELF 实验路径。只跑其中一种不能签收 AC-33。
+复验入口见[执行手册](server_file_ir_execution_2026_12.md)。`test:page-isolation` 核查同机双页，`test:remote-workbench` 核查真实 SSH 多宿主，`test:remote-liberty-ir` 核查真实 SSH 的 Node、Python 和 ELF 文件路径。只跑其中一种不能签收 AC-33。
 
 ## 签收表模板
 
@@ -217,8 +217,8 @@ u/Y 1000 0 -1000
 | P1 | AC-05 至 AC-13 | 阻塞，四种部署的 Liberty 路径已接入。[P1 复查](../reports/server_file_ir_p1_2026_12.md)列出实测及剩余组合 |
 | P2 | AC-14 至 AC-17 | 已验证双页、追加、Compare、恢复及改写拒绝。[复查记录](../reports/server_file_ir_p2_2026_12.md)列出未覆盖的组合，待全量复验 |
 | P3 | AC-18 至 AC-22 | 已验证启动授权、刷新、附件双页与失败保留，见 [P3 复查](../reports/server_file_ir_p3_2026_12.md)。待全量复验 |
-| P4 | AC-23 至 AC-28 | 待执行 |
-| P5 | AC-29 至 AC-32，前序回归 | 待执行 |
+| P4 | AC-23 至 AC-28 | [P4 复查](../reports/server_file_ir_p4_2026_12.md)覆盖图集合、Level 配对、恢复、混合回执及原文接口退役。正式候选待复验 |
+| P5 | AC-29 至 AC-32，前序回归 | 验收中，未发布 |
 | P0 至 P5 | AC-33 本地与 SSH 多页面隔离 | 阻塞，已完成同机及真实转发的部分组合，仍须逐阶段复验全表 |
 
 最终结论分别写明功能是否通过、性能目标是否达到、实际 SSH 是否复测、哪些平台已验证、哪些变化影响现有用户、是否具备发布条件。

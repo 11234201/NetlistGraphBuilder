@@ -15,6 +15,12 @@ export async function verifyDesignCommands({run,page,dir}) {
     "module third(input a,output y); assign y = a; endmodule";
   const report = (module,point,value) => "@module "+module+"\npoint at rt slack\n"+point+" 0.10 0.20 "+value+"\n";
   await ok("design","open","--text",source,"--name","dual.v");
+  assert.deepEqual((await ok("module","list")).map(row => row.name).sort(), ["alt","third","top"]);
+  // An inline CLI argument has no server file to reauthorize on reload.
+  // Exercise Compare history and recovery with two independently opened files.
+  const design = join(dir, "dual.v");
+  await writeFile(design,source);
+  await ok("design","open",design);
   await ok("module","open","top");
   await ok("timing","open","--text",report("top","a","0.10"),"--name","top.rpt");
   assert.deepEqual((await ok("timing","metric","at")).metrics,["at"]);
@@ -146,9 +152,14 @@ export async function verifyDesignCommands({run,page,dir}) {
   await page.waitForFunction(() => /^p\d+/.test(document.querySelector("#remotePageLabel")?.textContent));
   await page.waitForSelector("#schematicMount svg");
   const savedFiles = await page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v3")).sourceFiles.map(file => file.name));
-  assert.equal(savedFiles.length, 2);
-  assert.ok(savedFiles.some(name => name.endsWith("side design.v")));
+    JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v3")).sourceFiles);
+  assert.deepEqual(savedFiles.map(file => file.name), ["dual.v","side design.v"]);
+  for (const file of savedFiles) {
+    assert.deepEqual(Object.keys(file).sort(), ["identity","name","serverRef"]);
+    assert.equal(file.identity.name, file.name);
+    assert.match(file.identity.fingerprint, /^fnv1a32:[a-f0-9]{8}$/);
+    assert.match(file.serverRef, /^[a-zA-Z0-9_-]{16,128}$/);
+  }
   assert.ok(modulesBeforeReload.includes("extra"));
   assert.deepEqual((await ok("module","list")).map(module => module.name), modulesBeforeReload);
   await ok("compare","enter");

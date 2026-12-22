@@ -6,6 +6,7 @@ import { aigEmptyView } from "../domains/aig/empty_view.js";
 import { renderAigEmptyView } from "../ui/aig_empty_view.js";
 import { bindAigCollection } from "./aig_collection_bindings.js";
 import { createAigSourceActions, forwardInputFailure } from "./aig_source_actions.js";
+import { restoreAigSources } from "./remote_connection.js";
 import { createAigWorkbenchShell } from "../ui/aig_workbench_shell.js";
 import { createDomainWorkspace } from "../application/domain_workspace.js";
 import { createObjectNavigation } from "../application/object_navigation.js";
@@ -394,7 +395,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
         return focused.commands.scheduleFocusedDepthChange({ reportToCommand: true });
       }
     },
-    ...createAigSourceActions({ windowTarget, storage, collection, open, beginImport, diagnostics,
+    ...createAigSourceActions({ windowTarget, storage, collection, open, beginImport, finishImport, readTask: () => task, restoreAigSources, diagnostics,
       showRecovery: graphManager.recovery,
       isActive: () => Boolean(workspace), readSource: () => source, currentView, addGraphs, setStatus }),
     ...createDomainViewCommands({ readWorkspace: () => workspace, readRequest: () => importRequest,

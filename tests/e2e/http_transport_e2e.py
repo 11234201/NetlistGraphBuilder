@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSET = "/vendor/elkjs-0.11.1/lib/elk.bundled.js"
@@ -55,6 +56,34 @@ def stop(child, stderr):
     child.stdout.close(); stderr.close()
 
 
+def startup_transport(port, ready, native):
+    secrets = parse_qs(urlsplit(ready["pairUrl"]).fragment)
+    headers = {"Origin":"http://127.0.0.1:" + str(port), "Content-Type":"application/json"}
+
+    def call(op, zipped=False, **fields):
+        request_headers = dict(headers, **{"Accept-Encoding": "gzip" if zipped else "identity"})
+        code, private, data = request(port, "/__ngb/workbench", "POST", request_headers,
+                                      json.dumps(dict(version=1, op=op, **fields)))
+        assert code == 200 and private["cache-control"] == "no-store" and "etag" not in private
+        if zipped and not native:
+            assert private["content-encoding"] == "gzip"
+        if private.get("content-encoding") == "gzip":
+            data = gzip.decompress(data)
+        if zipped:
+            assert len(data) > 32 * 1024 and b"HTTP compression fixture" not in data and b"module top(" not in data
+        return json.loads(data)
+
+    startup = call("startup-open", token=secrets["startupIr"][0], startupIr=1)
+    assert startup["version"] == 2
+    source = startup["inputs"]["netlist"]["source"]
+    args = dict(access=startup["access"], inputId=source["id"], index=0)
+    frame = call("startup-ir", zipped=True, **args)["frame"]
+    assert frame["kind"] == "netlist" and frame["id"] == source["id"]
+    assert call("startup-ir", **args)["frame"] == frame
+    assert call("startup-close", access=startup["access"]) == {}
+    return secrets["ngb"][0]
+
+
 def verify(command, scratch, name, netlist):
     child, stderr, ready = launch(command, scratch, name, netlist)
     probe = ROOT / "examples" / ("http_probe_" + uuid.uuid4().hex + ".js")
@@ -89,10 +118,10 @@ def verify(command, scratch, name, netlist):
         assert all(code == 200 and content == encoded for code, _, content in copies)
         code, dynamic, content = request(port, "/__ngb_startup__.json", headers={"Accept-Encoding":"gzip"})
         assert code == 200 and dynamic["cache-control"] == "no-store" and "etag" not in dynamic
-        if name != "native":
-            assert dynamic["content-encoding"] == "gzip"
+        if dynamic.get("content-encoding") == "gzip":
             content = gzip.decompress(content)
-        assert json.loads(content)["inputs"]["netlist"]["text"] == netlist.read_text()
+        assert json.loads(content) == {"version":2}
+        token = startup_transport(port, ready, name == "native")
         if name != "native":
             probe.write_text("export const value = 'first';\n" * 90)
             path = "/examples/" + probe.name
@@ -122,13 +151,13 @@ def verify(command, scratch, name, netlist):
             interrupted.close()
             assert request(port, "/", headers={"Accept-Encoding":"gzip"})[0] == 200
         # Compression applies to private JSON too without granting new access.
-        token = ready["pairUrl"].split("#ngb=", 1)[1]
         origin = "http://127.0.0.1:" + str(port)
         code, _, content = request(port, "/__ngb/workbench", "POST",
             {"Origin":origin, "Content-Type":"application/json", "Accept-Encoding":"identity"},
-            json.dumps({"version":1, "op":"join", "token":token}))
+            json.dumps({"version":1, "op":"join", "token":token, "fileIr":1}))
         assert code == 200
         page = json.loads(content)
+        assert page["fileInput"] == "ir-v1"
         if name != "native":
             # A directory page is naturally large and exercises the real private response boundary.
             query = dict(version=1, op="list", path=str(ROOT / "src" / "app"), **{key:page[key] for key in ("page", "connection")})
@@ -146,7 +175,8 @@ def verify(command, scratch, name, netlist):
 with tempfile.TemporaryDirectory(prefix="http-transport-", dir=str(ROOT / "dc_runs")) as temporary:
     scratch = Path(temporary)
     netlist = scratch / "test.v"
-    netlist.write_text("// HTTP compression fixture\n" * 1200 + "module top(input a, output z); assign z=a; endmodule\n")
+    gates = "".join("BUF gate_%d(.A(a),.Y(z_%d));\n" % (i, i) for i in range(300))
+    netlist.write_text("// HTTP compression fixture\nmodule top(input a, output z);\n" + gates + "assign z=a; endmodule\n")
     verify(["node", "tools/serve.mjs"], scratch, "node", netlist)
     verify([sys.executable, "tools/serve.py"], scratch, "python", netlist)
     if len(sys.argv) > 1:

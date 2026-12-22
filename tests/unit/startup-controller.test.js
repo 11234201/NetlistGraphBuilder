@@ -72,8 +72,10 @@ test("startup manifest fetch is opt-in and uses the same-origin endpoint", async
   assert.equal(await fetchStartupManifest("", async () => { throw new Error("unused"); }), null);
   const manifest = await fetchStartupManifest("?startup=1", async (url, options) => {
     requested = { url, options };
-    return { ok: true, json: async () => MANIFEST };
+    return { ok: true, json: async () => ({...MANIFEST,inputs:{}}) };
   });
+  await assert.rejects(fetchStartupManifest("?startup=1", async () => ({ok:true,json:async () => MANIFEST})),
+    {code:"UNAVAILABLE"});
   assert.equal(requested.url, "./__ngb_startup__.json");
   assert.equal(requested.options.cache, "no-store");
   assert.equal(manifest.target.focus, "u0");
@@ -94,7 +96,7 @@ test("AIG reload ignores the page's Debug option while explicit startup and prov
     await actions.initialize(() => calls.push("fallback"));
     assert.deepEqual(calls, restore ? ["load", "aig", "test.blif", "cell"] : ["fallback"], search);
   }
-  const manifest = await fetchStartupManifest("?debug=1&startup=1", async () => ({ ok: true, json: async () => MANIFEST }));
+  const manifest = await fetchStartupManifest("?debug=1&startup=1", async () => ({ ok: true, json: async () => ({...MANIFEST,inputs:{}}) }));
   assert.equal(manifest.target.module, "top");
 });
 

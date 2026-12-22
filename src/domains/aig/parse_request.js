@@ -6,9 +6,9 @@ import { restoreAigView } from "./aig_restore_view.js";
 
 export function parseAigRequest(request, report) {
   const { text, name, format, levelFile, previous, documentId, sourceRevision, validateOnly } = request;
-  report({ phase: "parse", detail: previous ? "Applying AIG levels" : "Parsing AIG" });
+  if (!previous || levelFile) report({ phase: "parse", detail: previous ? "Applying AIG levels" : "Parsing AIG" });
   const imported = previous
-    ? applyAigLevelFile(previous, levelFile)
+    ? levelFile ? applyAigLevelFile(previous, levelFile) : previous
     : importAigSource(text, { name, format, levelFile,
       onNormalize: () => report({ phase: "normalize", detail: "Normalizing AIG" }) });
   // An inactive member of a collection needs only a validated format.

@@ -1,4 +1,3 @@
-import { createFileIrReader } from "../../foundation/file_ir_frames.js";
 import { adoptWorkerSnapshot } from "../../foundation/immutable_snapshot.js";
 
 const moduleFields = new Set(["name", "displayName", "span", "ports", "nets", "portOrder", "cells", "assigns",
@@ -54,26 +53,7 @@ function* validate(model, file) {
   }
 }
 
-export async function readNetlistResult(file, pull, {signal, onProgress, execute}) {
-  const { id, serverRef, size } = file.source;
-  const read = createFileIrReader({id, kind:"netlist"});
-  for (let index = 0; ; ) {
-    signal?.throwIfAborted();
-    const packet = await pull(index, signal);
-    signal?.throwIfAborted();
-    if (packet?.pending === true) {
-      const {progress} = packet;
-      check(Object.keys(packet).length === 2 && ["read", "parse"].includes(progress?.phase) &&
-        Object.keys(progress).every(key => key === "phase" || key === "bytes" && count(progress.bytes, size) ||
-          key === "retainedBytes" && count(progress.retainedBytes, 64 * 1024 ** 2)));
-      onProgress?.(progress);
-      continue;
-    }
-    check(packet?.frame && Object.keys(packet).length === 1);
-    const value = read(packet.frame);
-    if (!index++) onProgress?.({phase:"transfer", detail:"Receiving Verilog modules"});
-    if (!packet.frame.done) continue;
-    await execute(validate(value, file), { signal });
-    return adoptWorkerSnapshot({ ...value, serverRef }, { signal });
-  }
+export async function prepareRemoteNetlist(file, value, {signal, execute}) {
+  await execute(validate(value, file), { signal });
+  return adoptWorkerSnapshot({ ...value, serverRef:file.source.serverRef }, { signal });
 }

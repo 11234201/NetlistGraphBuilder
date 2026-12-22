@@ -24,14 +24,15 @@ async function until(fn,label,timeout=20000) {
   throw new Error("Timed out "+label+" "+String(last));
 }
 const adapters=(process.env.NGB_ADAPTERS||"npm,elf").split(",");
-const dir=await ssh(["node","tests/e2e/remote_workbench_fixture.mjs",...(adapters.includes("elf")?[]:["--no-elf"])]);
+const dir=await ssh(["node","tests/e2e/remote_workbench_fixture.mjs",...(adapters.includes("elf")?[process.env.NGB_NATIVE_BINARY || "build/native/ngb"]:["--no-elf"])]);
 const browser=await chromium.launch({headless:true,executablePath:process.env.NGB_CHROME_BINARY,args:["--no-first-run"]});
 const report={fixture:dir,runs:[]};
 async function run(adapter) {
   const native=adapter==="elf", state=dir+"/"+adapter+".state", inp=dir+"/inputs", bin=dir+"/deploy/ngb";
   const remotePort=randomInt(20000,30000),localPort=randomInt(31000,42000);
   const python=adapter==="python";
-  const cmd=native?["env","PATH=/nonexistent",bin]:python?["env","PATH=/nonexistent","/usr/bin/python3",root+"/tools/serve.py"]:["node",root+"/tools/serve.mjs"];
+  const cmd=native?["env","PATH=/nonexistent",bin]:python?["env","PATH=/nonexistent",
+    ...(process.env.NGB_FILE_IR_RUNTIME?["NGB_FILE_IR_RUNTIME="+process.env.NGB_FILE_IR_RUNTIME]:[]),"/usr/bin/python3",root+"/tools/serve.py"]:["node",root+"/tools/serve.mjs"];
   const start=native||python?[...cmd,"start"]:["npm","start","--"];
   const args=["--port",String(remotePort),"--browse-root",inp,"--browse-root",dir+"/second","--state-file",state,"--no-open"];
   // ssh started from a piped CI controller otherwise advertises TERM=dumb; model a user terminal.

@@ -10,7 +10,7 @@ export function* prepareLibertyImport(text, options) {
 
 async function prepareLibrary(text, options, signal, execute) {
   const { name, onProgress, source } = options;
-  if (source?.readFrame) return readRemoteLibertyModel(source, { name, signal, onProgress, execute });
+  if (source?.readFrame || source?.model) return readRemoteLibertyModel(source, { name, signal, onProgress, execute });
   const input = source && await readLibertySource(source, { name, signal, onProgress });
   const parseOptions = input?.extracted ? { ...options, name: `${name || "library.lib"} [interface]` } : options;
   const model = await execute(prepareLibertyImport(input ? input.text : text, parseOptions), { signal, onProgress });

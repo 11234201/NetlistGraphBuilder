@@ -4,6 +4,7 @@ import { isLegacyAigNormalizationVersion } from "../../contracts/aig_identity.js
 import { buildAigSearchIndex } from "./aig_query.js";
 import { parseAigRequest } from "./parse_request.js";
 import { restoreAigView } from "./aig_restore_view.js";
+import { preparedAigModel } from "./remote_aig.js";
 
 const indexes = new WeakMap();
 const migrations = new WeakMap();
@@ -40,14 +41,19 @@ function parse(input, context, validateOnly) {
     workerFactory = signal && typeof Worker === "function"
       ? () => new Worker(new URL("./parse_worker.js", import.meta.url), { type: "module" }) : null } = context;
   const { name, format, text, levelFile } = input;
-  const previous = levelFile && context.previousDocument?.model;
+  // A server file owns its unannotated model for as long as the graph is
+  // open. Replacing or removing a Level file always starts from that model.
+  const base = preparedAigModel("aig", input);
+  const rows = levelFile && preparedAigModel("level", levelFile);
+  const previous = base ?? (levelFile && context.previousDocument?.model);
   // Only legacy BLIF views need the second normalization. Do not copy saved
   // source text or UI callbacks into the Worker alongside the input graph.
   const legacyView = workerFactory && !validateOnly && isLegacyAigNormalizationVersion(context.restore?.normalizationVersion)
     ? Object.fromEntries(["normalizationVersion", "selectedId", "focus", "panels", "mapping"]
       .filter(field => Object.hasOwn(context.restore, field)).map(field => [field, context.restore[field]]))
     : null;
-  return runWorkerTask({ name, format, levelFile, size: text?.length, text: previous ? undefined : text,
+  return runWorkerTask({ name, format, levelFile: rows ? { name: levelFile.name, parsed: rows } : levelFile,
+    size: base ? input.size : text?.length, ...(!previous && { text }),
     previous, documentId, sourceRevision, validateOnly, legacyView }, {
     workerFactory, signal, onProgress, runInline: parseAigRequest,
     adopt: value => adoptWorkerSnapshot(value, { signal, reuseDescendants: true }),

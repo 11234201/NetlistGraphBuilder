@@ -225,7 +225,7 @@ int NgbRunFileIr(void) {
 #ifndef NGB_FILE_IR
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) {
-        puts("ngb-file-ir/1");
+        puts("ngb-file-ir/2");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--licenses")) {

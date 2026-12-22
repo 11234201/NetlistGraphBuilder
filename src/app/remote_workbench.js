@@ -97,7 +97,6 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   label.title = identity.page;
   const runFileImport = createRemoteFileImport({
     context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log,
-    readChunk:(fields, signal) => call("input-chunk", fields, false, signal),
     readFrame:(fields, signal) => requestInputFrame(
       (request, abort) => call("input-ir", request, false, abort), fields, signal, sleep)
   });

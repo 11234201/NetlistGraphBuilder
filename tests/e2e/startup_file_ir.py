@@ -30,7 +30,7 @@ class StartupFiles(unittest.TestCase):
         self.logs = self.home / "logs"
         self.state = self.home / "state.json"
         self.command = [sys.executable, "-B", str(ROOT / "tools/serve.py")]
-        self.env = dict(os.environ, NGB_EXPERIMENTAL_LIBERTY_IR="1", NGB_LOG_DIR=str(self.logs))
+        self.env = dict(os.environ, NGB_LOG_DIR=str(self.logs))
         self.env.pop("TMPDIR", None)  # Keep the control socket under the platform path length limit.
         self.options = dict(env=self.env, cwd=self.home, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE)
 
@@ -135,6 +135,26 @@ class StartupFiles(unittest.TestCase):
             file.read_text(encoding="utf8") for file in self.logs.glob("*.jsonl"))
         for secret in (key, pair, access, second["access"], "input-only marker"):
             self.assertFalse(secret in records)
+
+    def test_missing_parser_fails_closed_without_disabling_service_controls(self):
+        missing = str(self.home / "missing")
+        options = dict(self.options, stderr=subprocess.PIPE, env=dict(self.env, NGB_FILE_IR_RUNTIME=missing))
+        result = subprocess.run(self.start_args(), timeout=10, **options)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"NGB_FILE_IR_RUNTIME", result.stderr)
+        self.assertFalse(result.stdout or self.state.exists())
+        failure, _ = [json.loads(line) for file in self.logs.glob("*.error.jsonl")
+                      for line in file.read_text(encoding="utf8").splitlines()]
+        self.assertEqual(failure["event"], "startup.failed")
+        self.assertEqual(failure["details"]["code"], "FILE_IR_UNAVAILABLE")
+        self.assertTrue(failure["details"]["error"]["stack"])
+        self.start()
+        self.env["NGB_FILE_IR_RUNTIME"] = missing  # Also exercises stop during cleanup.
+        for args in [["status", "--state-file", str(self.state)],
+                     ["cmd", "--state-file", str(self.state), "page", "list"], ["--help"]]:
+            with self.subTest(args=args[:1]):
+                result = subprocess.run(self.command + args, timeout=10, **self.options)
+                self.assertEqual(result.returncode, 0)
 
     def test_invalid_startup_has_one_failure_no_ready_or_state(self):
         for kind, value, code in (("--module", "unknown", "startup.module-not-found"),

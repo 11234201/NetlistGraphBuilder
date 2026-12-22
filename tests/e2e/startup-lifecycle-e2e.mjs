@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { parseTextInput } from "../../native/file_ir/parse_text.js";
+import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
 import { runBrowserTest, withBrowserTestTimeout } from "./browser_test_session.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -24,18 +26,24 @@ await runBrowserTest(async ({ browser, url }) => {
       const errors = [];
       const entered = deferred(), release = deferred(), finished = deferred();
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.route("**/__ngb_startup__.json", async (route) => {
+      const source = {kind:"netlist",version:1, size:startupNetlist.length,
+        id:"startup", compressed:false,serverRef:"opaque-startup-ref"};
+      const [frame] = encodeFileIrFrames(parseTextInput("netlist",startupNetlist,"obsolete.v"),source);
+      await page.route("**/__ngb/workbench", async route => {
+        const {op} = route.request().postDataJSON();
+        if (op === "startup-open") return route.fulfill({json:{
+          version:2, inputs:{netlist:{name:"obsolete.v",source}}, target:{}, access:"read"}});
+        if (op === "startup-close") return route.fulfill({json:{}});
+        assert.equal(op, "startup-ir");
         entered.resolve();
         await release.promise;
         try {
-          if (outcome === "failure") await route.fulfill({ status: 500, body: "obsolete startup failure" });
-          else await route.fulfill({ json: { version: 1, inputs: {
-            netlist: { name: "obsolete.v", text: startupNetlist }
-          }, target: {} } });
+          if (outcome === "failure") await route.fulfill({status:500,json:{error:{code:"FAILED",message:"obsolete startup failure"}}});
+          else await route.fulfill({json:{frame}});
         } finally { finished.resolve(); }
       });
       try {
-        await page.goto(`${url}?startup=1`, { timeout: 30000 });
+        await page.goto(`${url}?startup=1#startupIr=launch`, { timeout: 30000 });
         await withBrowserTestTimeout(() => entered.promise, 10000, "Startup manifest request");
         await page.locator("#domainToolbar").waitFor({ state: "attached" });
         const name = domain === "aig" ? "latest.blif" : "latest.v";

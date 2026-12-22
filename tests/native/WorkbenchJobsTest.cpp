@@ -1,9 +1,15 @@
+#include <sys/types.h>
+#include <unistd.h>
+// Bind only the header-only launcher's calls to these test hooks. The
+// standard library uses real I/O even on linkers without GNU --wrap.
+namespace ngb {
+int open(const char *, int, mode_t = 0);
+ssize_t pread(int, void *, size_t, off_t);
+int fsync(int);
+}
 #include "WorkbenchTransport.h"
-#ifdef NGB_FILE_IR
 #include "StartupIr.h"
-#endif
 #include <atomic>
-#include <cstdarg>
 #include <future>
 #include <iostream>
 
@@ -79,7 +85,7 @@ void VerifyBrowsePaths(const fs::path &root) {
     Require(files.List({}, "", 1).at("path") == workspace.string(), "Empty picker path must start at launch cwd");
     Require(files.List(sibling, "", 1).at("entries").at(0).at("name") == "outside.v",
             "Default browsing must allow sibling directories");
-    Require(files.Read(sibling / "outside.v", true).at("text") == "module outside; endmodule\n",
+    Require(files.OpenInput(sibling / "outside.v",true,1024,1024)->ReadBytes(0) == "module outside; endmodule\n",
             "Default browsing must read accessible files outside launch cwd");
     Require(files.List(workspace / "linked", "", 1).at("path") == sibling.string(),
             "Default browsing must resolve accessible symlink targets");
@@ -92,7 +98,7 @@ void VerifyBrowsePaths(const fs::path &root) {
         }
         throw std::runtime_error("Protected or restricted path was accepted");
     };
-    denied([&] { files.Read(root / "state", true); });
+    denied([&] { files.OpenInput(root / "state",true,1024,1024); });
     denied([&] { files.List(root / "private", "", 1); });
     ngb::WorkbenchFiles restricted({workspace.string()}, root / "state", root / "private", root / "logs");
     Require(restricted.Roots() == Json::array({workspace.string()}), "Explicit browse roots must remain restricted");
@@ -120,42 +126,22 @@ const EmbeddedAsset *findEmbeddedAsset(const std::string &route) {
 }
 }
 // Pause actual directory listing, regular-file read and atomic export at their OS boundaries.
-extern "C" int __real_open(const char *, int, ...);
-extern "C" int __wrap_open(const char *path, int flags, ...) {
+int ngb::open(const char *path, int flags, mode_t mode) {
     if (flags & O_DIRECTORY) listing.Enter();
-    bool takesMode = (flags & O_CREAT) != 0;
-#ifdef O_TMPFILE
-    takesMode = takesMode || (flags & O_TMPFILE) == O_TMPFILE;
-#endif
-    if (takesMode) {
-        va_list args;
-        va_start(args, flags);
-        const auto mode = va_arg(args, mode_t);
-        va_end(args);
-        return __real_open(path, flags, mode);
-    }
-    return __real_open(path, flags);
+    else if ((flags & O_NOFOLLOW) && (flags & O_NONBLOCK)) reading.Enter();
+    return ::open(path, flags, mode);
 }
-extern "C" ssize_t __real_read(int, void *, size_t);
-extern "C" ssize_t __wrap_read(int fd, void *buffer, size_t count) {
-    const auto bytes = __real_read(fd, buffer, count);
-    reading.Enter();
-    return bytes;
-}
-extern "C" ssize_t __real_pread(int, void *, size_t, off_t);
-extern "C" ssize_t __wrap_pread(int fd, void *buffer, size_t count, off_t offset) {
-    const auto bytes = __real_pread(fd, buffer, count, offset);
+ssize_t ngb::pread(int fd, void *buffer, size_t count, off_t offset) {
+    const auto bytes = ::pread(fd, buffer, count, offset);
     chunks.Enter();
     return bytes;
 }
-extern "C" int __real_fsync(int);
-extern "C" int __wrap_fsync(int fd) {
+int ngb::fsync(int fd) {
     writing.Enter();
     if (failSync) { errno = EIO; return -1; }
-    return __real_fsync(fd);
+    return ::fsync(fd);
 }
 
-#ifdef NGB_FILE_IR
 // The test executable doubles as a parser peer so the real private stream,
 // child lifetime and premature EOF paths are exercised without a JS engine.
 static int TestParser() {
@@ -166,7 +152,8 @@ static int TestParser() {
     auto input = Json::parse(header);
     const auto name = ngb::Field(input,"name");
     const auto kind = ngb::Field(input, "kind");
-    const bool netlist = kind == "netlist", target = input.contains("target");
+    const bool netlist = kind == "netlist" || (kind == "auto" && name == "pasted input");
+    const bool target = input.contains("target");
     Require(input.size() == (target ? 7 : 6) && input.at("version") == 1 &&
             (!target || (netlist && input.at("target").is_object())),
             "Unexpected parser descriptor");
@@ -187,6 +174,7 @@ static int TestParser() {
     if (name == "invalid.lib") {
         Json error = {{"name","SyntaxError"}, {"message","Missing closing brace"}, {"code","liberty.syntax-error"},
                       {"line",2}, {"column",9}, {"stack","file:///hidden/src/parser/liberty_lexer.js:1:9"},
+                      {"diagnostic",{{"line",6},{"column",1},{"file","/hidden/input"},{"source",text}}},
                       {"cause",{{"message","Bad token"}}}, {"source",text}};
         std::cout << Json{{"error",error}} << std::endl;
         return 1;
@@ -216,14 +204,11 @@ static int TestParser() {
 template <typename Reject>
 static void VerifyNetlistIr(const fs::path &root, Reject reject) {
     const auto base = root / "workspace";
-    setenv("NGB_EXPERIMENTAL_LIBERTY_IR", "1", 1);
     auto broker = std::make_shared<ngb::WorkbenchBroker>(
         ngb::WorkbenchFiles({base.string()}, root / "state", root / "private", root / "logs"),
         (root / "state").string(), "netlist", +[] { return now.load(); });
-    unsetenv("NGB_EXPERIMENTAL_LIBERTY_IR");
     const auto join = [&](Json identity = Json::object()) {
-        identity.update(Json{{"version",1},{"op","join"},{"token",broker->m_pair},{"libertyIr",1},
-                             {"netlistIr",1},{"reload",true}});
+        identity.update(Json{{"version",1},{"op","join"},{"token",broker->m_pair},{"fileIr",1},{"reload",true}});
         return broker->Handle(identity,false);
     };
     auto page = join();
@@ -255,16 +240,13 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
                 "Netlist command exposed original text or lost its selector");
         for (const auto &file : files) {
             const auto source = file.at("source");
-            if (source.at("kind") == "liberty") continue;
-            if (source.at("kind") != "netlist") {
-                Require(source.size() == 5 && source.at("compressed") == false && source.at("version") == 1 &&
-                        source.at("size") == 17 && file.size() == 2, "Bad attachment descriptor");
-                continue;
-            }
+            const auto kind = ngb::Field(source,"kind");
+            const bool recoverable = kind == "netlist" || kind == "aig" || kind == "level" || kind == "auto";
             const auto ref = ngb::Field(source, "serverRef");
-            Require(source.at("kind") == "netlist" && source.at("compressed") == false && source.at("version") == 1 &&
-                    ref.size() == 32 && ref != source.at("id") && !source.contains("chunkBytes") && !file.contains("text"),
-                    "Bad netlist descriptor");
+            Require(source.at("compressed") == false && source.at("version") == 1 &&
+                    source.size() == (recoverable ? 6 : 5) && source.contains("size") && file.size() == 2 &&
+                    (recoverable ? ref.size() == 32 && ref != source.at("id") : ref.empty()),
+                    "Incorrect file descriptor or recovery capability");
         }
         send("grant",{{"id",id}});
         return Json{{"id",id},{"files",files}};
@@ -281,10 +263,6 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
         throw std::runtime_error("Netlist parser failed to respond");
     };
     const auto ack = [&](const Json &job) { send("ack",{{"id",job.at("id")},{"result",Json::object()}}); };
-    for (const Json argv : {Json{"timing","open","first.V"}, Json{"design","open","cells.lib"},
-                             Json{"files","import","--text",secret}, Json{"design","add","next.v.gz"}})
-        Require(issue(argv).at("error").at("code") == "UNAVAILABLE", "Unsupported file type reached a parser");
-
     auto job = begin({"files","import",(base / "first.V").string(),"cells.lib","second.Sv"});
     const auto first = job["files"][0]["source"], second = job["files"][2]["source"];
     for (unsigned i = 0; i < 3; ++i) {
@@ -294,7 +272,8 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
     }
     ack(job);
     job = begin({"compare","design","B","--text",secret},Json::array({"B"}));
-    Require(job["files"][0]["name"] == "pasted input", "Unnamed design text must be a netlist");
+    Require(job["files"][0]["name"] == "pasted input" && job["files"][0]["source"]["kind"] == "auto",
+            "Unnamed design text must use shared classification");
     const auto pasted = job["files"][0]["source"];
     pull(fields(job),0);
     pull(fields(job),1);
@@ -401,13 +380,12 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
     page = join(page);
     reject("ACCESS_DENIED",[&] { restore(first); });
     send("restore-close",open(job.at("files")[0].at("source")));
-    page["attachmentIr"] = 1;
-    page = join(page);
-    for (const auto *name : {"setup.RPT","setup.StA","setup.log","setup.timing","view.JSON","custom.data"})
+    for (const auto *name : {"setup.RPT","setup.StA","setup.log","setup.timing","view.JSON","custom.data",
+                             "one.Dot","two.BLIF","old.aag","old.AIG","report.Level","table.csv","table.tsv"})
         std::ofstream(base / name) << "secret-attachment";
     job = begin({"files","import","setup.RPT","first.V","setup.StA","cells.lib","setup.log","setup.timing","view.JSON"});
     size_t i = 0;
-    for (const auto *kind : {"timing","netlist","timing","liberty","timing","timing","attachment-json"}) {
+    for (const auto *kind : {"auto","netlist","auto","liberty","auto","auto","auto"}) {
         Require(pull(fields(job,i),0).at("kind") == kind && pull(fields(job,i),1).at("done") == true,
                 "Mixed attachment type or order changed");
         ++i;
@@ -418,11 +396,27 @@ static void VerifyNetlistIr(const fs::path &root, Reject reject) {
              {{"timing","add","--text","secret-attachment"},"timing"},
              {{"cell-config","import","--on-conflict","replace","--text","secret-attachment"},"cell-config"},
              {{"golden","load","--text","secret-attachment"},"golden"},
-             {{"files","import","--name","view.json","--text","secret-attachment"},"attachment-json"}}) {
+             {{"files","import","--name","view.json","--text","secret-attachment"},"auto"},
+             {{"aig","open","--text","secret-attachment"},"aig"},
+             {{"aig","add","custom.data"},"aig"},
+             {{"level","open","custom.data"},"level"}}) {
         job = begin(argv);
         Require(pull(fields(job),0).at("kind") == kind && pull(fields(job),1).at("done") == true,
                 "Explicit attachment kind changed");
         ack(job);
+    }
+    const std::vector<std::string> expected = {"aig","aig","aig","aig","level","auto","auto"};
+    job = begin({"design","add","one.Dot","two.BLIF","old.aag","old.AIG","report.Level","table.csv","table.tsv"});
+    const auto designFiles = job.at("files");
+    for (size_t n = 0; n < expected.size(); ++n)
+        Require(pull(fields(job,n),0).at("kind") == expected[n] && pull(fields(job,n),1).at("done") == true,
+                "Design import classified a graph or ambiguous table incorrectly");
+    ack(job);
+    page = join(page);
+    for (size_t n = 0; n < expected.size(); ++n) {
+        auto restored = open(designFiles[n].at("source"));
+        Require(pull(restored,0,"restore-ir").at("kind") == expected[n], "Restore changed the original parser");
+        send("restore-close",restored);
     }
     for (const Json argv : {Json{"timing","open","over.v"},Json{"files","import","full.v","setup.log","half.sv"}})
         Require(issue(argv).at("error").at("code") == "FILE_LIMIT", "Oversized attachment crossed preflight");
@@ -495,16 +489,11 @@ static void VerifyStartupIr(const fs::path &root, Reject reject) {
 }
 
 static void VerifyFileIr(const fs::path &root) {
-    const auto sentinel = fcntl(STDOUT_FILENO, F_DUPFD, 10);
-    Require(sentinel >= 0, "Cannot create descriptor sentinel");
-    setenv("NGB_TEST_PRIVATE_FD", std::to_string(sentinel).c_str(), 1);
-    setenv("NGB_EXPERIMENTAL_LIBERTY_IR", "1", 1);
     auto broker = std::make_shared<ngb::WorkbenchBroker>(
         ngb::WorkbenchFiles({root.string()}, root / "state", root / "private", root / "logs"),
         (root / "state").string(), "ir");
-    unsetenv("NGB_EXPERIMENTAL_LIBERTY_IR");
     const auto join = [&](int version) {
-        return broker->Handle({{"version",1},{"op","join"},{"token",broker->m_pair},{"libertyIr",version}},false);
+        return broker->Handle({{"version",1},{"op","join"},{"token",broker->m_pair},{"fileIr",version}},false);
     };
     const auto page = join(1), peer = join(1), legacy = join(0);
     Require(page.at("fileInput") == "ir-v1" && !legacy.contains("fileInput"), "Wrong IR capability response");
@@ -526,7 +515,10 @@ static void VerifyFileIr(const fs::path &root) {
         throw std::runtime_error("Unexpectedly accepted an invalid IR request");
     };
     Require(issue({"liberty","load","x.lib"},legacy)["error"]["code"] == "UNAVAILABLE", "Legacy page accepted IR");
-    Require(issue({"files","import","x.v"},page)["error"]["code"] == "UNAVAILABLE", "Unexpected text fallback");
+    const auto previous = broker->Handle({{"version",1},{"op","join"},{"token",broker->m_pair},
+        {"libertyIr",1},{"netlistIr",1},{"attachmentIr",1}},false);
+    Require(!previous.contains("fileInput") && issue({"files","import","top.v"},previous)["error"]["code"] == "UNAVAILABLE",
+            "An obsolete page negotiated file input");
     const auto missing = issue({"liberty","load","missing.lib"},page);
     Require(missing.at("error").at("code") == "ENOENT" && missing.dump().find(root.string()) == std::string::npos,
             "IR error disclosed an absolute path");
@@ -548,7 +540,7 @@ static void VerifyFileIr(const fs::path &root) {
         Json fields = {{"id",job.at("id")},{"inputId",source.at("id")},{"index",0}};
         reject("INVALID_STATE",[&] { send("input-ir",fields); });
         send("grant",fields);
-        reject("UNAVAILABLE",[&] { send("input-chunk",fields); });
+        reject("INVALID_STATE",[&] { send("input-chunk",fields); });
         reject("ACCESS_DENIED",[&] { send("input-ir",fields,true); });
         return fields;
     };
@@ -584,6 +576,7 @@ static void VerifyFileIr(const fs::path &root) {
         if (entry.first == "invalid.lib") {
             const auto diagnostic = detail.at("inputDiagnostic");
             Require(diagnostic.at("cause").at("message") == "Bad token" && diagnostic.at("line") == 2 &&
+                    diagnostic.at("diagnostic") == Json{{"line",6},{"column",1}} &&
                     diagnostic.dump().find("liberty_lexer.js:1:9") != std::string::npos &&
                     diagnostic.dump().find("hidden") == std::string::npos &&
                     diagnostic.dump().find(secret) == std::string::npos, "Incorrect IR failure diagnostic");
@@ -692,25 +685,21 @@ static void VerifyFileIr(const fs::path &root) {
     Require(waitpid(-1,nullptr,WNOHANG) < 0 && errno == ECHILD, "Parser child was not reaped");
     VerifyNetlistIr(root,reject);
     VerifyStartupIr(root,reject);
-    close(sentinel);
-    unsetenv("NGB_TEST_PRIVATE_FD");
 }
-#endif
 
 int main(int argc, char **argv) {
     try {
         Require(argc == 2, "Provide the workbench catalogue");
-#ifdef NGB_FILE_IR
         if (std::string(argv[1]) == "--internal-file-ir") return TestParser();
-#endif
         std::ifstream input(argv[1]);
         catalogue.assign(std::istreambuf_iterator<char>(input), {});
         Fixture fixture;
         auto &root = fixture.m_root;
         VerifyBrowsePaths(root);
-#ifdef NGB_FILE_IR
+        const auto sentinel = fcntl(STDOUT_FILENO, F_DUPFD, 10);
+        Require(sentinel >= 0, "Cannot create descriptor sentinel");
+        setenv("NGB_TEST_PRIVATE_FD", std::to_string(sentinel).c_str(), 1);
         VerifyFileIr(root);
-#endif
         const auto parseHeader = [](const std::string &fields, const std::string &body) {
             return ngb::ReadWorkbenchRequest(-1, "POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n" +
                 fields + "\r\n" + body, false);
@@ -733,9 +722,9 @@ int main(int argc, char **argv) {
             std::vector<std::future<bool>> polls;
             for (int index = 0; index < 8; ++index) {
                 Json request = {{"op","join"},{"version",1},{"token",bounded->m_pair}};
-                if (!index) request["libertyIr"] = 1;
+                if (!index) request["fileIr"] = 1;
                 auto identity = bounded->Handle(request,false);
-                Require(index ? !identity.contains("fileInput") : identity.at("fileInput") == "legacy",
+                Require(index ? !identity.contains("fileInput") : identity.at("fileInput") == "ir-v1",
                         "Default file input negotiation changed an older page response");
                 polls.push_back(std::async(std::launch::async,[bounded,identity] {
                     auto request = identity;
@@ -778,7 +767,7 @@ int main(int argc, char **argv) {
                     "Unclaimed navigation must expire without a new broker request");
             broker->Events().Release(stream);
         }
-        auto join = [&] { return broker->Handle({{"op","join"},{"version",1},{"token",broker->m_pair}}, false); };
+        auto join = [&] { return broker->Handle({{"op","join"},{"version",1},{"token",broker->m_pair},{"fileIr",1}}, false); };
         auto a = join(), b = join();
         auto page = [&](const Json &identity, const std::string &op, Json fields = Json::object()) {
             fields.update(identity);
@@ -834,7 +823,7 @@ int main(int argc, char **argv) {
         chunks.Arm();
         auto streaming = std::async(std::launch::async, [&] {
             try {
-                page(streamPage,"input-chunk",{{"id","stream-read"},{"inputId",source.at("id")},{"offset",0}});
+                page(streamPage,"input-ir",{{"id","stream-read"},{"inputId",source.at("id")},{"index",0}});
                 return std::string("completed");
             } catch (const ngb::WorkbenchError &error) { return error.m_code; }
         });
@@ -849,7 +838,10 @@ int main(int argc, char **argv) {
         disconnecting.get();
         Require(streamReady == std::future_status::ready, "Chunk I/O blocked a disconnect or another page");
         Require(streaming.get() == "CANCELLED", "A disconnected chunk must not publish bytes or stale errors");
-        Require(!broker->HasPendingFileWork(), "Completed chunk I/O must release its outstanding work");
+        const auto drained = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (broker->HasPendingFileWork() && std::chrono::steady_clock::now() < drained)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Require(!broker->HasPendingFileWork(), "Disconnected parser must release its outstanding work");
         const auto changing = root / "changing.v";
         // A picker may disconnect while the I/O lock is released between two handles.
         const auto picker = join();
@@ -907,17 +899,27 @@ int main(int argc, char **argv) {
         for (const std::string id : {"truncate", "rewrite"}) {
             std::ofstream(changing) << original;
             fs::last_write_time(changing, fs::last_write_time(changing) - std::chrono::hours(2));
-            reading.Arm();
+            cmd({"design","open","changing.v"},id,a);
+            page(a,"poll");
+            const auto input = page(a,"inputs",{{"id",id}}).at("files").at(0).at("source");
+            page(a,"grant",{{"id",id}});
+            chunks.Arm();
             auto importing = std::async(std::launch::async, [&] {
-                return cmd({"design","open","changing.v"}, id, a);
+                try {
+                    Json packet;
+                    do {
+                        packet = page(a,"input-ir",{{"id",id},{"inputId",input.at("id")},{"index",0}});
+                    } while (packet.value("pending",false));
+                    return std::string("completed");
+                } catch (const ngb::WorkbenchError &error) { return error.m_code; }
             });
-            reading.WaitForEntry();
+            chunks.WaitForEntry();
             std::ofstream(changing) << std::string(id == "truncate" ? 20 : original.size(), 'b');
-            reading.Release();
-            auto result = importing.get();
-            Require(result.at("error").at("code") == "FILE_CHANGED" && result.at("status") == "failed",
-                    "concurrent regeneration must reject an incomplete or mixed source");
-            Require(!page(a, "poll").contains("job"), "changed source must not reach the page");
+            chunks.Release();
+            const auto code = importing.get();
+            Require(code == "FILE_CHANGED", "Concurrent regeneration yielded a partial or mixed result");
+            auto result = page(a,"ack",{{"id",id},{"error",{{"code",code}}}});
+            Require(result.at("status") == "failed", "A changed source must not commit");
         }
         reading.Arm();
         auto launched = cmd({"design","open","top.v","--async"}, "slow-read", a);
@@ -970,7 +972,7 @@ int main(int argc, char **argv) {
                 auto details = Json::parse(line).at("details");
                 const auto id = details.value("requestId", "");
                 if (id == "truncate" || id == "rewrite")
-                    Require(details.at("operation") == "design open" && details.at("page") == a.at("page") &&
+                    Require(details.at("operation") == "input-ir" && details.at("page") == a.at("page") &&
                             details.at("error").at("code") == "FILE_CHANGED" && readFailures.insert(id).second,
                             "each changed input must log one scoped original error");
                 if (details.value("requestId","") != "bad-write") continue;
@@ -1023,6 +1025,8 @@ int main(int argc, char **argv) {
         while (broker->HasPendingFileWork() && std::chrono::steady_clock::now() < deadline)
             std::this_thread::yield();
         Require(!broker->HasPendingFileWork(), "shutdown must release workers when I/O completes");
+        close(sentinel);
+        unsetenv("NGB_TEST_PRIVATE_FD");
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

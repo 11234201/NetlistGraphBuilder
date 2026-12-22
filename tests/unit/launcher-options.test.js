@@ -4,9 +4,11 @@ import test from "node:test";
 import {
   buildStartupUrl,
   createReadyRecord,
-  createStartupManifest,
   parseLauncherArgs
 } from "../../tools/launcher-options.mjs";
+import { createStartupIr } from "../../tools/workbench_startup_ir.mjs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { requestUrl } from "../../tools/workbench_http.mjs";
 
 const NETLIST = "module top(input a, output y); BUF u0 (.A(a), .Y(y)); endmodule";
@@ -82,16 +84,16 @@ test("launcher rejects unknown options and invalid numeric ranges", () => {
   assert.throws(() => parseLauncherArgs(["--netlist"]), /requires a value/);
 });
 
-test("startup manifest validates shared parsers before listening", async () => {
+test("startup manifest validates shared parsers before listening", async t => {
+  const cwd = await mkdtemp(resolve(tmpdir(),"ngb launch "));
+  t.after(() => rm(cwd,{recursive:true,force:true}));
   const options = parseLauncherArgs([
     "--netlist", "design one.v", "--cell-config", "cells one.json",
     "--module", "top", "--focus", "u0", "--no-open"
-  ], { cwd: "C:/eda job", env: {} });
-  const files = new Map([
-    [options.inputs.netlist, NETLIST],
-    [options.inputs.cellConfig, CELL_CONFIG]
-  ]);
-  const manifest = await createStartupManifest(options, async (path) => files.get(path));
+  ], { cwd, env:{} });
+  await writeFile(options.inputs.netlist, NETLIST);
+  await writeFile(options.inputs.cellConfig, CELL_CONFIG);
+  const {manifest} = await createStartupIr(options, () => false);
   const ready = createReadyRecord(options.port, manifest);
 
   assert.equal(manifest.inputs.netlist.name, "design one.v");
@@ -102,10 +104,13 @@ test("startup manifest validates shared parsers before listening", async () => {
   assert.equal(buildStartupUrl(4173, { version: 1, inputs: {}, target: {} }), "http://127.0.0.1:4173/");
 });
 
-test("startup manifest fails before launch for bad config or target", async () => {
-  const badConfig = parseLauncherArgs(["--cell-config", "bad.json", "--no-open"], { cwd: "C:/", env: {} });
-  await assert.rejects(() => createStartupManifest(badConfig, async () => "{}"), /Invalid --cell-config/);
-
-  const badTarget = parseLauncherArgs(["--netlist", "design.v", "--module", "missing", "--no-open"], { cwd: "C:/", env: {} });
-  await assert.rejects(() => createStartupManifest(badTarget, async () => NETLIST), /Module not found/);
+test("startup manifest fails before launch for bad config or target", async t => {
+  const cwd = await mkdtemp(resolve(tmpdir(),"ngb invalid "));
+  t.after(() => rm(cwd,{recursive:true,force:true}));
+  const badConfig = parseLauncherArgs(["--cell-config","bad.json","--no-open"], {cwd,env:{}});
+  await writeFile(badConfig.inputs.cellConfig, "{}");
+  await assert.rejects(createStartupIr(badConfig, () => false), /Cell Config/);
+  const badTarget = parseLauncherArgs(["--netlist","design.v","--module","missing","--no-open"], {cwd,env:{}});
+  await writeFile(badTarget.inputs.netlist, NETLIST);
+  await assert.rejects(createStartupIr(badTarget, () => false), /Module not found/);
 });

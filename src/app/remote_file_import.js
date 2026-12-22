@@ -1,7 +1,7 @@
 import { batchNeedsNetlist, detectQuickInputKind, isNetlistAttachment, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
-import { createRemoteInputSource, readRemoteNetlist } from "./remote_input_source.js";
-import { isAttachmentDescriptor, readRemoteAttachment } from "./remote_attachment_input.js";
-import { classifyFileInput } from "../contracts/file_input.js";
+import { createRemoteInputSource } from "./remote_input_source.js";
+import { isAttachmentDescriptor, readRemoteResult } from "./remote_attachment_input.js";
+import { classifyFileInput, fileCommandKinds } from "../contracts/file_input.js";
 import { createNetlistImportBatch, parseJsonAttachmentFile } from "../domains/netlist/parse_runtime.js";
 
 export function commandFailure(code, message, details = {}) {
@@ -20,7 +20,7 @@ function errorRecord(error) {
   return { code: error.code || "IMPORT_FAILED", message: error.message };
 }
 
-export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readChunk, readFrame }) {
+export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readFrame }) {
   return async function importFiles(job) {
     let request;
     const ensureRequest = () => request ??= importRequests.begin({
@@ -49,7 +49,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
     const adding = name.endsWith(" add");
     const explicitAig = name === "aig add" || (name === "design add" && context().mode === "AIG");
     const compareSide = compareSideFor(context().mode, opts.side, mixed || name.startsWith("design ") || name.startsWith("timing "));
-    if (explicitAig) return graphs.add(files);
+    if (explicitAig && files.every(file => !file.source)) return graphs.add(files);
     if (!files.length) throw commandFailure("INVALID_ARGUMENT", "Choose at least one input file");
     const results = new Array(files.length);
     const entries = [];
@@ -69,6 +69,23 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         throw error;
       }
     }
+    async function fetchModel(file) {
+      const ticket = ensureRequest(), version = context().documentVersion;
+      try {
+        const result = await readRemoteResult(file, id, readFrame, {signal:ticket.signal, onProgress:ticket.update});
+        if (version !== context().documentVersion)
+          throw commandFailure("STALE_DOCUMENT", "Document changed during server import");
+        return result;
+      } finally {
+        if (ticket.signal.aborted) throw cancelled();
+      }
+    }
+    async function prepare(entry) {
+      if (entry.prepared || !entry.file.source || entry.kind === "liberty") return;
+      const result = await fetchModel(entry.file);
+      if (entry.kind !== result.kind) throw commandFailure("WRONG_INPUT_KIND", "File type changed during import");
+      entry.prepared = result.prepared;
+    }
     // Preserve caller order in the receipt. The workspace import order follows
     // the same library/design/attachment policy as local multi-file drops.
     for (const [index, file] of files.entries()) {
@@ -81,17 +98,11 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         }
         let kind = file.source?.kind ?? classifyFileInput(name, file.name, file.text, { deferJson: mixed });
         let prepared;
-        if (isAttachmentDescriptor(file.source)) {
-          if ((kind === "cell-config") !== (name === "cell-config import") ||
-              !mixed && kind !== classifyFileInput(name, file.name, "", {deferJson:true}))
-            throw commandFailure("WRONG_INPUT_KIND", "Attachment type does not match this command");
-          if (kind === "attachment-json") {
-            const ticket = ensureRequest(), target = context().documentVersion;
-            ({kind, prepared} = await readRemoteAttachment(file, id, readFrame,
-              {signal:ticket.signal, onProgress:ticket.update}));
-            if (target !== context().documentVersion)
-              throw commandFailure("STALE_DOCUMENT", "Document changed during attachment classification");
-          }
+        if (file.source) {
+          const explicit = fileCommandKinds[name];
+          if ((explicit && explicit !== kind) || (!explicit && kind === "cell-config"))
+            throw commandFailure("WRONG_INPUT_KIND", "File type does not match this command");
+          if (kind === "auto") ({kind, prepared} = await fetchModel(file));
         } else if (kind === "attachment-json") {
           const ticket = ensureRequest();
           const input = { text: file.text, name: file.name };
@@ -107,6 +118,8 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         if (file.source && kind !== "liberty" && !(kind === "netlist" && file.source.kind === "netlist") &&
             !isAttachmentDescriptor(file.source))
           throw commandFailure("WRONG_INPUT_KIND", "Unsupported streamed file type");
+        if (name === "compare design" && kind !== "netlist")
+          throw commandFailure("INVALID_SIDE", "Compare accepts only Verilog designs");
         if (!mixed && name.startsWith("design ") && !["netlist", "aig"].includes(kind)) {
           throw commandFailure("WRONG_INPUT_KIND", "Expected a Verilog, DOT or BLIF design");
         }
@@ -116,11 +129,27 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         entries.push({ index, file, name:file.name, kind, prepared });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "CANCELLED" || error.code === "STALE_DOCUMENT") throw error;
-        failed(file, index, error);
+        // A table header can identify a Level before its rows fail validation.
+        // Keep that pair together even when the auto parser returned no model.
+        if (mixed && file.source?.kind === "auto" && String(error.code).startsWith("aig.level-")) {
+          entries.push({index, file, name:file.name, kind:"level", invalid:true});
+          failed(file, index, error, "level", {operation:"aig.level.import"});
+        } else failed(file, index, error);
       }
     }
     const pureAig = entries.length > 0 && entries.every(e => e.kind === "aig");
-    if (name === "design add" && pureAig) return graphs.add(files);
+    if (explicitAig || name === "design add" && pureAig) {
+      if (!pureAig) throw commandFailure("DOMAIN_MISMATCH", "Choose only AIG graphs for this collection", {files:receipt()});
+      if (entries.every(e => !e.file.source)) return graphs.add(files);
+      for (const entry of entries) {
+        try { await prepare(entry); }
+        catch (error) {
+          if (error.name === "AbortError" || ["CANCELLED","STALE_DOCUMENT"].includes(error.code)) throw error;
+          failed(entry.file, entry.index, error, entry.kind, {operation:name,stage:"aig.collection.add"});
+        }
+      }
+      return graphs.add(entries.map(e => e.prepared), ensureRequest());
+    }
     if (name === "design add" && entries.some(e => e.kind === "aig")) {
       throw commandFailure("DOMAIN_MISMATCH", "Choose either netlists or AIGs for a design add", {
         files: files.map(file => ({name:file.name, status:"uncommitted"}))
@@ -163,7 +192,8 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
         const level = levelForAig.get(entry);
         if (level && (results[index] || results[level.index])) {
           const other = results[index] ? level : entry;
-          results[other.index] ??= {name:other.name, kind:other.kind, status:"skipped", reason:"Could not read paired file"};
+          results[other.index] ??= {name:other.name, kind:other.kind, status:level.invalid ? "uncommitted" : "skipped",
+            reason:level.invalid ? "Invalid paired Level" : "Could not read paired file"};
           continue;
         }
         if (results[index]) continue;
@@ -180,14 +210,15 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
           if (context().mode === "AIG" && !["netlist", "aig", "level"].includes(kind)) {
             throw commandFailure("DOMAIN_MISMATCH", "Open a netlist before loading this input");
           }
-          if (isAttachmentDescriptor(file.source) && !entry.prepared) {
-            const target = context().documentVersion;
-            details.operation = "import.remote-attachment";
-            ({prepared:entry.prepared} = await readRemoteAttachment(file, id, readFrame,
-              {signal:request.signal, onProgress:request.update}));
-            if (request.signal.aborted) throw cancelled();
-            if (target !== context().documentVersion)
-              throw commandFailure("STALE_DOCUMENT", "Document changed during attachment import");
+          if (file.source && kind !== "liberty") {
+            details.operation = kind === "netlist" ? "import.remote-netlist"
+              : kind === "aig" ? "aig.import" : kind === "level" ? "aig.level.import" : "import.remote-attachment";
+            await prepare(entry);
+          }
+          if (level?.file.source) {
+            details.operation = "aig.level.import";
+            await prepare(level);
+            details.operation = "aig.import";
           }
           if (kind === "cell-config") {
             await loadCellConfig(file, { ...opts, signal: request.signal, preparedAttachment:entry.prepared });
@@ -196,18 +227,14 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             const append = appendable && (adding || seen.has(kind));
             const view = opts.view;
             const options = { kind, label:file.name, request, append, compareSide };
-            if (kind === "netlist" && file.source) {
-              const target = context().documentVersion;
-              details.operation = "import.remote-netlist";
-              options.preparedNetlist = await readRemoteNetlist(file, id, readFrame,
-                { signal:request.signal, onProgress:request.update });
-              if (request.signal.aborted) throw cancelled();
-              if (target !== context().documentVersion)
-                throw commandFailure("STALE_DOCUMENT", "Document changed during server import");
-            }
             if (netlistBatch && kind === "netlist") options.netlistBatch = netlistBatch;
-            if (entry.prepared) options.preparedAttachment = entry.prepared;
-            if (level) options.levelFile = level.file;
+            if (entry.prepared) {
+              if (kind === "netlist") options.preparedNetlist = entry.prepared;
+              else if (kind === "aig") options.preparedAig = entry.prepared;
+              else if (kind === "level") options.preparedLevel = entry.prepared;
+              else if (kind !== "liberty") options.preparedAttachment = entry.prepared;
+            }
+            if (level) options.levelFile = level.prepared ?? level.file;
             if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);
             if (kind === "liberty") {
               options.signal = request.signal;
@@ -216,7 +243,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
               const target = context();
               options.diagnosticContext = { page:target.page, documentId:target.documentId,
                 documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
-              if (file.source) options.source = createRemoteInputSource(file, id, readChunk, readFrame);
+              if (file.source) options.source = entry.prepared ?? createRemoteInputSource(file, id, readFrame);
             }
             if (view) {
               options.deferLayout = view === "search-first";

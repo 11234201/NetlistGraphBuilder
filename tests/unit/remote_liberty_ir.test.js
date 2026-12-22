@@ -35,13 +35,13 @@ async function fixture(t, { brokenLog = false, wrapFiles = files => files } = {}
   const root = await mkdtemp(join(tmpdir(), "ngb-test-ir-"));
   const files = wrapFiles(await createWorkbenchFiles([root], path => basename(path) === "private.lib"));
   const logs = [];
-  const broker = createBroker({ files, libertyIr: true, log: { error(...args) {
+  const broker = createBroker({ files, log: { error(...args) {
     logs.push(args);
     if (brokenLog) throw new Error("log unavailable");
   } } });
   t.after(async () => { broker.close(); await rm(root, { recursive: true, force: true }); });
-  const joinPage = (libertyIr, resume) => broker.handle({
-    version: 1, op: "join", token: broker.pair, libertyIr, ...resume
+  const joinPage = (fileIr, resume) => broker.handle({
+    version: 1, op: "join", token: broker.pair, fileIr, ...resume
   }, false);
   const page = await joinPage(1);
   const peer = await joinPage(1);
@@ -59,7 +59,7 @@ async function fixture(t, { brokenLog = false, wrapFiles = files => files } = {}
     assert.equal(file.source.version, 1);
     const inputId = file.source.id;
     const pull = (index, who) => send("input-ir", { id, inputId, index }, who);
-    const source = createRemoteInputSource(file, id, () => assert.fail("raw input request"), async fields => {
+    const source = createRemoteInputSource(file, id, async fields => {
       const packet = await send("input-ir", fields);
       const json = JSON.stringify(packet);
       assert.equal(json.includes("98765.4321"), false);
@@ -82,7 +82,7 @@ test("server parses gzip after grant, binds the result to a page and retransmits
   assert.equal((await f.command(retry)).status, "executing");
   await assert.rejects(f.command(retry, f.peer), { code: "REQUEST_CONFLICT" });
   await assert.rejects(f.command(["liberty", "load", "cell.lib.gz", "--request-id", id]), { code: "REQUEST_CONFLICT" });
-  await assert.rejects(f.send("input-chunk", { id, inputId, offset: 0 }), { code: "UNAVAILABLE" });
+  await assert.rejects(f.send("input-chunk", { id, inputId, offset: 0 }), { code: "INVALID_STATE" });
   await assert.rejects(pull(0, f.peer), { code: "ACCESS_DENIED" });
   await assert.rejects(pull(1), { code: "INVALID_ARGUMENT" });
   const current = await service().importText(null, { source, name });
@@ -107,7 +107,7 @@ test("unsupported modes refuse text fallback and inline libraries never enter co
   assert.equal(f.page.fileInput, "ir-v1");
   assert.equal(old.fileInput, undefined);
   for (const [args, who] of [
-    [["liberty", "load", "x.lib"], old], [["design", "open", "x.v"]], [["files", "import", "x.v"]]
+    [["liberty", "load", "x.lib"], old], [["design", "open", "x.v"],old], [["files", "import", "x.v"],old]
   ]) assert.equal((await f.command(args, who)).error.code, "UNAVAILABLE");
   const { id, source, name } = await f.queue(["liberty", "load", "--text", sample, "--name", "inline.lib"]);
   await f.send("grant", { id });
@@ -122,7 +122,7 @@ test("negotiated IR accepts only versioned descriptors and never falls back to a
   for (const protocol of [undefined, "ir-v2"])
     assert.throws(() => checkInputFiles(protocol, [{name, source}]), {code:"UNAVAILABLE"});
   checkInputFiles("ir-v1", [{name, source}]);
-  checkInputFiles("legacy", [{name, text:"..."}]);
+  assert.throws(() => checkInputFiles("legacy", [{name, text:"..."}]), {code:"UNAVAILABLE"});
   for (const file of [{name, text:"..."}, {name, source, text:"..."},
     ...[{kind:"other"}, {version:2}, {size:-1}, {id:""}, {text:"..."}, {chunkBytes:10}]
       .map(fields => ({name, source:{...source,...fields}}))])

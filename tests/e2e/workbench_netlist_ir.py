@@ -42,7 +42,7 @@ class NetlistIR(unittest.TestCase):
         self.owner = self.host.pages[self.page["page"]]
 
     def join(self, **options):
-        body = dict(version=1, op="join", token=self.host.pair, libertyIr=1, netlistIr=1)
+        body = dict(version=1, op="join", token=self.host.pair, fileIr=1)
         body.update(options)
         return self.host.handle(body, False)
 
@@ -118,7 +118,7 @@ class NetlistIR(unittest.TestCase):
             request = dict(id=rid, inputId=source["id"], index=0)
             self.error("INVALID_STATE", "input-ir", **request)
             self.send("grant", id=rid)
-            self.error("UNAVAILABLE", "input-chunk", **request)
+            self.error("INVALID_STATE", "input-chunk", **request)
             frame = self.read("input-ir", request)
             self.assertEqual(frame["kind"], "netlist")
             for item in ["identity", "parsed", "modules", "probe"]:
@@ -130,18 +130,19 @@ class NetlistIR(unittest.TestCase):
             self.send("ack", id=rid, result={})
 
     def test_capabilities_inline_text_and_explicit_extensions(self):
-        for who in (self.join(libertyIr=0), self.join(netlistIr=0), self.join(netlistIr=True)):
+        for who in (self.join(fileIr=0), self.join(fileIr="1"), self.join(fileIr=True)):
             self.assertEqual(self.issue("design", "open", self.file.name, who=who)["error"]["code"], "UNAVAILABLE")
             self.error("UNAVAILABLE", "restore-open", who=who, serverRef="missing")
-        for args in [("files", "import", "--text", DESIGN), ("design", "open", "unexpected.json")]:
-            self.assertEqual(self.issue(*args)["error"]["code"], "UNAVAILABLE")
+        self.assertEqual(self.issue("design", "open", "missing.json")["error"]["code"], "ENOENT")
         self.error("ACCESS_DENIED", "import", argv=["design", "open", "--text", DESIGN])
         self.assertEqual(self.issue("design", "open", "bad\x00name.v")["error"]["code"], "INVALID_ARGUMENT")
-        for command in [("design", "open"), ("design", "add"), ("compare", "design", "A")]:
+        for command in [("design", "open"), ("design", "add"), ("compare", "design", "A"), ("files", "import")]:
             rid, files = self.queued(*command, "--text", DESIGN)
             self.assertEqual(files[0]["name"], "pasted input")
+            self.assertEqual(files[0]["source"]["kind"], "auto")
             self.send("grant", id=rid)
-            self.read("input-ir", dict(id=rid, inputId=files[0]["source"]["id"], index=0))
+            frame = self.read("input-ir", dict(id=rid, inputId=files[0]["source"]["id"], index=0))
+            self.assertIn("netlist", frame["tokens"])
             self.send("ack", id=rid, result={})
             self.reload()
             self.error("ACCESS_DENIED", "restore-open", serverRef=files[0]["source"]["serverRef"])
@@ -165,6 +166,45 @@ class NetlistIR(unittest.TestCase):
         request = self.restore(descriptor["serverRef"])
         self.assertNotEqual(request["inputId"], descriptor["id"])
         self.send("restore-close", **request)
+
+    def test_aig_level_and_detected_inputs_keep_their_original_kind_on_restore(self):
+        blif = ".model cut\n.inputs a b\n.outputs y\n.names a b y\n11 1\n.end\n"
+        level = "ci,newCiLv\na,2\n"
+        cases = [
+            (("design", "open"), "cut.BLIF", blif, "aig"),
+            (("aig", "add"), "cut.data", blif, "aig"),
+            (("level", "open"), "metadata.csv", level, "level"),
+            (("files", "import"), "cut.level", level, "level"),
+            (("files", "import"), "detected.csv", level, "auto"),
+            (("files", "import"), "no_ext", blif, "auto"),
+        ]
+        for command, name, contents, kind in cases:
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(contents.encode())
+                rid, files = self.queued(*command, name)
+                first = files[0]["source"]
+                self.assertEqual(first["kind"], kind)
+                self.send("grant", id=rid)
+                frame = self.read("input-ir", dict(id=rid, inputId=first["id"], index=0))
+                self.assertIn("identity", frame["tokens"])
+                self.send("ack", id=rid, result={})
+                self.reload()
+                ref = first["serverRef"]
+                restored = self.send("restore-open", serverRef=ref)["file"]["source"]
+                self.assertNotEqual(first["id"], restored["id"])
+                self.assertEqual(dict(first, id=restored["id"]), restored)
+                args = dict(id=ref, inputId=restored["id"])
+                self.assertEqual(self.read("restore-ir", dict(args, index=0))["tokens"], frame["tokens"])
+                self.send("restore-close", **args)
+
+    def test_aig_add_preparation_failure_revokes_earlier_inputs_and_names_each_file(self):
+        (self.root / "first.dot").write_text("digraph {}", encoding="utf8")
+        reply = self.issue("aig", "add", "first.dot", "missing.aig")
+        self.assertEqual(reply["status"], "failed")
+        self.assertEqual(reply["error"]["files"], [{"name":"first.dot", "status":"uncommitted"},
+                                                   {"name":"missing.aig", "status":"failed"}])
+        self.assertFalse(self.host.jobs[reply["requestId"]].sources)
+        self.assertNotIn(str(self.root), json.dumps(reply))
 
     def test_independent_restore_revalidates_page_and_rejects_stale_ids(self):
         rid, files = self.queued("design", "open", self.file.name)

@@ -1,17 +1,12 @@
 import { createDomainWorkspaceStorage } from "./domain_workspace_storage.js";
-import { createSourceIdentity } from "./source_identity.js";
+import { aigFileIdentity, aigFileRef, aigSourceCharacters, aigSourceRecord, hasServerAig, sameAigIdentity } from "./aig_source.js";
+export { aigSourceCharacters } from "./aig_source.js";
 import { defaultAigNormalizationVersion, isAigNormalizationVersion } from "../contracts/aig_identity.js";
 
 const manifestKey = "ngb.aig-collection.v1";
 const sourcePrefix = "ngb.aig-source.";
 const levelVersion = 1;
 export const collectionLimits = Object.freeze({ graphs: 64, characters: 32 * 1024 * 1024 });
-
-export function aigSourceCharacters(source) {
-  if (source.levelFile !== undefined && (!source.levelFile || typeof source.levelFile.name !== "string" || typeof source.levelFile.text !== "string"))
-    throw new Error("Invalid AIG Level attachment");
-  return source.text.length + (source.levelFile?.text.length || 0);
-}
 
 export function createAigCollectionStorage(readStorage) {
   const legacy = createDomainWorkspaceStorage(readStorage);
@@ -21,7 +16,7 @@ export function createAigCollectionStorage(readStorage) {
     const file = source.levelFile;
     if (!file) return null;
     if (!levelIdentities.has(file)) levelIdentities.set(file,
-      { version: levelVersion, ...createSourceIdentity(file.name, file.text) });
+      { version: levelVersion, ...aigFileIdentity(file) });
     return levelIdentities.get(file);
   }
   let failedSources;
@@ -62,17 +57,19 @@ export function createAigCollectionStorage(readStorage) {
         stage = "source";
         failedRecordId = id;
         if (written.get(id) !== source) {
-          storage.setItem(sourcePrefix + id, JSON.stringify(source));
+          storage.setItem(sourcePrefix + id, JSON.stringify(aigSourceRecord(source)));
           written.set(id, source);
         }
-        const { normalizationVersion = defaultAigNormalizationVersion(source.format) } = view || {};
-        return { id, identity: identity || createSourceIdentity(source.name, source.text),
+        const { normalizationVersion = defaultAigNormalizationVersion(source.format ?? source.parsed?.format),
+          viewport, selectedId, presentationPolicy, focus, panels, mapping, pathSourceMismatch } = view || {};
+        return { id, identity: identity || aigFileIdentity(source),
           levelIdentity: levelIssue ? levelIssue.expected : levelRecord(source),
-          view: { ...view, normalizationVersion } };
+          view: { normalizationVersion, viewport, selectedId, presentationPolicy, focus, panels, mapping, pathSourceMismatch } };
       });
       stage = "manifest";
       failedRecordId = undefined;
-      storage.setItem(manifestKey, JSON.stringify({ version: 3, activeId, records, serial }));
+      const version = entries.some(({ source }) => hasServerAig(source)) ? 4 : 3;
+      storage.setItem(manifestKey, JSON.stringify({ version, activeId, records, serial }));
       failedSources = null;
       return true;
     } catch (error) {
@@ -94,7 +91,7 @@ export function createAigCollectionStorage(readStorage) {
       return { activeId: id, entries: [{ id, source, view }] };
     }
     const manifest = JSON.parse(raw);
-    if (manifest.version !== 3 || !Array.isArray(manifest.records) || manifest.records.length > collectionLimits.graphs)
+    if (![3, 4].includes(manifest.version) || !Array.isArray(manifest.records) || manifest.records.length > collectionLimits.graphs)
       throw new Error("Invalid AIG collection manifest");
     // A damaged member is recoverable only when the manifest unambiguously
     // names every graph. Never resolve an invalid reference by filename.
@@ -112,29 +109,29 @@ export function createAigCollectionStorage(readStorage) {
     let characters = 0;
     for (const { id, view, identity, levelIdentity } of manifest.records) {
       try {
-        const source = JSON.parse(storage.getItem(sourcePrefix + id));
-        if (typeof source?.text !== "string" || typeof source.name !== "string" ||
-            createSourceIdentity(source.name, source.text).fingerprint !== identity?.fingerprint)
+        const { levelFile, ...graph } = JSON.parse(storage.getItem(sourcePrefix + id));
+        const source = aigSourceRecord(graph, manifest.version === 4);
+        const actualIdentity = aigFileIdentity(source);
+        if (!sameAigIdentity(actualIdentity, identity))
           throw new Error("AIG collection source missing or mismatched: " + id);
         // Older v3 records had no Level identity. Migrate those after their
         // normal import. Newer records explicitly distinguish no attachment.
         let levelIssue;
-        if (source.levelFile != null && (typeof source.levelFile.name !== "string" || typeof source.levelFile.text !== "string") ||
-            source.levelFile === null) {
-          delete source.levelFile;
-          levelIssue = { expected: { version: 0 } };
-        } else if (levelIdentity !== undefined) {
+        if (levelFile !== undefined) {
+          try { source.levelFile = aigFileRef(levelFile, manifest.version === 4); }
+          catch (error) { levelIssue = { expected: { version: 0 }, error }; }
+        }
+        if (!levelIssue && (levelIdentity !== undefined || manifest.version === 4)) {
           const actual = levelRecord(source);
-          if (actual ? levelIdentity?.version !== levelVersion || actual.name !== levelIdentity.name ||
-            actual.size !== levelIdentity.size || actual.fingerprint !== levelIdentity.fingerprint : levelIdentity !== null) {
-            levelIssue = { expected: levelIdentity };
+          if (actual ? levelIdentity?.version !== levelVersion || !sameAigIdentity(actual, levelIdentity) : levelIdentity !== null) {
+            levelIssue = { expected: levelIdentity ?? { version: 0 } };
           }
         }
         const size = aigSourceCharacters(source);
         if (size + characters > collectionLimits.characters) throw new Error("Archived AIG sources exceed the collection limit");
         const { normalizationVersion = 1 } = view || {};
         if (!isAigNormalizationVersion(normalizationVersion)) throw new Error("Unsupported AIG identity version: " + id);
-        entries.push({ id, source, view: { ...view, normalizationVersion }, identity, ...(levelIssue && { levelIssue }) });
+        entries.push({ id, source, view: { ...view, normalizationVersion }, identity: actualIdentity, ...(levelIssue && { levelIssue }) });
         characters += size;
       } catch (error) {
         unavailable.push({ id, name: typeof identity?.name === "string" ? identity.name.slice(-160) : "", error });

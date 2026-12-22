@@ -46,7 +46,7 @@ export function bindAigCollection({ document, registry, get, diagnostics, setSta
       changeGraph(id, recovering ? "recover" : "select", searchFirst, withoutLevels),
     saveFile(id, level) {
       const file = collection.file(id, level);
-      if (!file) return;
+      if (!file || file.serverRef || typeof file.text !== "string") return;
       try {
         download.text(file.text, sanitizeDownloadFileName(file.name) || (level ? "levels.level" : "design.txt"));
       } catch (error) {

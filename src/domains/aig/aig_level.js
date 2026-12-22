@@ -58,10 +58,10 @@ function resolvePoint({ names, inputs }, row, file) {
   return candidate;
 }
 
-function bindReports(model, file) {
+function bindReports(model, file, rows) {
   let points;
   const reports = new Map();
-  for (const row of readAigLevelRows(file)) {
+  for (const row of rows) {
     // One header governs the file. Shorthand can only name primary inputs.
     points ??= indexLevelPoints(model, row.inputOnly);
     const node = resolvePoint(points, row, file);
@@ -138,10 +138,11 @@ function deriveLevels(model, reports, file, ciInputs) {
 // Model identity, source mappings and edge IDs come from the original design.
 // Replacement starts propagation at PI defaults plus this file's initial seeds.
 export function applyAigLevelFile(imported, file) {
-  if (typeof file.text !== "string" || file.text.length > AIG_IMPORT_LIMITS.sourceCharacters)
+  if (!file.parsed && (typeof file.text !== "string" || file.text.length > AIG_IMPORT_LIMITS.sourceCharacters))
     throw aigError("Level input must be text within the AIG source size limit", file, {}, "aig.level-limit");
-  const ciInputs = isAigCiLevelText(file.text) ? bindAigCiLevels(imported, file) : null;
-  const reports = ciInputs ? new Map() : bindReports(imported.model, file);
+  const ci = file.parsed ? file.parsed.format === "ci" : isAigCiLevelText(file.text);
+  const ciInputs = ci ? bindAigCiLevels(imported, file, file.parsed?.rows) : null;
+  const reports = ci ? new Map() : bindReports(imported.model, file, file.parsed?.rows ?? readAigLevelRows(file));
   const nodes = deriveLevels(imported.model, reports, file, ciInputs);
   const model = { ...imported.model, nodes, hasInputLevelOffsets: nodes.some(node => node.kind === "pi" && node.level > 0) };
   return freezeAig({ ...imported, model, analysis: analyzeAig(model),

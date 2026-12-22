@@ -9,6 +9,17 @@ import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
 import { makePickerDocument, descendants, eventOf } from "../helpers/server_picker_dom.js";
 
+import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
+import { parseTextInput } from "../../native/file_ir/parse_text.js";
+
+function serverRecord(kind, name, text) {
+  const source = {kind, id:name, version:1, compressed:false, size:Buffer.byteLength(text),
+    ...(kind === "netlist" && {serverRef:"opaque-server-ref"})};
+  const model = parseTextInput(kind, text, name);
+  const [frame] = encodeFileIrFrames(model, source);
+  return {file:{name, source}, frame};
+}
+
 function importer(loadText, initialMode = "Single", importRequests = createImportRequests()) {
   const errors = [], requests = [];
   let mode = initialMode;
@@ -199,6 +210,27 @@ test("ambiguous remote Level pairs return an ordered receipt identifying the con
     return true;
   });
   assert.deepEqual(requests, []);
+});
+
+test("a malformed auto-detected CI Level never publishes its paired AIG by itself", async () => {
+  const logs = [];
+  const error = Object.assign(new Error("Invalid newCiLv"), {code:"aig.level-value"});
+  const run = createRemoteFileImport({
+    context:() => ({mode:"AIG",documentVersion:1}),
+    importRequests:createImportRequests(), priority:getQuickInputPriority,
+    readFrame:async ({inputId}) => { assert.equal(inputId,"csv"); throw error; },
+    loadText:() => assert.fail("Cannot commit the graph"),
+    logFile:(...fields) => logs.push(fields)
+  });
+  const file = (name,kind,id) => ({name,source:{kind,id,version:1,size:50,compressed:false,serverRef:"opaque-server-ref"}});
+  const files = [file("core.blif","aig","graph"),file("core.csv","auto","csv")];
+  await assert.rejects(run({name:"files import",id:"pair",opts:{},files}), reason => {
+    assert.deepEqual(reason.files.map(row => row.status),["uncommitted","failed"]);
+    return reason.files[1].error.code === error.code;
+  });
+  assert.equal(logs.length,1);
+  assert.equal(logs[0][0],error);
+  assert.equal(logs[0][3].operation,"aig.level.import");
 });
 
 test("same-name remote graph and Level files report the member whose validation failed", async () => {
@@ -399,7 +431,7 @@ for (const live of [false, true]) test(`pagehide cancels both outstanding ${live
   const running = bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
     providerPort: { readSource: () => ({ model: { provider: live ? { designId: "chip" } : null } }) },
     readNetlist:() => ({mode:"Single"}), logProcess:(...args) => logs.push(args)});
-  await untilMicrotask(() => pending.length === 2, "both long polls");
+  await untilSettled(() => pending.length === 2, "both long polls");
   handlers.get("pagehide")();
   handlers.get("pagehide")();
   await running;
@@ -542,6 +574,7 @@ for (const [field,before,after] of [
   const actions = [], jobs = ["cancelled", "valid", "superseded", "graph-info"], loaded = [], waits = [], acknowledged = [], logs = [];
   let graph = false, targetValue = before;
   const response = (body, ok = true) => ({ ok, json:async () => body });
+  const report = serverRecord("timing","sample.rpt","point at rt slack\ndata 1 0 -1");
   let inputs = 0, acks = 0;
   const wait = fn => { queueMicrotask(fn); return 0; };
   const w = {
@@ -552,7 +585,7 @@ for (const [field,before,after] of [
       const b = JSON.parse(options.body);
       actions.push([b.op, b.id]);
       if (actions.length > 32) return response({error:{code:"PAGE_UNAVAILABLE", message:"Test request limit"}}, false);
-      if (b.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"legacy"});
+      if (b.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"ir-v1"});
       if (b.op === "poll") {
         waits.push(b.waitMs);
         const id = jobs.shift();
@@ -566,8 +599,9 @@ for (const [field,before,after] of [
       if (b.op === "inputs") {
         if (b.id === "cancelled") return response({error:{code:"CANCELLED", message:"Cancelled"}}, false);
         if (++inputs === 1) throw Error("Connection lost during transfer");
-        return response({files:[{name:"sample.rpt", text:"data"}]});
+        return response({files:[report.file]});
       }
+      if (b.op === "input-ir") return response({frame:report.frame});
       if (b.op === "grant") {
         if (b.id === "superseded") targetValue = after;
         return response({granted:true});
@@ -589,7 +623,7 @@ for (const [field,before,after] of [
       graphs:{list:()=>[{id:"g1"}, {id:"g2"}]}
     },
     readNetlist:()=>({mode:field === "pair" || field === "activeSide" ? "Compare" : "Single", documentId:"top", [field]:targetValue}), priority:getQuickInputPriority, importRequests:createImportRequests(),
-    loadText:async text=>{ loaded.push(text); return "timing"; }, logProcess:(...args)=>logs.push(args), setStatus(){}
+    loadText:async (text, options)=>{ assert.equal(text, undefined); loaded.push(options.preparedAttachment.timing.records[0].point); return "timing"; }, logProcess:(...args)=>logs.push(args), setStatus(){}
   });
   assert.deepEqual(loaded,["data"]);
   assert.deepEqual(waits,[5000,5000,5000,5000,5000]);
@@ -607,10 +641,10 @@ for (const [field,before,after] of [
   ]);
 });
 
-async function untilMicrotask(predicate, description) {
+async function untilSettled(predicate, description) {
   for (let turn = 0; turn < 500; turn++) {
     if (predicate()) return;
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 1));
   }
   throw new Error("Did not settle: " + description);
 }
@@ -620,6 +654,8 @@ async function untilMicrotask(predicate, description) {
 async function pickerBridge(t, retryFailure) {
   const dom = makePickerDocument(), chrome = new Map(), listeners = new Map();
   const jobs = new Map(), receipts = new Map(), queue = [], loaded = [], attempts = [], logs = [];
+  const record = name => serverRecord("netlist", name, name === "bad.v" && !repaired ?
+    "module broken; endmodule" : "module valid; endmodule");
   let waitingPoll, delayedJob, importCalls = 0, uuid = 0, revision = 1, repaired = false;
   const response = (body, ok = true) => ({ok, json:async () => body});
   dom.document.getElementById = id => {
@@ -640,12 +676,12 @@ async function pickerBridge(t, retryFailure) {
     location:{hash:"#ngb=token", pathname:"/", search:""},
     history:{replaceState() {}}, performance:{getEntriesByType:() => []},
     crypto:{randomUUID:() => "picker-retry-" + ++uuid},
-    setTimeout:callback => { queueMicrotask(callback); return 0; },
+    setTimeout:callback => setTimeout(callback, 1),
     setInterval:() => 0, clearInterval() {},
     addEventListener:(name, handler) => listeners.set(name, handler),
     async fetch(_url, options) {
       const body = JSON.parse(options.body);
-      if (body.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"legacy"});
+      if (body.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"ir-v1"});
       if (body.op === "list") return response({path:"/work", roots:["/work"], number:1, total:2,
         entries:["good.v", "bad.v"].map(name => ({name, handle:"ngb-file:" + name}))});
       if (body.op === "poll") {
@@ -669,8 +705,9 @@ async function pickerBridge(t, retryFailure) {
       }
       if (body.op === "inputs") return response({files:jobs.get(body.id).handles.map(handle => {
         const name = handle.slice("ngb-file:".length);
-        return {name, text:name === "bad.v" && !repaired ? "broken" : "module valid; endmodule"};
+        return record(name).file;
       })});
+      if (body.op === "input-ir") return response({frame:record(body.inputId).frame});
       if (body.op === "grant") return response({granted:true});
       if (body.op === "status") return response(receipts.get(body.id) || {requestId:body.id, status:"executing"});
       if (body.op === "ack") {
@@ -687,7 +724,8 @@ async function pickerBridge(t, retryFailure) {
     priority:getQuickInputPriority, importRequests:createImportRequests(),
     loadText:async (text, options) => {
       attempts.push({name:options.label, append:options.append});
-      if (text === "broken") throw Object.assign(new Error("invalid Verilog"), {code:"INVALID_INPUT"});
+      assert.equal(text, undefined);
+      if (options.preparedNetlist.parsed.modules[0].name === "broken") throw Object.assign(new Error("invalid Verilog"), {code:"INVALID_INPUT"});
       if (!options.append) loaded.length = 0;
       loaded.push(options.label); revision++;
       return "netlist";
@@ -699,7 +737,7 @@ async function pickerBridge(t, retryFailure) {
     waitingPoll?.(response({})); waitingPoll = null;
     await binding;
   });
-  await untilMicrotask(() => chrome.get("serverFiles")?.onclick, "pairing the picker");
+  await untilSettled(() => chrome.get("serverFiles")?.onclick, "pairing the picker");
   await chrome.get("serverFiles").onclick();
   for (const checkbox of descendants(dom.control("entries")).filter(node => node.type === "checkbox")) {
     checkbox.checked = true; checkbox.onchange(eventOf("change"));
@@ -717,7 +755,7 @@ test("a lost HTTP response with a network code keeps retry policy for the alread
   await h.control("submit").onclick();
   assert.match(h.control("status").textContent, /connection lost/);
   h.releaseEnqueued();
-  await untilMicrotask(() => h.receipts.has("picker-retry-1"), "the enqueued retry receipt");
+  await untilSettled(() => h.receipts.has("picker-retry-1"), "the enqueued retry receipt");
   assert.deepEqual(h.loaded, ["good.v", "bad.v"]);
   assert.deepEqual(h.attempts.at(-1), {name:"bad.v", append:true});
   assert.equal(h.importCalls(), 2);

@@ -19,7 +19,8 @@ const { NGB_SSH_HOST: host, NGB_REMOTE_ROOT: root, NGB_LIBERTY_STREAM_SOURCE: so
 const attachments = process.env.NGB_TEST_ATTACHMENT_IR === "1";
 assert.ok(host && !/^[-\s]/.test(host), "Set NGB_SSH_HOST");
 assert.ok(root?.startsWith("/"), "Set NGB_REMOTE_ROOT to the absolute server checkout");
-if (!attachments) assert.ok(source?.startsWith("/") && /\.lib$/i.test(source), "Set NGB_LIBERTY_STREAM_SOURCE to the remote synthetic .lib");
+const needsLibrary = !attachments && process.env.NGB_TEST_NETLIST_IR !== "1" && process.env.NGB_TEST_AIG_IR !== "1";
+if (needsLibrary) assert.ok(source?.startsWith("/") && /\.lib$/i.test(source), "Set NGB_LIBERTY_STREAM_SOURCE to the remote synthetic .lib");
 const output = process.env.NGB_LIBERTY_STREAM_OUTPUT || "dc_runs";
 await mkdir(output, { recursive: true });
 const adapters = (process.env.NGB_ADAPTERS || "node").split(",").map(value => value.trim());
@@ -37,7 +38,7 @@ let report, state, launcher, samples, frames;
 function failure(error, phase = report.phase) {
   const code = String(error.code || "FAILED");
   report.failures.push({ phase, code: /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "FAILED",
-    location: error.stack?.match(/(?:remote_liberty_ir|netlist_ir_pages|attachment_ir_pages)\.mjs:\d+:\d+/)?.[0] });
+    location: error.stack?.match(/(?:remote_liberty_ir|netlist_ir_pages|attachment_ir_pages|aig_ir_pages)\.mjs:\d+:\d+/)?.[0] });
 }
 async function ssh(...args) {
   const { stdout } = await exec("ssh", [...sshOptions, host, remote(args)], { windowsHide: true, timeout: 130000 });
@@ -52,7 +53,7 @@ async function command(tab, ...args) {
     if (receipt?.error?.code === "WAIT_TIMEOUT" && receipt.jobStatus === "executing") return receipt;
     if (receipt?.status === "cancelled" && receipt.error?.code === "CANCELLED") return receipt;
     if (receipt?.requestId === "bad-A" && receipt.status === "failed") return receipt;
-    if (attachments && ["failed", "partial"].includes(receipt?.status)) return receipt;
+    if (!needsLibrary && ["failed", "partial"].includes(receipt?.status)) return receipt;
     if (receipt?.error?.code) throw Object.assign(new Error("Command failed"), { code: receipt.error.code });
     throw error;
   }
@@ -380,15 +381,15 @@ async function prepare(adapter) {
     printf '%s' 'library(a){cell(ODD){pin(X,Y){direction:input;}pin(RESULT){direction:output;function:"X & Y";}}}' > "$scratch/alpha.lib"
     printf '%s' 'library(b){cell(TAIL){pin(X,Y){direction:input;}pin(R){direction:output;function:"X | Y";}}}' | gzip -c > "$scratch/beta.lib.gz"
     printf '%s\\n' 'library(t){cell(C){pin(Y){direction:output' 'function:"A";}}}' > "$scratch/invalid.lib"
-    stat -c %s -- "$1"`, "fixture", attachments ? "" : source)).split(/\r?\n/);
-  if (!attachments) {
+    stat -c %s -- "$1"`, "fixture", needsLibrary ? source : "")).split(/\r?\n/);
+  if (needsLibrary) {
     report.sourceBytes = Number(size);
     assert.ok(report.sourceBytes > 64 * 1024 ** 2, "Use a large writeLargeLiberty fixture");
   }
   assert.match(posix.basename(scratch), /^remote_liberty_ir_[A-Za-z0-9]{6}$/);
   report.remoteRun = posix.basename(scratch);
   state = scratch + "/state.json";
-  launcher = ["env", "NGB_EXPERIMENTAL_LIBERTY_IR=1", "NGB_LOG_DIR=" + scratch + "/logs"];
+  launcher = ["env", "NGB_LOG_DIR=" + scratch + "/logs"];
   if (adapter === "elf") {
     const binary = process.env.NGB_NATIVE_BINARY || root + "/build/native/ngb";
     assert.ok(binary.startsWith("/"));
@@ -427,7 +428,7 @@ async function run(adapter) {
     const files = attachments && await prepareAttachmentFiles(put);
     const port = randomInt(20000, 31000), local = randomInt(32000, 46000);
     const launch = [...launcher, "start", "--no-open", "--no-interactive", "--port", port,
-      "--state-file", state, "--browse-root", scratch, ...(attachments ? files.args : ["--browse-root", posix.dirname(source)])];
+      "--state-file", state, "--browse-root", scratch, ...(attachments ? files.args : needsLibrary ? ["--browse-root", posix.dirname(source)] : [])];
     report.phase = "SSH startup";
     server = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", "-L",
       `127.0.0.1:${local}:127.0.0.1:${port}`, host, remote(launch)], { windowsHide: true });
@@ -447,6 +448,9 @@ async function run(adapter) {
       const plain = new URL(ready.url);
       plain.port = String(local);
       await verifyAttachmentPages({context, url:plain.href, pairUrl:url.href, report, command, files});
+    } else if (process.env.NGB_TEST_AIG_IR === "1") {
+      const {verifyAigPages} = await import("./aig_ir_pages.mjs");
+      await verifyAigPages({context, url:url.href, report, command, put});
     } else if (process.env.NGB_TEST_NETLIST_IR === "1") {
       await verifyNetlistPages({context, url:url.href, report, command, put});
     } else await verify(context, url, scratch);

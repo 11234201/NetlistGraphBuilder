@@ -107,9 +107,11 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
     static void Check(bool valid) {
         if (!valid) throw WorkbenchError("INVALID_IR", "Invalid file parser output");
     }
-    static Json Diagnostic(const Json &error, unsigned depth = 0) {
+    static Json Diagnostic(const Json &error, unsigned depth = 0, bool location = false) {
         Json clean = Json::object();
-        for (const auto *key : {"name", "message", "code", "stack"}) {
+        const std::initializer_list<const char *> details = {"file", "severity", "message", "code", "objectId"};
+        const std::initializer_list<const char *> summary = {"name", "message", "code", "stack"};
+        for (const auto *key : location ? details : summary) {
             const auto field = error.find(key);
             if (field == error.end() || !field->is_string()) continue;
             auto text = field->get<std::string>();
@@ -129,6 +131,16 @@ class FileIrJob : public std::enable_shared_from_this<FileIrJob> {
         }
         for (const auto *key : {"line", "column"})
             if (error.contains(key) && error.at(key).is_number_unsigned()) clean[key] = error.at(key);
+        if (location) {
+            if (clean.contains("file") && clean.at("file").get<std::string>().find_first_of("/\\") != std::string::npos)
+                clean.erase("file");
+            for (const auto *key : {"inputCount", "work", "limit", "nodes"})
+                if (error.contains(key) && error.at(key).is_number_unsigned()) clean[key] = error.at(key);
+            if (error.contains("objectId") && error.at("objectId").is_null()) clean["objectId"] = nullptr;
+            return clean;
+        }
+        if (error.contains("diagnostic") && error.at("diagnostic").is_object())
+            clean["diagnostic"] = Diagnostic(error.at("diagnostic"), depth, true);
         if (depth < 3 && error.contains("cause") && error.at("cause").is_object())
             clean["cause"] = Diagnostic(error.at("cause"), depth + 1);
         return clean;

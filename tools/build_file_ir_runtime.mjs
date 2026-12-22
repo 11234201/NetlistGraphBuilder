@@ -21,12 +21,14 @@ function dependency(variable, commit, license) {
   const git = (...args) => execFileSync("git", ["-C", path, ...args], { encoding: "utf8" }).trim();
   if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain"))
     throw new Error("Unexpected revision or modified dependency: " + variable);
+  if (process.argv[3] === "--verify-only") return path;
   copyFileSync(join(path, "LICENSE"), join(out, license));
   licenses.push(license + "\n" + readFileSync(join(path, "LICENSE"), "utf8"));
   return path;
 }
 const qjs = dependency("NGB_QUICKJS_DIR", "db870fd4619bf8c659cf85dd092101ea2a1a8a07", "QUICKJS-NG-LICENSE.txt");
 const zlib = dependency("NGB_ZLIB_DIR", "da607da739fa6047df13e66a2af6b8bec7c2a498", "ZLIB-LICENSE.txt");
+if (process.argv[3] === "--verify-only") process.exit(0);
 
 // Embed only the transitive static dependencies of the parser entry.
 const entry = "native/file_ir/parse_input.js";

@@ -82,9 +82,10 @@ try {
   page.on("request", request => {
     if (request.method() !== "POST" || !request.url().endsWith("/__ngb/workbench")) return;
     const packet = request.postDataJSON();
-    if (packet.op === "input-chunk") {
-      const entry = report.transport[packet.id] ||= { chunks: 0, lastOffset: 0 };
-      entry.chunks++; entry.lastOffset = packet.offset;
+    if (packet.op === "input-chunk") report.raw = (report.raw || 0) + 1;
+    if (packet.op === "input-ir") {
+      const entry = report.transport[packet.id] ||= { requests:0 };
+      entry.requests++;
     }
   });
   await page.goto(ready.pairUrl);
@@ -100,7 +101,8 @@ try {
   const started = performance.now();
   await ok("--request-id", "large-liberty", "liberty", "load", large);
   report.importMs = performance.now() - started;
-  assert.ok(report.transport["large-liberty"].lastOffset >= 64 * 1024 ** 2);
+  assert.ok(report.transport["large-liberty"].requests > 0);
+  assert.equal(report.raw ?? 0, 0);
   const loaded = await ok("liberty", "status");
   assert.equal(loaded.cellCount, 2); assert.match(loaded.source, /numeric_128\.lib/);
   await ok("selection", "set", "u");
@@ -116,14 +118,14 @@ try {
   assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
   report.checks.push("files import gzip source descriptor and decompression");
 
-  // Delay real chunk transport so cancellation necessarily intersects a source read.
+  // Hold a result request while the independent cancellation lane runs.
   await page.route("**/__ngb/workbench", async route => {
     const packet = route.request().postDataJSON();
-    if (packet?.op === "input-chunk" && packet.id === "cancel-liberty") await new Promise(resolve => setTimeout(resolve, 200));
+    if (packet?.op === "input-ir" && packet.id === "cancel-liberty") await new Promise(resolve => setTimeout(resolve, 200));
     await route.continue().catch(() => {});
   });
   const cancelling = command("--request-id", "cancel-liberty", "liberty", "load", large);
-  await waitFor(() => report.transport["cancel-liberty"]?.chunks > 0, "first cancellation source chunk");
+  await waitFor(() => report.transport["cancel-liberty"]?.requests > 0, "first result request");
   await ok("liberty", "cancel");
   const cancelled = await cancelling;
   assert.equal(cancelled.status, "cancelled", JSON.stringify(cancelled));
@@ -184,6 +186,7 @@ try {
     assert.ok(await page.locator(`#${mount} [data-edge-ids*="cell:r:cell:r:q"]`).count());
   }
   assert.equal(await page.locator("#layoutProviderSelect").inputValue(), "native-layered");
+  assert.equal(report.raw ?? 0, 0);
   const finalLogs = await exportLog("final_process_log.jsonl");
   assert.equal(finalLogs.filter(row => row.details?.code === "layout.provider-failed").length, 0);
   report.checks.push("Single/Compare Focused DFF self-loop remains visible without provider fallback");

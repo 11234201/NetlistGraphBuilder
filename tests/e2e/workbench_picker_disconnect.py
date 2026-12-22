@@ -19,10 +19,10 @@ from workbench_transport import handle_post, peer_closed
 
 def verify_idle_expiration():
     log = Mock()
-    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log, Mock())
     service.events.retain_control = True
     try:
-        page = service.handle({"version":1,"op":"join","token":service.pair}, False)
+        page = service.handle({"version":1,"op":"join","token":service.pair,"fileIr":1}, False)
         service.pages[page["page"]].seen -= 45
         service.expire_inactive()
         service.expire_inactive()
@@ -41,10 +41,10 @@ def verify_idle_expiration():
 
 def verify_poll_disconnect():
     log = Mock()
-    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log, Mock())
     server, client = socket.socketpair()
     try:
-        page = service.handle({"version":1,"op":"join","token":service.pair}, False)
+        page = service.handle({"version":1,"op":"join","token":service.pair,"fileIr":1}, False)
         request = dict(page, version=1, op="poll", waitMs=1000)
         payload = json.dumps(request).encode()
         headers = Message()
@@ -76,7 +76,7 @@ def verify_poll_disconnect():
 
 def verify_subscription_error():
     log = Mock()
-    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log, Mock())
     try:
         error = ConnectionResetError("test subscriber reset")
         handler = Mock(path="/api/workbench/events", command="GET", client_address=("127.0.0.1", 1),
@@ -101,11 +101,12 @@ def verify(read_fails):
             raise AssertionError("picker read was not released")
         if read_fails:
             raise OSError("late test read failure")
-        return {"name":"one.v", "text":"fixture"}
+        return SimpleNamespace(name="one.v", size=7, close=Mock())
     log = Mock()
-    service = WorkbenchService(Grammar(str(ROOT)), SimpleNamespace(roots=[str(ROOT)], default_path=str(ROOT), read=read), log)
+    files = SimpleNamespace(roots=[str(ROOT)], default_path=str(ROOT), open_source=read)
+    service = WorkbenchService(Grammar(str(ROOT)), files, log, Mock())
     try:
-        page = service.handle({"version":1,"op":"join","token":service.pair}, False)
+        page = service.handle({"version":1,"op":"join","token":service.pair,"fileIr":1}, False)
         def browser(op, **fields):
             return service.handle(dict(page, version=1, op=op, **fields), False)
         job = service.handle({"version":1, "op":"command", "argv":["files","submit"], "page":page["page"]}, True)

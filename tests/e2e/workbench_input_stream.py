@@ -1,6 +1,6 @@
 """Bounded Liberty input delivery and failure ownership in the Python host."""
-import base64
-import os
+import gzip
+import json
 import sys
 import tempfile
 import threading
@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from liberty_ir_job import resolve_runtime
 from workbench_protocol import CommandError, Grammar
 from workbench_server_files import WorkbenchFiles
 from workbench_service import WorkbenchService
@@ -24,9 +25,9 @@ class InputStreamTest(unittest.TestCase):
         self.log = Mock()
         self.log.contains.return_value = False
         self.files = WorkbenchFiles([str(self.root)],str(self.root / "state.lib"),str(self.root / "private"),self.log)
-        self.service = WorkbenchService(Grammar(str(ROOT)),self.files,self.log)
+        self.service = WorkbenchService(Grammar(str(ROOT)), self.files, self.log, resolve_runtime(str(ROOT)))
         self.addCleanup(self.service.close)
-        self.page = self.service.handle({"version":1,"op":"join","token":self.service.pair},False)
+        self.page = self.service.handle({"version":1,"op":"join","token":self.service.pair,"fileIr":1},False)
         self.send("poll",context={"documentVersion":1,"documentId":"library-test"})
 
     def send(self, operation, **fields):
@@ -45,38 +46,53 @@ class InputStreamTest(unittest.TestCase):
             operation()
         self.assertEqual(error.exception.code,code)
 
+    def read_frame(self, rid, source, index=0):
+        for _ in range(30):
+            result = self.send("input-ir", id=rid, inputId=source["id"], index=index)
+            if not result.get("pending"):
+                return result["frame"]
+        self.fail("No result frame")
+
     def test_large_source_is_bounded_retryable_and_job_scoped(self):
-        size = 17 * 1024 * 1024 + 3
-        with (self.root / "large.lib").open("wb") as stream:
-            stream.truncate(size)
-        rid,item = self.load("large.lib")
+        path = self.root / "large.lib"
+        with path.open("wb") as stream:
+            stream.write(b"/* private text")
+            for _ in range(17):
+                stream.write(b" " * 1024 ** 2)
+            stream.write(b"*/library(a){cell(TAIL){pin(X){direction:input;}}}")
+        rid,item = self.load(path.name)
         self.assertEqual(set(item),{"name","source"})
         source = item["source"]
-        chunk = lambda offset: self.send("input-chunk",id=rid,inputId=source["id"],offset=offset)
-        self.fails("INVALID_STATE",lambda:chunk(0))
+        self.assertEqual(source["size"], path.stat().st_size)
+        self.assertNotIn("chunkBytes", source)
+        self.fails("INVALID_STATE", lambda: self.read_frame(rid, source))
         self.send("grant",id=rid)
-        for offset in (-1,0.5,"0",True,size+1):
-            self.fails("INVALID_ARGUMENT",lambda:chunk(offset))
-        self.fails("ACCESS_DENIED",lambda:self.send("input-chunk",id=rid,inputId="invalid",offset=0))
-        result = chunk(0)
-        self.assertEqual(len(base64.b64decode(result["data"])),source["chunkBytes"])
-        self.assertEqual(chunk(0),result)
-        self.assertEqual(chunk(size),dict(offset=size,data="",eof=True))
-        other = self.service.handle({"version":1,"op":"join","token":self.service.pair},False)
-        self.fails("ACCESS_DENIED",lambda:self.service.handle(dict(other,version=1,op="input-chunk",id=rid,inputId=source["id"],offset=0),False))
+        for index in (-1, 0.5, "0", True, 1):
+            self.fails("INVALID_ARGUMENT", lambda: self.read_frame(rid, source, index))
+        self.fails("ACCESS_DENIED", lambda: self.read_frame(rid, {"id":"invalid"}))
+        result = self.read_frame(rid, source)
+        self.assertTrue(result["done"])
+        self.assertIn("TAIL", result["tokens"])
+        self.assertNotIn("private text", json.dumps(result))
+        self.assertEqual(self.read_frame(rid, source), result)
+        other = self.service.handle({"version":1,"op":"join","token":self.service.pair,"fileIr":1}, False)
+        self.fails("ACCESS_DENIED", lambda:self.service.handle(dict(other,version=1,op="input-ir",id=rid,
+                                                                   inputId=source["id"],index=0),False))
         sources = list(self.service.jobs[rid].sources.values())
         self.send("ack",id=rid,result={})
         self.assertTrue(all(source.closed for source in sources))
-        self.fails("INVALID_STATE",lambda:chunk(0))
-        self.assertEqual(self.load("large.lib",("design","open"))["error"]["code"],"FILE_LIMIT")
+        self.fails("INVALID_STATE", lambda: self.read_frame(rid, source))
+        rid,item = self.load(path.name, ("design","open"))
+        self.assertEqual(item["source"]["kind"], "liberty")
 
-    def test_compressed_bytes_are_not_decoded_by_the_host_and_disconnect_closes_them(self):
-        data = bytes([31,139,8,0,255])
+    def test_compressed_bytes_are_only_decoded_by_the_parser_and_disconnect_closes_sources(self):
+        data = gzip.compress(b"library(a){cell(SMALL){pin(X){direction:input;}}}")
         (self.root / "small.LIB.GZ").write_bytes(data)
         rid,item = self.load("small.LIB.GZ",("files","import"))
         self.send("grant",id=rid)
-        result = self.send("input-chunk",id=rid,inputId=item["source"]["id"],offset=0)
-        self.assertEqual(base64.b64decode(result["data"]),data)
+        self.assertTrue(item["source"]["compressed"])
+        self.assertEqual(item["source"]["size"], len(data))
+        self.assertIn("SMALL", self.read_frame(rid, item["source"])["tokens"])
         sources = list(self.service.jobs[rid].sources.values())
         self.send("leave")
         self.assertTrue(all(source.closed for source in sources))
@@ -94,19 +110,20 @@ class InputStreamTest(unittest.TestCase):
         self.send("grant",id=rid)
         sources = list(self.service.jobs[rid].sources.values())
         path.write_text("library(changed) {}",encoding="utf8")
-        self.fails("FILE_CHANGED",lambda:self.send("input-chunk",id=rid,inputId=item["source"]["id"],offset=0))
+        self.fails("FILE_CHANGED",lambda:self.read_frame(rid, item["source"]))
         receipt = self.send("status",id=rid)
         self.assertEqual(receipt["status"],"executing")
-        self.assertEqual(items[1]["text"],"module next; endmodule")
-        self.assertTrue(all(source.closed for source in sources))
+        self.assertTrue(sources[0].closed)
+        self.assertFalse(sources[1].closed)
+        self.assertIn("next", self.read_frame(rid, items[1]["source"])["tokens"])
         self.assertEqual(self.log.write.call_count,1)
         details = self.log.write.call_args.kwargs
         self.assertIsInstance(details["error"],CommandError)
-        self.assertEqual(details["operation"],"input-chunk")
+        self.assertEqual(details["operation"],"input-ir")
         self.assertEqual(details["requestId"],rid)
         self.assertEqual(details["documentId"],"library-test")
         self.assertEqual(details["fileName"],"cell.lib")
-        self.fails("ACCESS_DENIED",lambda:self.send("input-chunk",id=rid,inputId=item["source"]["id"],offset=0))
+        self.fails("ACCESS_DENIED",lambda:self.read_frame(rid, item["source"]))
         result = {"partial":True,"files":[{"name":"cell.lib","status":"failed"},{"name":"next.v","status":"committed"}]}
         final = self.send("ack",id=rid,result=result)
         self.assertEqual(final["status"],"partial")
@@ -121,17 +138,17 @@ class InputStreamTest(unittest.TestCase):
         source = next(iter(self.service.jobs[rid].sources.values()))
         entered, release = threading.Event(),threading.Event()
         failures = []
-        def delayed(offset):
+        def delayed(index):
             entered.set()
             if not release.wait(5):
                 raise RuntimeError("Read was not released")
             raise OSError("late I/O failure")
         def read():
             try:
-                self.send("input-chunk",id=rid,inputId=item["source"]["id"],offset=0)
+                self.read_frame(rid, item["source"])
             except Exception as error:
                 failures.append(error)
-        with patch.object(source,"read_chunk",side_effect=delayed):
+        with patch.object(source,"read_frame",side_effect=delayed):
             worker = threading.Thread(target=read)
             worker.start()
             try:
@@ -168,7 +185,7 @@ class InputStreamTest(unittest.TestCase):
                 original_lock.release()
 
         source.lock = CloseBeforeUnlock()
-        source.read_chunk(0)
+        source.read_bytes(0)
         self.assertTrue(source.closed)
         self.assertIsNone(source.owner)
         self.assertTrue(source.stream.closed)
@@ -185,7 +202,7 @@ class InputStreamTest(unittest.TestCase):
         self.fails("FILE_LIMIT",lambda:self.send("picker-files",id=rid,argv=["files","import","cell.lib","large.v"]))
         self.assertTrue(all(source.closed for source in previous))
         self.assertFalse(self.service.jobs[rid].sources)
-        self.fails("ACCESS_DENIED",lambda:self.send("input-chunk",id=rid,inputId=selected["files"][0]["source"]["id"],offset=0))
+        self.fails("ACCESS_DENIED",lambda:self.read_frame(rid, selected["files"][0]["source"]))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ import {countWorkbenchWorkers,verifyResourceLimits} from "./workbench_resource_a
 const {chromium} = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const project = resolve(fileURLToPath(new URL("../..",import.meta.url)));
 const adapter = process.argv[2] || "npm";
-const launchers = {npm:[process.execPath,join(project,"tools/serve.mjs")], elf:[join(project,"build/native/ngb")],
+const launchers = {npm:[process.execPath,join(project,"tools/serve.mjs")], elf:[resolve(process.env.NGB_NATIVE_BINARY || join(project,"build/native/ngb"))],
   python:[process.env.NGB_PYTHON || "python3",join(project,"tools/serve.py")],windows:[process.env.NGB_WINDOWS_EXE]};
 const [exe,...prefix] = launchers[adapter];
 if (!exe) throw new Error("Set NGB_WINDOWS_EXE to the extracted offline launcher");

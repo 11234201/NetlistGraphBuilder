@@ -11,7 +11,6 @@ import { createFileIrReader } from "../../src/foundation/file_ir_frames.js";
 // Reuse a fully materialized source. This test never synthesizes or skips bytes.
 const source = resolve(process.env.NGB_LIBERTY_STREAM_SOURCE || "missing-source.lib");
 const sourceBytes = (await stat(source)).size;
-const useIr = process.env.NGB_EXPERIMENTAL_LIBERTY_IR === "1";
 const dataDelayMs = Number(process.env.NGB_LIBERTY_DATA_DELAY_MS || 0);
 assert.ok(Number.isFinite(dataDelayMs) && dataDelayMs >= 0);
 const python = process.env.NGB_LIBERTY_PYTHON;
@@ -38,7 +37,7 @@ const report = { source, sourceBytes, artifacts: dir, host: python ? "python" : 
   metadata: { measuredAt: new Date().toISOString(), nodeVersion: process.version,
     hostBinarySha256: execFileSync("sha256sum", [hostBinary], { encoding: "utf8" }).split(/\s+/)[0],
     cpuModel: (await readFile("/proc/cpuinfo", "utf8")).match(/^model name\s*:\s*(.+)$/m)?.[1] },
-  useIr, dataDelayMs, transport: {}, pageErrors: [], checks: [] };
+  useIr:true, dataDelayMs, transport: {}, pageErrors: [], checks: [] };
 const cpuByPid = new Map(), initialCpu = new Map();
 const responses = [];
 let peakParserRss = 0;
@@ -127,10 +126,7 @@ try {
       return response;
     };
   }, dataDelayMs);
-  if (useIr) {
-    await page.locator("#fileInput").setInputFiles(design);
-    await page.locator('#schematicMount [data-node-id="cell:u"]').first().waitFor({state:"attached"});
-  } else await ok("design", "open", design);
+  await ok("design", "open", design);
   await ok("liberty", "load", initial);
   const timeoutCheck = await run(["--request-id", "cancel-after-timeout", "liberty", "load", source], 1000);
   assert.equal(timeoutCheck.error?.code, "WAIT_TIMEOUT");
@@ -213,20 +209,15 @@ try {
   for (const item of received) if (item.error) throw item.error;
   report.data.responseBodyBytes = received.reduce((sum, item) => sum + item.sizes.responseBodySize, 0);
   report.data.dataExchangeBytes = received.reduce((sum, item) => sum + Object.values(item.sizes).reduce((a,b) => a+b, 0), 0);
-  if (useIr) {
-    assert.equal(report.data.raw, 0);
-    const frames = received.filter(item => item.frame);
-    report.data.frameBodyBytes = frames.reduce((sum, item) => sum + item.sizes.responseBodySize, 0);
-    assert.ok(frames.length && frames.length === report.data.frames);
-    const read = createFileIrReader({ kind: "liberty", id: frames[0].frame.id });
-    const model = frames.map(item => read(item.frame)).at(-1);
-    assert.deepEqual(Object.keys(model.cells).sort(), ["ODD", "TAIL"]);
-    assert.equal(model.cells.TAIL.pins.R.function, "X ^ Y");
-    report.data.tail = true;
-  } else {
-    assert.equal(transport.requests, Math.ceil(sourceBytes / 1024 ** 2));
-    assert.equal(transport.lastOffset, Math.floor((sourceBytes - 1) / 1024 ** 2) * 1024 ** 2);
-  }
+  assert.equal(report.data.raw, 0);
+  const frames = received.filter(item => item.frame);
+  report.data.frameBodyBytes = frames.reduce((sum, item) => sum + item.sizes.responseBodySize, 0);
+  assert.ok(frames.length && frames.length === report.data.frames);
+  const read = createFileIrReader({ kind: "liberty", id: frames[0].frame.id });
+  const model = frames.map(item => read(item.frame)).at(-1);
+  assert.deepEqual(Object.keys(model.cells).sort(), ["ODD", "TAIL"]);
+  assert.equal(model.cells.TAIL.pins.R.function, "X ^ Y");
+  report.data.tail = true;
   report.cpu = { hostSeconds: cpuByPid.get("host") - initialCpu.get("host"),
     parserSeconds: [...cpuByPid].filter(([pid]) => String(pid).startsWith("parser-")).reduce((sum, [,s]) => sum+s, 0),
     browserSeconds: [...cpuByPid].filter(([pid]) => typeof pid === "number").reduce((sum, [pid, seconds]) => sum + seconds - (initialCpu.get(pid) || 0), 0) };

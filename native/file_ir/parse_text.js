@@ -1,5 +1,7 @@
 // Pure text input boundary used by the embedded engine and Node workers.
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { detectQuickInputKind } from "../../src/contracts/file_input.js";
+import { prepareLibertyImport } from "../../src/domains/netlist/liberty_import.js";
 import { createSourceIdentity } from "../../src/persistence/source_identity.js";
 import { importTimingSource, importTimingJson } from "../../src/domains/netlist/timing_import.js";
 import { getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
@@ -28,6 +30,17 @@ function parseGolden(input) {
 
 export function parseTextInput(kind, text, name, target) {
   switch (kind) {
+    case "auto": {
+      const type = detectQuickInputKind(text, {name, deferJson:true});
+      if (type === "attachment-json") return parseTextInput(type, text, name);
+      if (type === "liberty") {
+        const steps = prepareLibertyImport(text, {name});
+        let step;
+        do { step = steps.next(); } while (!step.done);
+        return {kind:type, model:step.value};
+      }
+      return {kind:type, model:parseTextInput(type, text, name)};
+    }
     case "netlist": {
       const parsed = parseVerilog(text);
       if (!parsed.modules.length)
@@ -49,11 +62,12 @@ export function parseTextInput(kind, text, name, target) {
       if (typeof value === "string") throw new TypeError("Cell Config must be an object");
       return parseCellConfig(value);
     }
-    case "aig": return importAigSource(text, {name});
+    case "aig": return {name, size:text.length, identity:createSourceIdentity(name, text), parsed:importAigSource(text, {name})};
     case "level": {
       const file = {name, text};
-      return isAigCiLevelText(text) ? {format:"ci", rows:[...readAigCiLevelRows(file)]}
+      const parsed = isAigCiLevelText(text) ? {format:"ci", rows:[...readAigCiLevelRows(file)]}
         : {format:"level", rows:[...readAigLevelRows(file)]};
+      return {name, size:text.length, identity:createSourceIdentity(name, text), parsed};
     }
     default: throw new Error("Unknown input kind");
   }

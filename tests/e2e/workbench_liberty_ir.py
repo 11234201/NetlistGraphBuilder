@@ -21,7 +21,7 @@ from workbench_service import WorkbenchService
 
 def fixture():
     if "--version" in sys.argv:
-        print("ngb-file-ir/1")
+        print("ngb-file-ir/2")
         return
     message = json.loads(sys.stdin.buffer.readline())
     check = unittest.TestCase()
@@ -38,6 +38,7 @@ def fixture():
     if name == "error.lib":
         send(error={"name": "SyntaxError", "code": "liberty.syntax-error", "message": "Bad syntax",
                     "line": 2, "column": 9, "stack": "at file:///hidden/src/parser/liberty_lexer.js:1:9",
+                    "diagnostic": {"line": 6, "column": 1, "file": "/hidden/input", "source": "hidden"},
                     "cause": {"message": "Original error", "stack": "at ngb:/src/parser/liberty_parser.js:1:9"}})
         sys.exit(1)
     if name == "malformed.lib":
@@ -82,7 +83,7 @@ class RemoteLibrary(unittest.TestCase):
         self.addCleanup(parser.stop)
         self.service = WorkbenchService(Grammar(str(ROOT)), files, self.log, sys.executable)
         self.addCleanup(self.service.close)
-        self.page = self.join(libertyIr=1)
+        self.page = self.join(fileIr=1)
         self.assertEqual(self.page["fileInput"], "ir-v1")
         self.send("poll", context={"documentVersion": 3, "documentId": "netlist-test"})
 
@@ -121,18 +122,32 @@ class RemoteLibrary(unittest.TestCase):
         self.assertEqual(raised.exception.code, code)
         return raised.exception
 
+    def test_offline_package_ignores_even_a_valid_development_override(self):
+        app = str(self.root / "app")
+        binary = self.root / "runtime" / ("ngb-file-ir.exe" if os.name == "nt" else "ngb-file-ir")
+        with patch.dict(os.environ, NGB_FILE_IR_RUNTIME=sys.executable), patch("liberty_ir_job.subprocess.run") as run:
+            run.return_value = Mock(returncode=0, stdout=b"ngb-file-ir/2\n")
+            with self.assertRaisesRegex(ValueError, "bundled"):
+                resolve_runtime(app, packaged=True)
+            run.assert_not_called()
+            binary.parent.mkdir()
+            binary.touch(mode=0o700)
+            self.assertEqual(resolve_runtime(app, packaged=True), str(binary))
+            self.assertEqual(run.call_args[0][0], [str(binary), "--version"])
+
     def test_preflight_capability_filter_and_inline_redaction(self):
         with patch.dict(os.environ, NGB_FILE_IR_RUNTIME="relative"):
             with self.assertRaises(ValueError):
                 resolve_runtime(str(self.root))
         with patch.dict(os.environ, NGB_FILE_IR_RUNTIME=sys.executable):
             self.assertEqual(resolve_runtime(str(self.root)), sys.executable)
-            with patch("liberty_ir_job.subprocess.run", return_value=Mock(returncode=0, stdout=b"ngb-file-ir/2\n")):
+            with patch("liberty_ir_job.subprocess.run", return_value=Mock(returncode=0, stdout=b"ngb-file-ir/1\n")):
                 with self.assertRaises(ValueError):
                     resolve_runtime(str(self.root))
-        for words, page in [(("liberty", "load", "t.lib"), self.join()), (("design", "open", "n.v"), self.page),
-                            (("files", "import", "t.v"), self.page)]:
-            self.assertEqual(self.issue(*words, page=page)["error"]["code"], "UNAVAILABLE")
+        for page in (self.join(), self.join(libertyIr=1, netlistIr=1, attachmentIr=1)):
+            self.assertNotIn("fileInput", page)
+            for words in [("liberty", "load", "t.lib"), ("design", "open", "n.v"), ("files", "import", "t.v")]:
+                self.assertEqual(self.issue(*words, page=page)["error"]["code"], "UNAVAILABLE")
         missing = self.issue("liberty", "load", "private.lib")
         self.assertNotIn(str(self.root), json.dumps(missing))
         self.assertEqual(missing["error"]["code"], "ENOENT")
@@ -150,8 +165,8 @@ class RemoteLibrary(unittest.TestCase):
             get = lambda: self.read(fields, 0)
             self.failure("INVALID_STATE", get)
             self.send("grant", id=fields["id"])
-            self.failure("UNAVAILABLE", lambda: self.send("input-chunk", offset=0, **fields))
-            other = self.join(libertyIr=1)
+            self.failure("INVALID_STATE", lambda: self.send("input-chunk", offset=0, **fields))
+            other = self.join(fileIr=1)
             self.failure("ACCESS_DENIED", lambda: self.service.handle(
                 dict(other, version=1, op="input-ir", index=0, **fields), False))
             for invalid in (True, 2, -1, "0"):
@@ -204,7 +219,7 @@ class RemoteLibrary(unittest.TestCase):
         self.send("ack", id=fields["id"], error={"code": "FILE_CHANGED"})
         fields = self.begin("reload.lib")
         self.send("grant", id=fields["id"])
-        connected = self.join(page=self.page["page"], resume=self.page["resume"], reload=True, libertyIr=1)
+        connected = self.join(page=self.page["page"], resume=self.page["resume"], reload=True, fileIr=1)
         self.failure("PAGE_UNAVAILABLE", lambda: self.read(fields, 0))
         self.page = connected
         self.failure("INVALID_STATE", lambda: self.read(fields, 0))
@@ -241,6 +256,7 @@ class RemoteLibrary(unittest.TestCase):
         diagnostic = err.details["inputDiagnostic"]
         self.assertEqual(diagnostic["line"], 2)
         self.assertEqual(diagnostic["column"], 9)
+        self.assertEqual(diagnostic["diagnostic"], {"line": 6, "column": 1})
         self.assertIn("liberty_lexer.js:1:9", diagnostic["stack"])
         self.assertNotIn("hidden", json.dumps(diagnostic))
         self.assertEqual(diagnostic["cause"]["message"], "Original error")

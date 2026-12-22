@@ -47,8 +47,8 @@ export function createInputRestore(files, attach, transfer, report) {
       const { canonical, stamp } = input.fileIdentity();
       if (canonical !== saved.canonical || stamp !== saved.stamp || input.name !== saved.name)
         throw failure("FILE_CHANGED", "Saved file has changed. Reselect the file.");
-      active.task = attach(input, active.id, false, "netlist");
-      return {file:{name:input.name,source:{id:active.id,version:1,kind:"netlist",
+      active.task = attach(input, active.id, false, saved.kind);
+      return {file:{name:input.name,source:{id:active.id,version:1,kind:saved.kind,
         size:input.size,compressed:false,serverRef:active.ref}}};
     } catch (error) {
       if (input) await input.close().catch(() => {});
@@ -63,7 +63,7 @@ export function createInputRestore(files, attach, transfer, report) {
     return shown;
   }
   return async (page, request) => {
-    if (!page.netlistIr) throw failure("UNAVAILABLE", "Netlist restore is unavailable");
+    if (!page.fileIr) throw failure("UNAVAILABLE", "File restore is unavailable");
     if (request.op === "restore-open") return open(page, request);
     const active = page.restoring;
     if (!active?.task || request.id !== active.ref || request.inputId !== active.id) throw denied();

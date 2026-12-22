@@ -18,7 +18,6 @@ const quote = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$
 const posixQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const baseEnv = {...process.env, NGB_LOG_DIR:logs};
 delete baseEnv.NGB_RUNTIME;
-delete baseEnv.NGB_EXPERIMENTAL_LIBERTY_IR;
 
 function invocation(args, path = entry) {
   return windows ? {command:shell, args:["/d", "/s", "/c", '"' + [path, ...args].map(quote).join(" ") + '"'], windowsVerbatimArguments:true}
@@ -125,24 +124,8 @@ async function verifySelection() {
   assert.deepEqual(actual.args, [...(windows ? ["-3"] : []), "-u", join(root, "tools", "serve.py"), ...expected]);
   passed("unusable Node falls back to Python, including Windows py -3");
 
-  if (!windows) {
-    for (const requested of ["auto", "python"]) {
-      result = await run([], {env:{...env, NGB_RUNTIME:requested, NGB_TEST_PROBE_NODE:"1",
-        NGB_EXPERIMENTAL_LIBERTY_IR:"1", NGB_FILE_IR_RUNTIME:join(scratch, "missing-file-parser")}});
-      assert.equal(result.code, 1);
-      assert.equal(result.stdout, "");
-      const failures = records(result).filter(row => row.event === "bootstrap.failed");
-      assert.equal(failures.length, 1);
-      assert.equal(failures[0].details.code, "RUNTIME_UNAVAILABLE");
-      assert.equal(failures[0].details.error.name, "BootstrapError");
-    }
-    passed("experimental Liberty IR refuses to start a raw-transfer host");
-    result = await run([], {env:{...env, NGB_RUNTIME:"python",
-      NGB_EXPERIMENTAL_LIBERTY_IR:"1", NGB_FILE_IR_RUNTIME:join(bin, "python")}});
-    assert.equal(result.code, 0);
-    assert.equal(JSON.parse(result.stdout).candidate, "python3");
-    passed("Python can select its bundled parser when the experimental engine is available");
-  }
+  // Actual parser absence and compatibility are exercised by startup_file_ir.py.
+  // These probe programs model runtime selection before the host starts.
 
   result = await run([], {env:{...env, NGB_RUNTIME:"python", NGB_TEST_PROBE_PY:"1", NGB_TEST_PROBE_PYTHON3:"1"}});
   assert.equal(JSON.parse(result.stdout).candidate, "python");
@@ -316,7 +299,16 @@ async function verifyParentDeath(runtime, origin) {
     let stopped = false;
     while (Date.now() < deadline) {
       try { await fetch(ready.url, {signal:AbortSignal.timeout(500)}); }
-      catch { stopped = true; break; }
+      catch {
+        // Socket closure can precede unlinking the state file. Require both
+        // within the original deadline and propagate unrelated read failures.
+        try { await readFile(state); }
+        catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          stopped = true;
+          break;
+        }
+      }
       await new Promise(done => setTimeout(done,100));
     }
     assert.ok(stopped, runtime + " server must exit after " + origin + " caller exits");

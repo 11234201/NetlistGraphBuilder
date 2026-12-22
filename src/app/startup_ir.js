@@ -1,7 +1,7 @@
 import { normalizeStartupTarget } from "../persistence/startup_codec.js";
 import { workbenchCall } from "./remote_connection.js";
 import { checkInputFiles, readRemoteNetlist, requestInputFrame } from "./remote_input_source.js";
-import { readRemoteAttachment } from "./remote_attachment_input.js";
+import { readRemoteResult } from "./remote_attachment_input.js";
 
 const verified = new WeakSet();
 const storageKey = "ngb.startup.access";
@@ -62,7 +62,7 @@ export async function fetchStartupIr(token, fetchImpl, signal) {
       const name = file.name;
       inputs[key] = key === "netlist"
         ? {name, preparedNetlist:await readRemoteNetlist(file, null, pull, {signal})}
-        : {name, preparedAttachment:(await readRemoteAttachment(file, null, pull, {signal})).prepared};
+        : {name, preparedAttachment:(await readRemoteResult(file, null, pull, {signal})).prepared};
     }
     signal?.throwIfAborted();
     const prepared = {version:2, inputs, target};
