@@ -22,6 +22,7 @@ from workbench_display import format_prompt_startup
 from workbench_protocol import CommandError, Grammar
 from workbench_server_files import WorkbenchFiles, canonical, inside, opened_path
 from workbench_service import WorkbenchService
+from liberty_ir_job import resolve_runtime
 from workbench_transport import BrowserServer, ControlEndpoint, control_call, handle_post
 from http_responses import RESPONSES
 from provider_proxy import ProviderProxy, ProviderProxyError, parse_provider_endpoint, read_provider_token
@@ -412,6 +413,11 @@ def main(argv=None):
                 print(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
             print("status={}".format(status))
             return 1 if status == "running" else 0
+        liberty_runtime = None
+        if os.environ.get("NGB_EXPERIMENTAL_LIBERTY_IR") == "1":
+            if args.netlist or args.timing or args.cell_config:
+                raise ValueError("Startup files are unavailable on the experimental Liberty IR server")
+            liberty_runtime = resolve_runtime(ROOT, WINDOWS_PACKAGE)
         provider_token = read_provider_token(token_fd=args.provider_token_fd) if args.provider else None
         manifest = create_manifest(args)
         parent_pid = os.getppid()
@@ -483,7 +489,7 @@ def main(argv=None):
     service = None
     try:
         server.files = WorkbenchFiles(args.roots, state["stateFile"], temporary.name, LOG)
-        service = WorkbenchService(grammar,server.files,LOG)
+        service = WorkbenchService(grammar,server.files,LOG,liberty_runtime)
         server.provider = ProviderProxy(args.provider, provider_token, service.pair, LOG)
         def dispatch(body, admin):
             if admin and isinstance(body,dict) and body.get("version") == 1:

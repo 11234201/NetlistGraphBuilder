@@ -1,12 +1,17 @@
 param(
   [switch]$SkipTests,
   [string]$PackageSuffix = "",
+  [string]$ExperimentalFileIrDirectory = "",
   [string]$AcceptanceReport = $env:NGB_RELEASE_REPORT
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "dist"))
+
+if ($ExperimentalFileIrDirectory -and -not $PackageSuffix) {
+  throw "The experimental parser is restricted to development packages with a suffix."
+}
 
 function Assert-BuildPath([string]$Path) {
   $resolved = [System.IO.Path]::GetFullPath($Path)
@@ -120,13 +125,23 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "styles.css") -Destination $appRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot "src") -Destination $appRoot -Recurse
 $hostTools = Join-Path $appRoot "tools"
 New-Item -ItemType Directory -Path $hostTools | Out-Null
-foreach ($file in @("serve.py", "provider_proxy.py", "http_responses.py", "terminal_log.py", "log_retention.py", "workbench_protocol.py",
+foreach ($file in @("serve.py", "liberty_ir_job.py", "provider_proxy.py", "http_responses.py", "terminal_log.py", "log_retention.py", "workbench_protocol.py",
                     "workbench_service.py", "workbench_events.py", "workbench_server_files.py", "workbench_transport.py", "workbench_display.py", "workbench_client.py")) {
   Copy-Item -LiteralPath (Join-Path (Join-Path $repoRoot "tools") $file) -Destination $hostTools
 }
 $pythonBuild = if ($env:NGB_BUILD_PYTHON) { $env:NGB_BUILD_PYTHON } else { "python" }
 & $pythonBuild -I (Join-Path $repoRoot "tools\windows-launcher\package_runtime.py") $packageRoot
 if ($LASTEXITCODE -ne 0) { throw "Could not build the private Windows runtime." }
+if ($ExperimentalFileIrDirectory) {
+  $parserDirectory = (Resolve-Path -LiteralPath $ExperimentalFileIrDirectory).Path
+  $parser = Join-Path $parserDirectory "ngb-file-ir.exe"
+  $protocol = & $parser --version
+  if ($LASTEXITCODE -ne 0 -or $protocol -cne "ngb-file-ir/1") { throw "Incompatible offline file parser." }
+  Copy-Item -LiteralPath $parser -Destination (Join-Path $packageRoot "runtime")
+  foreach ($notice in @("QUICKJS-NG-LICENSE.txt", "ZLIB-LICENSE.txt")) {
+    Copy-Item -LiteralPath (Join-Path $parserDirectory $notice) -Destination $packageRoot
+  }
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot "tools\eda\ngb.tcl") -Destination $packageRoot
 
 $elkTarget = Join-Path $appRoot "vendor\elkjs-0.11.1\lib"

@@ -152,14 +152,267 @@ extern "C" int __wrap_fsync(int fd) {
     return __real_fsync(fd);
 }
 
+#ifdef NGB_FILE_IR
+// The test executable doubles as a parser peer so the real private stream,
+// child lifetime and premature EOF paths are exercised without a JS engine.
+static int TestParser() {
+    const auto *sentinel = std::getenv("NGB_TEST_PRIVATE_FD");
+    Require(sentinel && fcntl(std::atoi(sentinel), F_GETFD) < 0 && errno == EBADF, "Parser inherited a host descriptor");
+    std::string header;
+    std::getline(std::cin, header);
+    auto input = Json::parse(header);
+    Require(input.size() == 6 && input.at("version") == 1 && input.at("kind") == "liberty",
+            "Unexpected parser descriptor");
+    const auto name = ngb::Field(input,"name");
+    if (name == "stall.lib") {
+        for (;;) pause();
+    }
+    const std::string text(std::istreambuf_iterator<char>(std::cin), {});
+    Require(input.at("size") == text.size() && text == "library(secret){}", "Parser input was truncated or replaced");
+    Require(input.at("compressed") == (name == "sample.LIB.GZ"), "Wrong gzip flag");
+    if (name == "invalid.lib") {
+        Json error = {{"name","SyntaxError"}, {"message","Missing closing brace"}, {"code","liberty.syntax-error"},
+                      {"line",2}, {"column",9}, {"stack","file:///hidden/src/parser/liberty_lexer.js:1:9"},
+                      {"cause",{{"message","Bad token"}}}, {"source",text}};
+        std::cout << Json{{"error",error}} << std::endl;
+        return 1;
+    }
+    if (name == "big.lib") {
+        std::cout << std::string(256 * 1024 + 129, 'x') << std::endl;
+        return 0;
+    }
+    const auto emit = [&](unsigned index, bool done) {
+        Json frame = {{"id",name == "wrong.lib" ? Json("another-job") : input.at("id")},
+                      {"index",index}, {"kind","liberty"}, {"version",1}, {"done",done}, {"tokens",Json::array({0})},
+                      {"byteLength",3}, {"checksum",30474473}};
+        if (name == "empty.lib") frame["tokens"].clear();
+        if (name == "zero.lib") frame["byteLength"] = 0;
+        std::cout << Json{{"frame",frame}} << std::endl;
+    };
+    if (name == "exit.lib" || name == "wrong.lib") {
+        emit(0, true);
+        return name == "exit.lib" ? 1 : 0;
+    }
+    emit(0, false);
+    emit(1, true);
+    return 0;
+}
+
+static void VerifyFileIr(const fs::path &root) {
+    const auto sentinel = fcntl(STDOUT_FILENO, F_DUPFD, 10);
+    Require(sentinel >= 0, "Cannot create descriptor sentinel");
+    setenv("NGB_TEST_PRIVATE_FD", std::to_string(sentinel).c_str(), 1);
+    setenv("NGB_EXPERIMENTAL_LIBERTY_IR", "1", 1);
+    auto broker = std::make_shared<ngb::WorkbenchBroker>(
+        ngb::WorkbenchFiles({root.string()}, root / "state", root / "private", root / "logs"),
+        (root / "state").string(), "ir");
+    unsetenv("NGB_EXPERIMENTAL_LIBERTY_IR");
+    const auto join = [&](int version) {
+        return broker->Handle({{"version",1},{"op","join"},{"token",broker->m_pair},{"libertyIr",version}},false);
+    };
+    const auto page = join(1), peer = join(1), legacy = join(0);
+    Require(page.at("fileInput") == "ir-v1" && !legacy.contains("fileInput"), "Wrong IR capability response");
+    const auto send = [&](const std::string &op, Json fields = Json::object(), bool other = false) {
+        fields.update(other ? peer : page);
+        fields.update(Json{{"version",1},{"op",op}});
+        return broker->Handle(fields,false);
+    };
+    const auto issue = [&](Json args, const Json &who) {
+        return broker->Handle({{"version",1},{"op","command"},{"argv",args},{"cwd",root.string()},
+                               {"page",who.at("page")}},true);
+    };
+    const auto reject = [&](const char *code, const auto &action) -> Json {
+        try { action(); }
+        catch (const ngb::WorkbenchError &e) {
+            Require(e.m_code == code, ("Expected " + std::string(code) + ", got " + e.m_code).c_str());
+            return ngb::WorkbenchFailure(e).at("error");
+        }
+        throw std::runtime_error("Unexpectedly accepted an invalid IR request");
+    };
+    Require(issue({"liberty","load","x.lib"},legacy)["error"]["code"] == "UNAVAILABLE", "Legacy page accepted IR");
+    Require(issue({"files","import","x.v"},page)["error"]["code"] == "UNAVAILABLE", "Unexpected text fallback");
+    const auto missing = issue({"liberty","load","missing.lib"},page);
+    Require(missing.at("error").at("code") == "ENOENT" && missing.dump().find(root.string()) == std::string::npos,
+            "IR error disclosed an absolute path");
+    const std::string secret = "library(secret){}";
+    const auto start = [&](const std::string &name) {
+        const auto file = root / name;
+        std::ofstream(file) << secret;
+        auto args = Json::array({"files","import",file.string()});
+        if (name == "inline.lib") args = {"liberty","load","--name",file.string(),"--text",secret};
+        auto receipt = issue(args,page);
+        auto job = send("poll").at("job");
+        auto inputs = send("inputs",{{"id",job.at("id")}}).at("files");
+        const auto serialized = Json::array({job,inputs}).dump();
+        const auto source = inputs[0].at("source");
+        Require(receipt.at("requestId") == job.at("id") && job.at("args").empty() &&
+                serialized.find(secret) == std::string::npos && serialized.find(root.string()) == std::string::npos &&
+                source.size() == 5 && source.at("kind") == "liberty" && source.at("version") == 1,
+                "IR descriptor exposed controller input");
+        Json fields = {{"id",job.at("id")},{"inputId",source.at("id")},{"index",0}};
+        reject("INVALID_STATE",[&] { send("input-ir",fields); });
+        send("grant",fields);
+        reject("UNAVAILABLE",[&] { send("input-chunk",fields); });
+        reject("ACCESS_DENIED",[&] { send("input-ir",fields,true); });
+        return fields;
+    };
+    const auto read = [&](Json fields, int index) {
+        fields["index"] = index;
+        for (int i = 0; i < 6; ++i) {
+            auto packet = send("input-ir",fields);
+            if (!packet.value("pending",false)) return packet.at("frame");
+        }
+        throw std::runtime_error("Timed out waiting for test IR");
+    };
+    const auto finish = [&](Json fields, const std::string &code = "") {
+        if (code.empty()) fields["result"] = Json::object();
+        else fields["error"] = {{"code",code}};
+        const auto response = send("ack",fields);
+        Require(response == send("ack",fields), "Lost receipt was not replayable");
+        reject("INVALID_STATE",[&] { send("input-ir",fields); });
+    };
+    for (const auto *name : {"sample.LIB.GZ", "inline.lib"}) {
+        const auto request = start(name);
+        reject("INVALID_ARGUMENT",[&] { read(request,1); });
+        const auto first = read(request,0);
+        Require(first.at("done") == false && first == read(request,0), "Frame retry advanced the parser");
+        Require(read(request,1).at("done") == true, "Missing final frame");
+        reject("INVALID_ARGUMENT",[&] { read(request,0); });
+        finish(request);
+    }
+    for (const auto &entry : std::map<std::string,std::string>{{"invalid.lib","liberty.syntax-error"},
+             {"empty.lib","INVALID_IR"}, {"zero.lib","INVALID_IR"},
+             {"wrong.lib","INVALID_IR"}, {"big.lib","INVALID_IR"}, {"exit.lib","INPUT_WORKER_EXIT"}}) {
+        const auto request = start(entry.first);
+        auto detail = reject(entry.second.c_str(),[&] { read(request,0); });
+        if (entry.first == "invalid.lib") {
+            const auto diagnostic = detail.at("inputDiagnostic");
+            Require(diagnostic.at("cause").at("message") == "Bad token" && diagnostic.at("line") == 2 &&
+                    diagnostic.dump().find("liberty_lexer.js:1:9") != std::string::npos &&
+                    diagnostic.dump().find("hidden") == std::string::npos &&
+                    diagnostic.dump().find(secret) == std::string::npos, "Incorrect IR failure diagnostic");
+        }
+        reject("ACCESS_DENIED",[&] { read(request,0); });
+        finish(request,entry.second);
+    }
+    auto request = start("changed.lib");
+    read(request,0);
+    std::ofstream(root / "changed.lib") << "changed";
+    reject("FILE_CHANGED",[&] { read(request,1); });
+    finish(request,"FILE_CHANGED");
+
+    const auto submission = issue({"files","submit"},page);
+    const auto submitId = send("poll").at("job").at("id");
+    Require(submitId == submission.at("requestId"), "Unexpected picker parent");
+    send("grant",{{"id",submitId}});
+    const auto select = [&] {
+        const auto path = (root / "sample.LIB.GZ").string();
+        const auto selection = send("picker-files",{{"id",submitId},{"argv",{"files","import",path}}});
+        Require(selection.dump().find(root.string()) == std::string::npos, "Picker disclosed a source path");
+        return Json{{"id",submitId},{"inputId",selection.at("files")[0].at("source").at("id")},{"index",0}};
+    };
+    auto old = select();
+    read(old,0);
+    auto current = select();
+    reject("ACCESS_DENIED",[&] { read(old,0); });
+    read(current,0);
+    read(current,1);
+    finish(current);
+
+    chunks.Arm();
+    request = start("cancel.lib");
+    auto pulling = std::async(std::launch::async,[&] { reject("CANCELLED",[&] { read(request,0); }); });
+    chunks.WaitForEntry();
+    send("pulse",Json::object(),true);
+    finish(request,"CANCELLED");
+    chunks.Release();
+    pulling.get();
+    const auto drain = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (broker->HasPendingFileWork() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Require(!broker->HasPendingFileWork(), "Parser child outlived an expired request");
+    };
+    drain();
+    {
+        // No registry Close() here. A failing publication check must wake
+        // the producer and release its source without waiting for expiry.
+        const auto path = root / "verify.lib";
+        std::ofstream(path) << secret;
+        ngb::WorkbenchFiles store({root.string()}, root / "state", root / "private", root / "logs");
+        auto source = store.OpenInput(path, true, 1024, 64);
+        std::weak_ptr<ngb::WorkbenchInput> pinned = source;
+        auto workers = std::make_shared<std::atomic<unsigned>>(0);
+        auto transfer = std::make_shared<ngb::FileIrJob>(workers, std::move(source), "verify", false);
+        const auto pull = [&](unsigned index) {
+            for (int i = 0; i < 6; ++i)
+                if (transfer->ReadFrame(index).contains("frame")) return;
+            throw std::runtime_error("Timed out waiting for file verification");
+        };
+        pull(0);
+        std::ofstream(path) << "changed";
+        reject("FILE_CHANGED",[&] { pull(1); });
+        reject("FILE_CHANGED",[&] { pull(1); });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (workers->load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Require(!workers->load() && pinned.expired(), "Verification failure pinned a parser or descriptor");
+        reject("FILE_CHANGED",[&] { pull(0); });
+    }
+    {
+        auto workers = std::make_shared<std::atomic<unsigned>>(0);
+        auto source = std::make_shared<ngb::WorkbenchInput>("inline.lib",secret,64);
+        auto transfer = std::make_shared<ngb::FileIrJob>(workers, source, "expire", false);
+        const auto later = [] { return std::chrono::steady_clock::now() + std::chrono::seconds(46); };
+        transfer->ExpireReplay(later()); // Not started, no lease.
+        for (unsigned i = 0; i < 2; ++i) {
+            Json packet;
+            do { packet = transfer->ReadFrame(i); } while (packet.value("pending",false));
+            Require(packet.at("frame").at("index") == i, "Transfer expired before its first pull");
+        }
+        transfer->ExpireReplay(later());
+        reject("INPUT_EXPIRED",[&] { transfer->ReadFrame(1); });
+    }
+    std::ofstream(root / "stall.lib") << std::string(2000000,'x');
+    const auto stalled = issue({"files","import","stall.lib","stall.lib","stall.lib","stall.lib","stall.lib"},page);
+    const auto stallId = send("poll").at("job").at("id");
+    Require(stallId == stalled.at("requestId"), "Stalled job missing");
+    const auto files = send("inputs",{{"id",stallId}}).at("files");
+    send("grant",{{"id",stallId}});
+    std::vector<std::future<Json>> outstanding;
+    for (size_t i = 0; i < files.size(); ++i) {
+        request = {{"id",stallId},{"inputId",files[i].at("source").at("id")},{"index",0}};
+        if (i < 4) outstanding.push_back(std::async(std::launch::async,[&,request] { return send("input-ir",request); }));
+    }
+    for (auto &pending : outstanding)
+        Require(pending.get().at("pending") == true, "A stalled parser did not return progress");
+    reject("QUEUE_FULL",[&] { read(request,0); });
+    reject("ACCESS_DENIED",[&] { read(request,0); });
+    send("leave");
+    Require(broker->Handle({{"version",1},{"op","status"},{"id",request.at("id")}},true).at("status") == "unknown",
+            "Disconnected job acquired a false receipt");
+    broker->BeginShutdown();
+    drain();
+    Require(waitpid(-1,nullptr,WNOHANG) < 0 && errno == ECHILD, "Parser child was not reaped");
+    close(sentinel);
+    unsetenv("NGB_TEST_PRIVATE_FD");
+}
+#endif
+
 int main(int argc, char **argv) {
     try {
         Require(argc == 2, "Provide the workbench catalogue");
+#ifdef NGB_FILE_IR
+        if (std::string(argv[1]) == "--internal-file-ir") return TestParser();
+#endif
         std::ifstream input(argv[1]);
         catalogue.assign(std::istreambuf_iterator<char>(input), {});
         Fixture fixture;
         auto &root = fixture.m_root;
         VerifyBrowsePaths(root);
+#ifdef NGB_FILE_IR
+        VerifyFileIr(root);
+#endif
         const auto parseHeader = [](const std::string &fields, const std::string &body) {
             return ngb::ReadWorkbenchRequest(-1, "POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n" +
                 fields + "\r\n" + body, false);
@@ -181,7 +434,11 @@ int main(int argc, char **argv) {
                 (root / "state").string(),"provider-capacity",+[] { return now.load(); },8);
             std::vector<std::future<bool>> polls;
             for (int index = 0; index < 8; ++index) {
-                auto identity = bounded->Handle({{"op","join"},{"version",1},{"token",bounded->m_pair}},false);
+                Json request = {{"op","join"},{"version",1},{"token",bounded->m_pair}};
+                if (!index) request["libertyIr"] = 1;
+                auto identity = bounded->Handle(request,false);
+                Require(index ? !identity.contains("fileInput") : identity.at("fileInput") == "legacy",
+                        "Default file input negotiation changed an older page response");
                 polls.push_back(std::async(std::launch::async,[bounded,identity] {
                     auto request = identity;
                     request.update(Json{{"op","poll"},{"version",1},{"lane","work"},{"waitMs",5000}});

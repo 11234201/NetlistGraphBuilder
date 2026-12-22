@@ -16,7 +16,7 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 struct WorkbenchError : std::runtime_error {
     std::string m_code;
-    Json m_files;
+    Json m_files, m_inputDiagnostic;
     explicit WorkbenchError(std::string code, std::string message)
         : std::runtime_error(message), m_code(std::move(code)) {}
 };
@@ -83,6 +83,8 @@ inline Json WorkbenchFailure(const std::exception &e) {
     Json error = {{"code", code}, {"message", e.what()}};
     if (known && known->m_files.is_array())
         error["files"] = known->m_files;
+    if (known && known->m_inputDiagnostic.is_object())
+        error["inputDiagnostic"] = known->m_inputDiagnostic;
     return {{"version", 1}, {"status", "failed"}, {"error", std::move(error)}};
 }
 inline WorkbenchError ExportFailure(const char *operation, int errorNumber) {
@@ -122,16 +124,21 @@ class WorkbenchInput {
     struct stat identity_;
     size_t chunkBytes_;
     std::string name_;
-    void Verify() const {
-        struct stat info;
-        if (fstat(descriptor_, &info))
-            throw WorkbenchError("READ_FAILED", "Cannot inspect input: " +
-                                    std::error_code(errno, std::generic_category()).message());
+    fs::path path_, canonical_;
+    std::string inlineText_;
+    void VerifyIdentity(const struct stat &info) const {
         if (info.st_dev != identity_.st_dev || info.st_ino != identity_.st_ino ||
             info.st_size != identity_.st_size || info.st_mtim.tv_sec != identity_.st_mtim.tv_sec ||
             info.st_mtim.tv_nsec != identity_.st_mtim.tv_nsec || info.st_ctim.tv_sec != identity_.st_ctim.tv_sec ||
             info.st_ctim.tv_nsec != identity_.st_ctim.tv_nsec)
             throw WorkbenchError("FILE_CHANGED", "Input changed while reading");
+    }
+    void Verify() const {
+        struct stat info;
+        if (fstat(descriptor_, &info))
+            throw WorkbenchError("READ_FAILED", "Cannot inspect input: " +
+                                    std::error_code(errno, std::generic_category()).message());
+        VerifyIdentity(info);
     }
     static std::string Encode(const std::string &bytes) {
         static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -150,16 +157,30 @@ class WorkbenchInput {
     }
 
   public:
-    WorkbenchInput(int descriptor, const struct stat &identity, size_t chunkBytes, std::string name)
-        : descriptor_(descriptor), identity_(identity), chunkBytes_(chunkBytes), name_(std::move(name)) {}
-    ~WorkbenchInput() { close(descriptor_); }
+    WorkbenchInput(int descriptor, const struct stat &identity, size_t chunkBytes, const fs::path &path, fs::path canonical)
+        : descriptor_(descriptor), identity_(identity), chunkBytes_(chunkBytes), name_(path.filename().string()),
+          path_(path), canonical_(std::move(canonical)) {}
+    WorkbenchInput(std::string name, std::string text, size_t chunkBytes)
+        : descriptor_(-1), identity_{}, chunkBytes_(chunkBytes), name_(std::move(name)), inlineText_(std::move(text)) {
+        identity_.st_size = static_cast<off_t>(inlineText_.size());
+    }
+    ~WorkbenchInput() { if (descriptor_ >= 0) close(descriptor_); }
     WorkbenchInput(const WorkbenchInput &) = delete;
     WorkbenchInput &operator=(const WorkbenchInput &) = delete;
     uint64_t Size() const { return static_cast<uint64_t>(identity_.st_size); }
     size_t ChunkBytes() const { return chunkBytes_; }
     const std::string &Name() const { return name_; }
-    Json ReadChunk(uint64_t offset) const {
+    void VerifyUnchanged() const {
+        if (descriptor_ < 0) return;
+        std::error_code error;
+        struct stat current;
+        if (fs::canonical(path_, error) != canonical_ || error || stat(canonical_.c_str(), &current))
+            throw WorkbenchError("FILE_CHANGED", "Input changed before publishing the result");
+        VerifyIdentity(current);
+    }
+    std::string ReadBytes(uint64_t offset) const {
         if (offset > Size()) throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
+        if (descriptor_ < 0) return inlineText_.substr(offset, chunkBytes_);
         Verify();
         std::string bytes(static_cast<size_t>(std::min<uint64_t>(chunkBytes_, Size() - offset)), '\0');
         size_t used = 0;
@@ -174,7 +195,11 @@ class WorkbenchInput {
             used += static_cast<size_t>(count);
         }
         Verify();
-        return {{"offset", offset}, {"data", Encode(bytes)}, {"eof", offset + used == Size()}};
+        return bytes;
+    }
+    Json ReadChunk(uint64_t offset) const {
+        const auto bytes = ReadBytes(offset);
+        return {{"offset", offset}, {"data", Encode(bytes)}, {"eof", offset + bytes.size() == Size()}};
     }
 };
 class WorkbenchFiles {
@@ -245,7 +270,7 @@ class WorkbenchFiles {
             if (!S_ISREG(identity.st_mode) || identity.st_size < 0 ||
                 static_cast<uint64_t>(identity.st_size) > maximum)
                 throw WorkbenchError("FILE_LIMIT", "Expected a regular file within the input transfer limit");
-            return std::make_shared<WorkbenchInput>(descriptor, identity, chunkBytes, path.filename().string());
+            return std::make_shared<WorkbenchInput>(descriptor, identity, chunkBytes, path, canonical);
         } catch (...) {
             close(descriptor);
             throw;

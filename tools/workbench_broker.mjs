@@ -605,7 +605,8 @@ export function createBroker({files, log, libertyIr = false}) {
         pendingIntent = null;
       }
       emitPage(p, "connected");
-      return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true, eventsSubscribed:events.subscribed()};
+      return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true, eventsSubscribed:events.subscribed(),
+        ...(b.libertyIr === 1 && {fileInput:libertyIr ? "ir-v1" : "legacy"})};
     }
     const p = pages.get(b.page);
     if (stopping && b.op === "poll" && p && p.connection === b.connection) return {stopping:true};

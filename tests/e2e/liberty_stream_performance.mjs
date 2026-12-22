@@ -113,7 +113,7 @@ try {
       const body = url === "/__ngb/workbench" && options?.body ? JSON.parse(options.body) : null;
       if (!body || !["input-ir", "input-chunk"].includes(body.op)) return send(url, options);
       const metrics = window.libertyMeasurements;
-      if (body.op === "input-chunk") metrics.raw++;
+      if (body.op === "input-chunk" && body.id === "complete-source") metrics.raw++;
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       const response = await send(url, options);
       if (body.id === "complete-source" && body.op === "input-ir") {

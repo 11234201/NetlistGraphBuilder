@@ -9,7 +9,7 @@ import { createLibertyIrPool, libraryInputError } from "../../tools/liberty_ir_j
 import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { createBroker, catalogue, parseCommand } from "../../tools/workbench_broker.mjs";
 import { classifyFileInput, fileCommandKinds } from "../../src/contracts/file_input.js";
-import { createRemoteInputSource } from "../../src/app/remote_input_source.js";
+import { checkInputFiles, createRemoteInputSource, requestInputFrame } from "../../src/app/remote_input_source.js";
 import { createLibertyLibraryService } from "../../src/domains/netlist/liberty_import.js";
 import { runCooperativeTask } from "../../src/application/cooperative_task.js";
 import { encodeFileIrFrames } from "../../src/foundation/file_ir_frames.js";
@@ -104,6 +104,8 @@ test("server parses gzip after grant, binds the result to a page and retransmits
 test("unsupported modes refuse text fallback and inline libraries never enter control payloads", async t => {
   const f = await fixture(t);
   const old = await f.joinPage(undefined);
+  assert.equal(f.page.fileInput, "ir-v1");
+  assert.equal(old.fileInput, undefined);
   for (const [args, who] of [
     [["liberty", "load", "x.lib"], old], [["design", "open", "x.v"]], [["files", "import", "x.v"]]
   ]) assert.equal((await f.command(args, who)).error.code, "UNAVAILABLE");
@@ -112,6 +114,43 @@ test("unsupported modes refuse text fallback and inline libraries never enter co
   const model = await service().importText(null, { name, source });
   assert.equal(model.cellCount, 1);
   assert.equal(model.sourceName, "inline.lib");
+});
+
+test("negotiated IR accepts only versioned descriptors and never falls back to a raw file", () => {
+  const source = { kind: "liberty", version: 1, size: 5, id: "r", compressed: false };
+  const name = "x.lib";
+  for (const protocol of [undefined, "ir-v2"])
+    assert.throws(() => checkInputFiles(protocol, [{name, source}]), {code:"UNAVAILABLE"});
+  checkInputFiles("ir-v1", [{name, source}]);
+  checkInputFiles("legacy", [{name, text:"..."}]);
+  for (const file of [{name, text:"..."}, {name, source, text:"..."},
+    ...[{kind:"other"}, {version:2}, {size:-1}, {id:""}, {text:"..."}, {chunkBytes:10}]
+      .map(fields => ({name, source:{...source,...fields}}))])
+    assert.throws(() => checkInputFiles("ir-v1", [file]), {code:"INVALID_INPUT_SOURCE"});
+});
+
+test("transient frame loss retries only the identical index, aborts and host errors stop immediately", async () => {
+  const request = { id:"job", inputId:"file", index:3 };
+  const signal = new AbortController();
+  const calls = [];
+  const retry = async action => requestInputFrame(async fields => {
+    calls.push(fields);
+    return action();
+  }, request, signal.signal, async () => {});
+  assert.deepEqual(await retry(() => {
+    if (calls.length === 1) throw new TypeError("Lost response");
+    if (calls.length === 2) throw new SyntaxError("Truncated JSON");
+    return { frame: "ok" };
+  }), { frame: "ok" });
+  assert.deepEqual(calls, [request, request, request]);
+  const failure = Object.assign(new TypeError("Read failed"), {workbenchResponse:true});
+  await assert.rejects(retry(() => { throw failure; }), error => error === failure);
+  assert.equal(calls.length, 4);
+  await assert.rejects(retry(() => { throw new TypeError("Offline"); }), /Offline/);
+  assert.equal(calls.length, 7);
+  signal.abort();
+  await assert.rejects(retry(() => {}), {name:"AbortError"});
+  assert.equal(calls.length, 7);
 });
 
 test("preflight denial and pre-grant cancellation release every open library without publishing inputs", async t => {

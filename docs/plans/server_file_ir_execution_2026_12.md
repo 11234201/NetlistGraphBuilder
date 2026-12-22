@@ -19,7 +19,7 @@ NGB_ADAPTERS=node,python,elf npm run test:page-isolation
 NGB_ADAPTERS=node NGB_EXPERIMENTAL_LIBERTY_IR=1 npm run test:page-isolation
 ~~~
 
-## 源码 Node 实验入口
+## P1 实验入口
 
 在独立源码检出使用 Node 18 或更高版本。只对本次进程启用开关。服务器端仅开启 Liberty。其他服务器文件、混合批次及启动文件暂不支持。先用浏览器的本地选择器打开网表，再在对应页面执行库命令。多个配对页请先用 `pages` 确认目标并用 `use <页面 ID>` 选中。
 
@@ -33,7 +33,20 @@ liberty status
 files import /path/to/next.lib.gz
 ~~~
 
-用网络记录核对出现 `input-ir`，其中进度回执和结果帧分别计数。禁止出现 `input-chunk`、原文、提取后的接口文本或服务端文件路径。停止该实例，去掉开关重新启动即可回到基线。Bash 入口启用开关而 Node 不可用时明确失败。Python、ELF 和 Windows 离线包尚无服务器解析能力，勿用于验证实验协议。
+用网络记录核对出现 `input-ir`，其中进度回执和结果帧分别计数。禁止出现 `input-chunk`、原文、提取后的接口文本或服务端文件路径。停止该实例，去掉开关重新启动即可回到基线。四种宿主的实际结果见 [P1 复查](../reports/server_file_ir_p1_2026_12.md)。Python 源码入口使用 0.3 节生成的绝对路径，或项目私有的 `runtime/ngb-file-ir`。构建 ELF 时须启用 `NGB_FILE_IR`。离线解析器或协议不兼容时启动报错。
+
+~~~bash
+NGB_RUNTIME=python NGB_EXPERIMENTAL_LIBERTY_IR=1 bash ngb
+cmake -S native -B build-elf -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON -DNGB_FILE_IR=ON \
+  -DNGB_QUICKJS_DIR="$NGB_QUICKJS_DIR" -DNGB_ZLIB_DIR="$NGB_ZLIB_DIR"
+cmake --build build-elf --parallel 4
+ctest --test-dir build-elf --output-on-failure
+python3 -B tests/e2e/workbench_liberty_ir.py
+NGB_ADAPTERS=node,python,elf NGB_NATIVE_BINARY="$PWD/build-elf/ngb" \
+  NGB_EXPERIMENTAL_LIBERTY_IR=1 npm run test:page-isolation
+~~~
+
+先按 5.1 配置 SSH。在客户端用 `NGB_ADAPTERS=node,python,elf` 运行 `npm run test:remote-liberty-ir`，`NGB_NATIVE_BINARY`、`NGB_FILE_IR_RUNTIME`、`NGB_LIBERTY_STREAM_SOURCE` 填远端绝对路径。Windows 使用 `npm run release:windows -- -PackageSuffix ir-dev -SkipTests -ExperimentalFileIrDirectory <本机解析器目录>`，目录须同时包含程序和两份许可。按 5.3 设置可执行文件，设置 `NGB_EXPERIMENTAL_LIBERTY_IR=1` 和 `NGB_ADAPTERS=windows` 后单独运行双页验证。
 
 ## 开始每个工作包之前
 
@@ -89,7 +102,7 @@ sha256sum "$NGB_LIBERTY_STREAM_SOURCE" "$NGB_LIBERTY_HOST_BINARY"
 npm run benchmark:liberty-stream-browser
 ```
 
-[性能脚本](../../tests/e2e/liberty_stream_performance.mjs)分别统计原文请求与 IR 帧。同机原型的执行方式如下。测试 ELF 时重新指向当前检出的产物。当前主机内存采样包括主进程及其中的线程，不能用来推断未来子进程的开销。解码帧字节数也不能替代实际网络字节数。
+[性能脚本](../../tests/e2e/liberty_stream_performance.mjs)分别统计原文请求与 IR 帧。同机原型的执行方式如下。测试 ELF 时重新指向当前检出的产物。按秒记录主进程和解析子进程 RSS。Node 内部 Worker 计在主进程。记录浏览器实际收到的编码响应体，逐个请求独立计量。
 
 ~~~bash
 unset NGB_LIBERTY_HOST_BINARY

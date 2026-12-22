@@ -1,10 +1,12 @@
 // Run on the SSH client against a matching checkout and a prebuilt
 // writeLargeLiberty fixture on the server. The source is only ever read.
+// NGB_ADAPTERS defaults to node. For node,python,elf use server paths for
+// NGB_FILE_IR_RUNTIME (optional packaged parser override) and NGB_NATIVE_BINARY.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -17,16 +19,16 @@ assert.ok(root?.startsWith("/"), "Set NGB_REMOTE_ROOT to the absolute server che
 assert.ok(source?.startsWith("/") && /\.lib$/i.test(source), "Set NGB_LIBERTY_STREAM_SOURCE to the remote synthetic .lib");
 const output = process.env.NGB_LIBERTY_STREAM_OUTPUT || "dc_runs";
 await mkdir(output, { recursive: true });
-const dir = await mkdtemp(join(output, "remote_liberty_ir_"));
-const report = { platform: process.platform, ssh: true, phase: "setup", rawRequests: 0, localSourceUploads: 0,
-  pageErrors: 0, requests: {}, failures: [] };
+const adapters = (process.env.NGB_ADAPTERS || "node").split(",").map(value => value.trim());
+assert.ok(adapters.every(adapter => ["node", "python", "elf"].includes(adapter)), "Use node, python or elf");
 const sshOptions = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"];
 const quote = arg => "'" + String(arg).replaceAll("'", "'\\''") + "'";
 const remote = args => "cd " + quote(root) + " && exec " + args.map(quote).join(" ");
 const exec = promisify(execFile);
-let browser, server, closed, state, env;
-const samples = [], frames = [];
-const imports = ["small-A", "small-B", "large-B", "shared-A", "shared-B", "reload-A", "survivor-B"];
+const imports = ["small-A", "small-B", "picker-A", "large-B", "shared-A", "shared-B", "reload-A", "survivor-B"];
+// One adapter at a time. Drain every browser observer and close its SSH
+// process before measuring the next adapter against the same source.
+let report, state, launcher, samples, frames;
 
 // Never copy command lines, SSH output, pairing links or model data into reports.
 function failure(error, phase = report.phase) {
@@ -40,12 +42,14 @@ async function ssh(...args) {
 }
 async function command(tab, ...args) {
   try {
-    return JSON.parse(await ssh(...env, "bash", "ngb", "cmd", "--state-file", state, "--page", tab.id, ...args));
+    return JSON.parse(await ssh(...launcher, "cmd", "--state-file", state, "--page", tab.id, ...args));
   } catch (error) {
     // Waiting can expire without the server job failing. Never retry the import.
     const receipt = error.stdout && JSON.parse(error.stdout);
     if (receipt?.error?.code === "WAIT_TIMEOUT" && receipt.jobStatus === "executing") return receipt;
     if (receipt?.status === "cancelled" && receipt.error?.code === "CANCELLED") return receipt;
+    if (receipt?.requestId === "bad-A" && receipt.status === "failed") return receipt;
+    if (receipt?.error?.code) throw Object.assign(new Error("Command failed"), { code: receipt.error.code });
     throw error;
   }
 }
@@ -56,27 +60,40 @@ async function ok(tab, ...args) {
   return reply.result;
 }
 
-function monitor(page, role) {
+function monitor(page, role, picker) {
   page.on("pageerror", () => report.pageErrors++);
   page.on("request", request => {
     if (request.method() !== "POST") return;
     if (request.postData()?.includes("module probe_")) report.localSourceUploads++;
     if (!request.url().endsWith("/__ngb/workbench")) return;
-    const { op, id } = request.postDataJSON();
+    const { op, id: requestId } = request.postDataJSON();
     if (op === "input-chunk") report.rawRequests++;
     if (op !== "input-ir") return;
     samples.push((async () => {
-      assert.ok(imports.includes(id) && id.endsWith("-" + role));
+      // A menu request gets an opaque ID. Record only the stable test label.
+      if (picker.active) {
+        picker.id ??= requestId;
+        assert.equal(requestId, picker.id);
+      }
+      const id = picker.active ? "picker-A" : requestId;
+      assert.ok((imports.includes(id) || id === "bad-A") && id.endsWith("-" + role));
       const stats = report.requests[id] ??= { role, calls: 0, pending: 0, frames: 0, responseBodyBytes: 0,
         frameResponseBytes: 0, decodedFrameBytes: 0, completed: false };
       stats.calls++;
       const response = await request.response();
-      assert.ok(response?.ok());
+      assert.ok(response);
       const content = await response.body();
-      const { frame, pending } = JSON.parse(content);
+      const { frame, pending, error } = JSON.parse(content);
       const { responseBodySize } = await request.sizes();
       assert.ok(responseBodySize > 0);
       stats.responseBodyBytes += responseBodySize;
+      if (id === "bad-A" && !response.ok()) {
+        assert.equal(error?.code, "liberty.syntax-error");
+        assert.ok(!frame && !pending);
+        stats.failure = error.code;
+        return;
+      }
+      assert.ok(response.ok());
       if (pending) stats.pending++;
       if (frame) {
         stats.frameResponseBytes += responseBodySize;
@@ -91,18 +108,45 @@ function monitor(page, role) {
 
 async function openTab(context, url, role, gate, pin, file) {
   const page = await context.newPage();
-  monitor(page, role);
+  const picker = {};
+  monitor(page, role, picker);
   await page.goto(url.href);
   await page.locator("#remotePageLabel").waitFor({ state: "visible" });
   const id = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.remote.page")).page);
-  const tab = { id, page, name: "probe_" + role, instance: "gate_" + role };
+  const tab = { id, page, picker, name: "probe_" + role, instance: "gate_" + role };
   const text = `module ${tab.name}(input a,b,output z); ${gate} ${tab.instance}(.X(a),.Y(b),.${pin}(z)); endmodule`;
   await page.locator("#fileInput").setInputFiles({ name: "same.v", mimeType: "text/plain", buffer: Buffer.from(text) });
   await page.locator(`#schematicMount [data-node-id="cell:${tab.instance}"]`).waitFor({ state: "attached" });
   assert.equal((await ok(tab, "design", "info")).moduleName, tab.name);
-  await ok(tab, "--request-id", "small-" + role, "liberty", "load", file);
+  const verb = role === "A" ? ["liberty", "load"] : ["files", "import"];
+  await ok(tab, "--request-id", "small-" + role, ...verb, file);
   await ok(tab, "selection", "set", tab.instance);
   return tab;
+}
+
+async function openFromServer({ page, id, picker }) {
+  report.phase = "Open from server";
+  const button = page.locator("#serverFiles");
+  for (const menu of await button.locator("xpath=ancestor::details").all()) {
+    if (!await menu.evaluate(item => item.open)) await menu.locator(":scope > summary").click();
+  }
+  await button.click();
+  const dialog = page.locator("dialog[open]").filter({ has: page.locator("[data-action]") });
+  await dialog.getByLabel("alpha.lib", { exact: true }).check();
+  picker.active = true;
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => reply.url().endsWith("/__ngb/workbench") &&
+      reply.request().method() === "POST" && reply.request().postDataJSON().op === "import"),
+    dialog.locator("[data-submit]").click()
+  ]);
+  const { argv } = response.request().postDataJSON();
+  assert.deepEqual(argv.slice(0, 2), ["files", "import"]);
+  assert.match(argv[2], /^ngb-file:/);
+  const accepted = await response.json();
+  assert.equal(accepted.page, id);
+  await dialog.waitFor({ state: "hidden" });
+  picker.active = false;
+  assert.ok(picker.id && picker.id === accepted.requestId);
 }
 
 async function snapshot(tab, file, cells) {
@@ -117,6 +161,40 @@ async function snapshot(tab, file, cells) {
   assert.equal(status.source, file);
   await tab.page.locator(`#schematicMount [data-node-id="cell:${tab.instance}"].is-selected`).waitFor();
   return { moduleName, selected: selection.name, loaded: status.loaded, cells };
+}
+
+async function records(tab) {
+  const [download] = await Promise.all([tab.page.waitForEvent("download"), ok(tab, "log", "export", "--download")]);
+  try {
+    const data = await readFile(await download.path(), "utf8");
+    return data.trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+  } finally { await download.delete(); }
+}
+
+async function diagnostics(a, b, scratch) {
+  report.phase = "malformed library";
+  const failed = await command(a, "--request-id", "bad-A", "liberty", "load", scratch + "/invalid.lib");
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.page, a.id);
+  const [first, peer] = await Promise.all([records(a), records(b)]);
+  const errors = first.filter(row => row.level === "error" && row.details?.requestId === "bad-A");
+  assert.equal(errors.length, 1);
+  assert.ok(!peer.some(row => row.details?.requestId === "bad-A"));
+  const [{ details, sequence }] = errors;
+  assert.equal(details.page, a.id);
+  assert.equal(details.moduleName, a.name);
+  assert.equal(details.result, "previous-library-retained");
+  assert.equal(details.code, "liberty.syntax-error");
+  assert.deepEqual([details.error.line, details.error.column], [2, 9]);
+  assert.match(details.error.stack, /liberty_lexer\.js:[1-9]\d*:[1-9]\d*/);
+  assert.ok(!JSON.stringify(details).includes(root) && !/file:\/\/\//i.test(details.error.stack));
+  await ok(a, "log", "detail", String(sequence));
+  const displayed = await a.page.locator("[data-log-sequence='" + sequence + "'] details[open] pre").innerText();
+  assert.deepEqual(JSON.parse(displayed).error, details.error);
+  await ok(a, "ui", "panel", "log", "close");
+  report.diagnostic = { code: details.code, line: 2, column: 9, jsonlErrors: errors.length, detailMatched: true };
+  assert.deepEqual(await Promise.all([snapshot(a, "alpha.lib", 1), snapshot(b, "beta.lib.gz [interface]", 1)]),
+    report.before);
 }
 
 // Delay only the application handoff of a fully received real frame. Returning
@@ -192,6 +270,19 @@ async function verifyIsolation(a, b, scratch) {
   isolation.lateFrameIgnored = true;
   assert.equal((await command(b, "job", "status", "shared-B")).status, "executing");
 
+  report.phase = "disconnect A while B imports";
+  // Explicitly invalidate A before reloading. A reload alone can race the
+  // unload beacon and never exercise a server-observed disconnect.
+  const left = await a.page.evaluate(async identity => {
+    const response = await fetch("/__ngb/workbench", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version: 1, op: "leave", ...identity }) });
+    return response.ok;
+  }, { page: a.id, connection: oldA });
+  assert.equal(left, true);
+  const { status, result: online } = await command(b, "page", "list");
+  assert.equal(status, "committed");
+  assert.ok(online.some(item => item.id === b.id) && !online.some(item => item.id === a.id));
+  isolation.disconnected = true;
   report.phase = "reload A while B imports";
   await a.page.reload();
   await a.page.locator("#remotePageLabel").waitFor({ state: "visible" });
@@ -227,10 +318,15 @@ async function verify(context, url, scratch) {
   report.pages = { A: a.id, B: b.id };
   const peer = () => snapshot(b, "beta.lib.gz [interface]", 1);
   report.before = await Promise.all([snapshot(a, "alpha.lib", 1), peer()]);
+  await diagnostics(a, b, scratch);
   report.phase = "unload A";
   await ok(a, "liberty", "unload");
   report.after = await Promise.all([snapshot(a, null, 0), peer()]);
   assert.deepEqual(report.after[1], report.before[1]);
+  await openFromServer(a);
+  report.picker = await Promise.all([snapshot(a, "alpha.lib", 1), peer()]);
+  assert.deepEqual(report.picker, report.before);
+  await ok(a, "liberty", "unload");
 
   report.phase = "large import B";
   const started = performance.now();
@@ -238,7 +334,10 @@ async function verify(context, url, scratch) {
   report.firstWaitMs = Math.round(performance.now() - started);
   assert.equal(receipt.requestId, "large-B");
   report.waitTimeout = receipt.error?.code === "WAIT_TIMEOUT";
-  if (report.waitTimeout) receipt = await command(b, "job", "wait", "large-B");
+  for (let waits = 0; receipt.error?.code === "WAIT_TIMEOUT" && waits < 3; waits++) {
+    assert.equal(receipt.jobStatus, "executing");
+    receipt = await command(b, "job", "wait", "large-B");
+  }
   report.endToEndMs = Math.round(performance.now() - started);
   assert.equal(receipt.status, "committed");
   assert.equal(receipt.requestId, "large-B");
@@ -251,6 +350,7 @@ async function verify(context, url, scratch) {
   await Promise.all(samples);
   assert.equal(report.rawRequests, 0);
   assert.equal(report.localSourceUploads, 0);
+  assert.equal(report.requests["bad-A"]?.failure, "liberty.syntax-error");
   for (const name of imports) {
     const stats = report.requests[name];
     assert.ok(stats.completed && stats.frames >= 1 && stats.calls === stats.frames + stats.pending);
@@ -266,66 +366,95 @@ async function verify(context, url, scratch) {
   report.retainedBytes = model.sourceProjection.retainedBytes;
 }
 
-try {
-  const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-  // Generate only small attachments. Keep the input fixture in its original directory.
-  const setup = JSON.parse(await ssh("node", "--input-type=module", "-e", `
-    import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
-    import { gzipSync } from "node:zlib";
-    const bytes = (await stat(process.argv[1])).size;
-    await mkdir("dc_runs", { recursive: true });
-    const scratch = await mkdtemp(process.cwd() + "/dc_runs/remote_liberty_ir_");
-    const alpha = 'library(a){cell(ODD){pin(X,Y){direction:input;}pin(RESULT){direction:output;function:"X & Y";}}}';
-    const beta = 'library(b){cell(TAIL){pin(X,Y){direction:input;}pin(R){direction:output;function:"X | Y";}}}';
-    await writeFile(scratch + "/alpha.lib", alpha, {flag:"wx"});
-    await writeFile(scratch + "/beta.lib.gz", gzipSync(beta), {flag:"wx"});
-    console.log(JSON.stringify({ node:process.version, scratch, bytes }));`, source));
-  assert.ok(setup.bytes > 64 * 1024 ** 2, "Use a large writeLargeLiberty fixture");
-  report.node = setup.node;
-  report.sourceBytes = setup.bytes;
-  const scratch = setup.scratch;
+async function prepare(adapter) {
+  // The ELF and Python tests need no server-side Node, including fixture setup.
+  const [scratch, size] = (await ssh("bash", "-ec", `
+    mkdir -p dc_runs
+    scratch=$(mktemp -d "$PWD/dc_runs/remote_liberty_ir_XXXXXX")
+    printf '%s' 'library(a){cell(ODD){pin(X,Y){direction:input;}pin(RESULT){direction:output;function:"X & Y";}}}' > "$scratch/alpha.lib"
+    printf '%s' 'library(b){cell(TAIL){pin(X,Y){direction:input;}pin(R){direction:output;function:"X | Y";}}}' | gzip -c > "$scratch/beta.lib.gz"
+    printf '%s\\n' 'library(t){cell(C){pin(Y){direction:output' 'function:"A";}}}' > "$scratch/invalid.lib"
+    echo "$scratch"
+    stat -c %s -- "$1"`, "fixture", source)).split(/\r?\n/);
+  report.sourceBytes = Number(size);
+  assert.ok(report.sourceBytes > 64 * 1024 ** 2, "Use a large writeLargeLiberty fixture");
+  assert.match(posix.basename(scratch), /^remote_liberty_ir_[A-Za-z0-9]{6}$/);
   report.remoteRun = posix.basename(scratch);
   state = scratch + "/state.json";
-  env = ["env", "NGB_RUNTIME=node", "NGB_EXPERIMENTAL_LIBERTY_IR=1", "NGB_LOG_DIR=" + scratch + "/logs"];
-  const port = randomInt(20000, 31000), local = randomInt(32000, 46000);
-  const launch = [...env, "bash", "ngb", "start", "--no-open", "--interactive", "--port", port,
-    "--state-file", state, "--browse-root", scratch, "--browse-root", posix.dirname(source)];
-  report.phase = "SSH startup";
-  server = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", "-L",
-    `127.0.0.1:${local}:127.0.0.1:${port}`, host, remote(launch)], { windowsHide: true });
-  server.stderr.resume();
-  server.stdin.on("error", error => failure(error, "SSH stdin"));
-  closed = once(server, "close");
-  const lines = createInterface({ input: server.stdout });
-  const [line] = await withBrowserTestTimeout(() => Promise.race([once(lines, "line"), closed]), 18000, "Startup");
-  const ready = JSON.parse(line);
-  assert.equal(ready.event, "ready");
-  const url = new URL(ready.pairUrl);
-  url.port = String(local);
-  browser = await chromium.launch({ headless:true, executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
-  report.chrome = browser.version();
-  const context = await browser.newContext({ viewport:{ width:1600, height:1000 } });
-  await verify(context, url, scratch);
-} catch (error) {
-  failure(error);
-} finally {
-  await browser?.close().catch(error => failure(error, "close browser"));
-  if (server) {
-    try {
-      if (server.exitCode === null) server.stdin.end("quit\n");
-      const [code] = await withBrowserTestTimeout(() => closed, 10000, "SSH shutdown");
-      report.sshExit = code;
-      assert.equal(code, 0);
-      await ssh("test", "!", "-e", state);
-    } catch (error) {
-      failure(error, "SSH shutdown");
-      await ssh(...env, "bash", "ngb", "stop", "--state-file", state)
-        .catch(error => failure(error, "stop service"));
-      if (server.exitCode === null) server.kill();
+  launcher = ["env", "NGB_EXPERIMENTAL_LIBERTY_IR=1", "NGB_LOG_DIR=" + scratch + "/logs"];
+  if (adapter === "elf") {
+    const binary = process.env.NGB_NATIVE_BINARY || root + "/build/native/ngb";
+    assert.ok(binary.startsWith("/"));
+    await ssh("cp", "--", binary, scratch + "/ngb");
+    launcher.push(scratch + "/ngb");
+  } else {
+    if (adapter === "python" && process.env.NGB_FILE_IR_RUNTIME) {
+      assert.ok(process.env.NGB_FILE_IR_RUNTIME.startsWith("/"));
+      launcher.push("NGB_FILE_IR_RUNTIME=" + process.env.NGB_FILE_IR_RUNTIME);
     }
+    if (adapter === "node") {
+      const version = await ssh("node", "--version");
+      assert.match(version, /^v\d+\.\d+\.\d+$/);
+      report.node = version;
+    } else launcher.push("PYTHONDONTWRITEBYTECODE=1");
+    launcher.push("NGB_RUNTIME=" + adapter, "bash", "ngb");
   }
-  report.phase = report.failures.length || report.pageErrors ? "failed" : "passed";
-  await writeFile(join(dir, "report.json"), JSON.stringify(report, null, 2));
-  console.log(posix.basename(dir.replaceAll("\\", "/")), JSON.stringify(report));
-  if (report.phase !== "passed") process.exitCode = 1;
+  return scratch;
 }
+
+async function run(adapter) {
+  const dir = await mkdtemp(join(output, "remote_liberty_ir_"));
+  report = { adapter, platform: process.platform, ssh: true, phase: "setup", rawRequests: 0, localSourceUploads: 0,
+    pageErrors: 0, requests: {}, failures: [] };
+  samples = [];
+  frames = [];
+  let browser, server, closed;
+  try {
+    const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+    const scratch = await prepare(adapter);
+    const port = randomInt(20000, 31000), local = randomInt(32000, 46000);
+    const launch = [...launcher, "start", "--no-open", "--no-interactive", "--port", port,
+      "--state-file", state, "--browse-root", scratch, "--browse-root", posix.dirname(source)];
+    report.phase = "SSH startup";
+    server = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", "-L",
+      `127.0.0.1:${local}:127.0.0.1:${port}`, host, remote(launch)], { windowsHide: true });
+    server.stderr.resume();
+    server.stdin.end();
+    closed = once(server, "close");
+    const lines = createInterface({ input: server.stdout });
+    const [line] = await withBrowserTestTimeout(() => Promise.race([once(lines, "line"), closed]), 18000, "Startup");
+    const ready = JSON.parse(line);
+    assert.equal(ready.event, "ready");
+    const url = new URL(ready.pairUrl);
+    url.port = String(local);
+    browser = await chromium.launch({ headless:true, executablePath: process.env.NGB_CHROME_BINARY || process.env.NGB_CHROME });
+    report.chrome = browser.version();
+    const context = await browser.newContext({ viewport:{ width:1600, height:1000 } });
+    await verify(context, url, scratch);
+  } catch (error) {
+    failure(error);
+  } finally {
+    await browser?.close().catch(error => failure(error, "close browser"));
+    await Promise.all(samples);
+    if (server) {
+      try {
+        await ssh(...launcher, "stop", "--state-file", state);
+        const [code] = await withBrowserTestTimeout(() => closed, 10000, "SSH shutdown");
+        report.sshExit = code;
+        assert.equal(code, 0);
+        await ssh("test", "!", "-e", state);
+      } catch (error) {
+        failure(error, "SSH shutdown");
+        await ssh(...launcher, "stop", "--state-file", state)
+          .catch(error => failure(error, "stop service"));
+        if (server.exitCode === null) server.kill();
+      }
+    }
+    report.phase = report.failures.length || report.pageErrors ? "failed" : "passed";
+    await writeFile(join(dir, "report.json"), JSON.stringify(report, null, 2));
+    console.log(posix.basename(dir.replaceAll("\\", "/")), JSON.stringify(report));
+    if (report.phase !== "passed") process.exitCode = 1;
+  }
+}
+
+for (const adapter of adapters) await run(adapter);

@@ -552,7 +552,7 @@ for (const [field,before,after] of [
       const b = JSON.parse(options.body);
       actions.push([b.op, b.id]);
       if (actions.length > 32) return response({error:{code:"PAGE_UNAVAILABLE", message:"Test request limit"}}, false);
-      if (b.op === "join") return response({page:"p1", resume:"r", connection:"c"});
+      if (b.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"legacy"});
       if (b.op === "poll") {
         waits.push(b.waitMs);
         const id = jobs.shift();
@@ -645,7 +645,7 @@ async function pickerBridge(t, retryFailure) {
     addEventListener:(name, handler) => listeners.set(name, handler),
     async fetch(_url, options) {
       const body = JSON.parse(options.body);
-      if (body.op === "join") return response({page:"p1", resume:"r", connection:"c"});
+      if (body.op === "join") return response({page:"p1", resume:"r", connection:"c", fileInput:"legacy"});
       if (body.op === "list") return response({path:"/work", roots:["/work"], number:1, total:2,
         entries:["good.v", "bad.v"].map(name => ({name, handle:"ngb-file:" + name}))});
       if (body.op === "poll") {

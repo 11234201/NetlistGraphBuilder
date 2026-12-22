@@ -1,5 +1,9 @@
 #pragma once
 #include "WorkbenchFiles.h"
+#ifdef NGB_FILE_IR
+#include "FileIrJob.h"
+#include <cstdlib>
+#endif
 #include "embedded_assets.hpp"
 #include "TerminalLog.h"
 #include "WorkbenchEvents.h"
@@ -155,7 +159,7 @@ inline WorkbenchCommand ParseWorkbench(const Json &argv) {
 class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     struct Page {
         std::string m_id, m_name, m_resume, m_connection;
-        bool m_online = false;
+        bool m_online = false, m_libertyIr = false;
         long long m_seen = 0;
         Json m_context = Json::object();
         std::deque<std::string> m_handleOrder;
@@ -171,8 +175,28 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         long long m_at = 0;
         Json m_payload, m_inputs, m_side, m_result, m_error, m_scope = Json::object();
         std::map<std::string, std::shared_ptr<WorkbenchInput>> m_inputSources;
+#ifdef NGB_FILE_IR
+        std::map<std::string, std::shared_ptr<FileIrJob>> m_irSources;
+#endif
+        void ClearInputs() {
+            m_inputSources.clear();
+#ifdef NGB_FILE_IR
+            for (auto &entry : m_irSources) entry.second->Close();
+            m_irSources.clear();
+#endif
+        }
         size_t m_inputReads = 0;
     };
+#ifdef NGB_FILE_IR
+    const bool libertyIr_ = [] {
+        const auto *enabled = std::getenv("NGB_EXPERIMENTAL_LIBERTY_IR");
+        return enabled && std::string(enabled) == "1";
+    }();
+    std::shared_ptr<std::atomic<unsigned>> activeParsers_ = std::make_shared<std::atomic<unsigned>>(0);
+    long long nextReplaySweep_ = 0;
+#else
+    static constexpr bool libertyIr_ = false;
+#endif
     std::vector<std::string> order_;
     std::map<std::string, Job> jobs_;
     std::string pendingIntent_;
@@ -247,7 +271,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         j.m_finished = true;
         j.m_payload = nullptr;
         j.m_inputs = nullptr;
-        j.m_inputSources.clear();
+        j.ClearInputs();
         j.m_at = now_();
         EmitJob(j, j.m_phase == "cancelled" ? "cancelled" : j.m_error.is_null() ? "completed" : "failed");
         changed_.notify_all();
@@ -501,13 +525,16 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     }
     Json PrepareFiles(const WorkbenchCommand &c, const fs::path &cwd, Page *browser, Job &job,
                       std::unique_lock<std::mutex> &lock) {
+        if (libertyIr_ && (!pages_.at(job.m_page).m_libertyIr ||
+                           (c.m_name != "liberty load" && c.m_name != "files import")))
+            throw WorkbenchError("UNAVAILABLE", "This development server requires a compatible page and Liberty input");
         Json inputs = Json::array();
         size_t size = 0;
         for (size_t index = WorkbenchDefinition(c.m_name)->at("inputStart").get<size_t>(); index < c.m_args.size(); ++index) {
             if (job.m_finished)
                 return Json::array();
             std::string name = c.m_args[index].get<std::string>();
-            if (name.rfind("ngb-file:", 0) == 0) {
+            if ((!libertyIr_ || !c.m_options.contains("text")) && name.rfind("ngb-file:", 0) == 0) {
                 if (!browser)
                     throw WorkbenchError("ACCESS_DENIED", "File handle requires its issuing page");
                 auto handle = browser->m_pathsByHandle.find(name);
@@ -515,9 +542,15 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     throw WorkbenchError("ACCESS_DENIED", "File handle is unavailable to this page");
                 name = handle->second;
             }
+            const auto label = fs::path(name).filename().string();
+            if (libertyIr_ && (label.empty() || label.find_first_of("\\\r\n") != std::string::npos ||
+                               name.find('\0') != std::string::npos))
+                throw WorkbenchError("INVALID_ARGUMENT", "Invalid library input name");
+            if (libertyIr_ && !StreamedFileCommand(c.m_name, label))
+                throw WorkbenchError("UNAVAILABLE", "Only .lib and .lib.gz are enabled in this development server");
             Json file;
             try {
-                if (c.m_options.contains("text"))
+                if (!libertyIr_ && c.m_options.contains("text"))
                     file = {{"name", name}, {"text", c.m_options.at("text")}};
                 else {
                     std::shared_ptr<WorkbenchInput> source;
@@ -525,8 +558,20 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     try {
                         if (StreamedFileCommand(c.m_name, name)) {
                             const auto &policy = CommandCatalogue().at("inputTransfer");
-                            source = files_.OpenInput(cwd / name, browser, policy.at("maxBytes").get<uint64_t>(),
-                                                      policy.at("chunkBytes").get<size_t>());
+                            const auto chunk = policy.at("chunkBytes").get<size_t>();
+                            if (c.m_options.contains("text"))
+                                source = std::make_shared<WorkbenchInput>(label, Field(c.m_options, "text"), chunk);
+                            else {
+                                try {
+                                    source = files_.OpenInput(cwd / name, browser, policy.at("maxBytes").get<uint64_t>(), chunk);
+                                } catch (const fs::filesystem_error &error) {
+                                    if (!libertyIr_) throw;
+                                    const auto code = WorkbenchFailure(error).at("error").at("code").get<std::string>();
+                                    WorkbenchError safe(code, "Cannot read " + label);
+                                    safe.m_inputDiagnostic = {{"name","InputError"}, {"code",code}, {"message",safe.what()}};
+                                    throw safe;
+                                }
+                            }
                         } else file = files_.Read(cwd / name, browser);
                     } catch (...) {
                         lock.lock();
@@ -536,9 +581,23 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     if (job.m_finished) return Json::array();
                     if (source) {
                         const auto inputId = WorkbenchToken();
-                        file = {{"name", source->Name()}, {"source", {{"id", inputId}, {"size", source->Size()},
-                                                                     {"chunkBytes", source->ChunkBytes()}}}};
-                        job.m_inputSources.emplace(inputId, std::move(source));
+                        Json descriptor = {{"id", inputId}, {"size", source->Size()}};
+#ifdef NGB_FILE_IR
+                        if (libertyIr_) {
+                            auto suffix = label.substr(label.size() > 3 ? label.size() - 3 : 0);
+                            std::transform(suffix.begin(), suffix.end(), suffix.begin(),
+                                           [](unsigned char ch) { return std::tolower(ch); });
+                            const bool compressed = !c.m_options.contains("text") && suffix == ".gz";
+                            descriptor.update(Json{{"kind","liberty"}, {"version",1}, {"compressed",compressed}});
+                            job.m_irSources.emplace(inputId, std::make_shared<FileIrJob>(
+                                activeParsers_, std::move(source), inputId, compressed));
+                        } else
+#endif
+                        {
+                            descriptor["chunkBytes"] = source->ChunkBytes();
+                            job.m_inputSources.emplace(inputId, std::move(source));
+                        }
+                        file = {{"name", label}, {"source", std::move(descriptor)}};
                     }
                 }
                 if (file.contains("text")) size += file.at("text").get_ref<const std::string &>().size();
@@ -550,8 +609,9 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 const Json error = WorkbenchFailure(e).at("error");
                 if (c.m_name == "files import" && Field(error, "code") != "FILE_LIMIT" &&
                     Field(error, "code") != "ACCESS_DENIED") {
-                    file = {{"name", fs::path(name).filename().string()}, {"error", error}};
-                    LogFailure(job, c.m_name, e);
+                    file = {{"name", label}, {"error", error}};
+                    try { LogFailure(job, c.m_name, e, {{"fileName", label}}); }
+                    catch (...) { /* Diagnostic failures cannot interrupt the rest of the batch. */ }
                 } else if (c.m_name == "aig add" ||
                            (c.m_name == "design add" &&
                             Field(pages_.at(job.m_page).m_context, "mode") == "AIG")) {
@@ -575,39 +635,56 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         }
         return inputs;
     }
-    Json ReadInputChunk(Job &job, Page &page, const Json &message, std::unique_lock<std::mutex> &lock) {
+    template <typename Source, typename Read>
+    Json ReadInput(Job &job, Page &page, const Json &message, std::unique_lock<std::mutex> &lock,
+                   std::map<std::string, std::shared_ptr<Source>> &sources, const char *field, Read read) {
         if (job.m_phase != "executing" || job.m_finished)
             throw WorkbenchError("INVALID_STATE", "Input unavailable for this request");
-        const auto found = job.m_inputSources.find(Field(message, "inputId"));
-        if (found == job.m_inputSources.end())
+        const auto found = sources.find(Field(message, "inputId"));
+        if (found == sources.end())
             throw WorkbenchError("ACCESS_DENIED", "Input belongs to another request");
         const auto source = found->second;
-        const auto offsetValue = message.find("offset");
+        const auto offsetValue = message.find(field);
         if (offsetValue == message.end() || !offsetValue->is_number_integer() ||
             (!offsetValue->is_number_unsigned() && offsetValue->get<int64_t>() < 0))
-            throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input position");
         const auto offset = offsetValue->get<uint64_t>();
-        if (offset > source->Size())
-            throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
         const auto connection = page.m_connection;
         ++job.m_inputReads;
         lock.unlock();
         Json result;
         std::exception_ptr failure;
-        try { result = source->ReadChunk(offset); }
+        try { result = read(*source, offset); }
         catch (...) { failure = std::current_exception(); }
         lock.lock();
         --job.m_inputReads;
-        const auto current = job.m_inputSources.find(Field(message, "inputId"));
+        const auto current = sources.find(Field(message, "inputId"));
         if (job.m_finished || job.m_phase != "executing" || !page.m_online || page.m_connection != connection ||
-            current == job.m_inputSources.end() || current->second != source)
+            current == sources.end() || current->second != source)
             throw WorkbenchError("CANCELLED", "Input request is no longer active");
         if (failure) {
             try { std::rethrow_exception(failure); }
             catch (const std::exception &error) {
-                job.m_inputSources.erase(current);
-                try { LogFailure(job, "input-chunk", error, {{"fileName", source->Name()}}); }
-                catch (...) { /* Diagnostics cannot replace the original read error. */ }
+                auto known = dynamic_cast<const WorkbenchError *>(&error);
+                if (known && !known->m_inputDiagnostic.is_object() &&
+                    (known->m_code == "INVALID_ARGUMENT" || known->m_code == "INVALID_STATE")) throw;
+                sources.erase(current);
+                const auto record = [&](const std::exception &cause) {
+                    try { LogFailure(job, Field(message,"op"), cause, {{"fileName", source->Name()}}); }
+                    catch (...) { /* Diagnostics cannot replace the original read error. */ }
+                };
+#ifdef NGB_FILE_IR
+                if constexpr (std::is_same_v<Source, FileIrJob>) {
+                    source->Close();
+                    if (!known || !known->m_inputDiagnostic.is_object()) {
+                        WorkbenchError reported = known ? *known : WorkbenchError("INPUT_WORKER_EXIT", "Library parser failed");
+                        reported.m_inputDiagnostic = {{"name","InputError"}, {"code",reported.m_code}, {"message",reported.what()}};
+                        record(reported);
+                        throw reported;
+                    }
+                }
+#endif
+                record(error);
                 throw;
             }
         }
@@ -634,8 +711,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 job.m_overwrite = options.value("overwrite", false);
             }
             options.erase("text");
+            const bool hideInput = libertyIr_ && !inputs.empty();
+            if (hideInput) options.erase("name");
             job.m_inputs = std::move(inputs);
-            job.m_payload = {{"id", job.m_id}, {"name", command.m_name}, {"args", command.m_args},
+            job.m_payload = {{"id", job.m_id}, {"name", command.m_name}, {"args", hideInput ? Json::array() : command.m_args},
                              {"opts", std::move(options)}, {"files", Json::array()},
                              {"hasInputs", !job.m_inputs.empty()}};
             const auto *definition = WorkbenchDefinition(command.m_name);
@@ -648,7 +727,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         } catch (const std::exception &e) {
             job.m_preparing = false;
             if (!job.m_finished) {
-                LogFailure(job, command.m_name, e);
+                try { LogFailure(job, command.m_name, e); } catch (...) {}
                 Finish(job, "failed", nullptr, WorkbenchFailure(e).at("error"));
             }
         }
@@ -912,6 +991,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
   public:
     const std::string m_pair = WorkbenchToken();
     WorkbenchEvents &Events() { return events_; }
+#ifdef NGB_FILE_IR
+    ~WorkbenchBroker() {
+        for (auto &entry : jobs_) entry.second.ClearInputs();
+    }
+#endif
     WorkbenchBroker(WorkbenchFiles files, std::string statePath, std::string owner,
                     long long (*now)() = WorkbenchNow, size_t maxIdlePolls = defaultWorkbenchIdlePollLimit)
         : maxIdlePolls_(maxIdlePolls), files_(std::move(files)), statePath_(std::move(statePath)), owner_(std::move(owner)), now_(now) {
@@ -934,13 +1018,27 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     }
     bool HasPendingFileWork() {
         std::lock_guard<std::mutex> lock(mutex_);
+#ifdef NGB_FILE_IR
+        if (activeParsers_->load()) return true;
+#endif
         return std::any_of(jobs_.begin(), jobs_.end(), [](const auto &entry) {
             return entry.second.m_preparing || entry.second.m_inputReads || entry.second.m_phase == "writing";
         });
     }
     void ExpireInactive() {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         ExpireInactiveLocked();
+#ifdef NGB_FILE_IR
+        if (!libertyIr_ || now_() < nextReplaySweep_) return;
+        nextReplaySweep_ = now_() + 1000;
+        std::vector<std::shared_ptr<FileIrJob>> sources;
+        for (const auto &entry : jobs_)
+            if (entry.second.m_phase == "executing")
+                for (const auto &source : entry.second.m_irSources) sources.push_back(source.second);
+        lock.unlock();
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto &source : sources) source->ExpireReplay(now);
+#endif
     }
     Json Handle(const Json &b, bool admin, bool shell = false) {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -987,6 +1085,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 Disconnect(it->second);
             auto &p = pages_.at(key);
             p.m_online = true;
+            const bool acceptsFileIr = b.contains("libertyIr") && b.at("libertyIr") == 1;
+            p.m_libertyIr = libertyIr_ && acceptsFileIr;
             p.m_context = Json::object();
             p.m_connection = WorkbenchToken();
             p.m_seen = now_();
@@ -995,8 +1095,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 pendingIntent_.clear();
             }
             EmitPage(p, "connected");
-            return {{"page", key}, {"resume", p.m_resume}, {"connection", p.m_connection}, {"cancelLane",true},
+            Json identity = {{"page", key}, {"resume", p.m_resume}, {"connection", p.m_connection}, {"cancelLane",true},
                 {"eventsSubscribed",events_.Subscribed()}};
+            if (acceptsFileIr) identity["fileInput"] = libertyIr_ ? "ir-v1" : "legacy";
+            return identity;
         }
         if (it == pages_.end() || !it->second.m_online || it->second.m_connection != Field(b, "connection"))
             throw WorkbenchError("PAGE_UNAVAILABLE", "Page connection expired");
@@ -1018,7 +1120,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return ListForPage(p, b, lock);
         if (op == "import") {
             auto c = ParseWorkbench(b.at("argv"));
-            if (!FileCommand(c.m_name) || Field(c.m_options, "page", key) != key)
+            if (!FileCommand(c.m_name) || Field(c.m_options, "page", key) != key ||
+                (libertyIr_ && c.m_options.contains("text")))
                 throw WorkbenchError("ACCESS_DENIED", "Invalid picker action");
             return Command(b, &p, lock);
         }
@@ -1029,33 +1132,48 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             throw WorkbenchError("ACCESS_DENIED", "Job belongs to another page");
         if (op == "status" || (op == "ack" && j.m_finished))
             return Receipt(j);
-        if (op == "input-chunk") return ReadInputChunk(j, p, b, lock);
+        if (op == "input-chunk" || op == "input-ir") {
+            if ((op == "input-ir") != libertyIr_)
+                throw WorkbenchError("UNAVAILABLE", "Input protocol not enabled");
+#ifdef NGB_FILE_IR
+            if (libertyIr_) return ReadInput(j, p, b, lock, j.m_irSources, "index",
+                [](FileIrJob &source, uint64_t index) { return source.ReadFrame(index); });
+#endif
+            return ReadInput(j, p, b, lock, j.m_inputSources, "offset",
+                [](WorkbenchInput &source, uint64_t offset) { return source.ReadChunk(offset); });
+        }
         if (op == "inputs") {
             if (j.m_phase != "delivered" && j.m_phase != "executing")
                 throw WorkbenchError("INVALID_STATE", "Inputs unavailable for this request");
             return {{"files", j.m_inputs}};
         }
         if (op == "picker-files") {
-            if (j.m_phase != "executing" || j.m_preparing || Field(j.m_payload, "name") != "files submit")
+            if (j.m_phase != "executing" || Field(j.m_payload, "name") != "files submit")
+                throw WorkbenchError(libertyIr_ ? "INVALID_STATE" : "ACCESS_DENIED", "No active picker submission");
+            if (j.m_preparing)
                 throw WorkbenchError("ACCESS_DENIED", "Picker job is not available for reading");
-            const auto command = ParseWorkbench(b.at("argv"));
+            auto command = ParseWorkbench(b.at("argv"));
             if (!FileCommand(command.m_name) || command.m_options.contains("text") ||
                 Field(command.m_options, "page", key) != key)
                 throw WorkbenchError("ACCESS_DENIED", "Invalid picker action");
             j.m_preparing = true;
-            j.m_inputSources.clear();
+            j.ClearInputs();
             try {
                 auto files = PrepareFiles(command, files_.DefaultPath(), &p, j, lock);
                 j.m_preparing = false;
                 if (j.m_finished || !p.m_online || p.m_connection != Field(b, "connection"))
                     throw WorkbenchError("CANCELLED", "Picker job is no longer active");
+                if (libertyIr_) {
+                    command.m_args.clear();
+                    command.m_options.erase("name");
+                }
                 return {{"name", command.m_name},
                         {"args", command.m_args},
                         {"opts", command.m_options},
                         {"files", std::move(files)}};
             } catch (const std::exception &e) {
                 j.m_preparing = false;
-                j.m_inputSources.clear();
+                j.ClearInputs();
                 throw;
             }
         }

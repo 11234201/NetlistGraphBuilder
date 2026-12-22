@@ -88,7 +88,7 @@
 
 | 宿主 / 提交 / 网络 | 输入及轮次 | 首次与最终回执 | 原文请求数 / IR 字节 / 总流量 | 各段及总耗时 | CPU / 峰值 RSS / 交互 | 结果与证据 |
 |---|---|---|---|---|---|---|
-| 待测 | 待填 | 待填 | 待填 | 待填 | 待填 | 待填 |
+| P1 开发构建 | 同机新旧交替各三轮及真实 SSH | 35 ms 对照全部首次超时，新版全部提交 | 新版原文请求 0 | [逐轮数据与测量范围](../reports/server_file_ir_p1_2026_12.md) | 见同一报告 | 合成库达到优化目标 |
 
 ## P2　网表、Compare 与持久化
 
@@ -201,7 +201,7 @@ u/Y 1000 0 -1000
 
 现有同源 Cell Config 持久化策略保持不变。偏好共享不能作为跨页覆盖文档和活动状态的理由。每次保留运行方式、宿主、两页 ID、脱敏请求 ID、操作前后摘要及逐项断言。任一适用环境缺证据则阻塞，出现一次串页即失败。P0 先在现有实装取得隔离基线，随后每新增一条 IR 路径都要复验，P5 按交付宿主复验。
 
-复验入口见[执行手册](server_file_ir_execution_2026_12.md)。`test:page-isolation` 核查同机双页，`test:remote-workbench` 核查真实 SSH 多宿主，`test:remote-liberty-ir` 核查真实 SSH 的源码 Node 实验路径。只跑其中一种不能签收 AC-33。
+复验入口见[执行手册](server_file_ir_execution_2026_12.md)。`test:page-isolation` 核查同机双页，`test:remote-workbench` 核查真实 SSH 多宿主，`test:remote-liberty-ir` 核查真实 SSH 的 Node、Python 和 ELF 实验路径。只跑其中一种不能签收 AC-33。
 
 ## 签收表模板
 
@@ -214,7 +214,7 @@ u/Y 1000 0 -1000
 | 阶段 | 编号 | 当前状态 |
 |---|---|---|
 | P0 | AC-01 至 AC-04 | 通过开发基准，见 [P0 复查](../reports/server_file_ir_p0_review_2026_12.md)。实际交付宿主须另行验收 |
-| P1 | AC-05 至 AC-13 | 待执行，已收集源码 Node 实验数据，其他宿主尚未迁移 |
+| P1 | AC-05 至 AC-13 | 阻塞，四种部署的 Liberty 路径已接入。[P1 复查](../reports/server_file_ir_p1_2026_12.md)列出实测及剩余组合 |
 | P2 | AC-14 至 AC-17 | 待执行 |
 | P3 | AC-18 至 AC-22 | 待执行 |
 | P4 | AC-23 至 AC-28 | 待执行 |

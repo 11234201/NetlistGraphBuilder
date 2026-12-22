@@ -105,8 +105,9 @@ def input_fingerprint(info):
 
 
 class WorkbenchInputSource:
-    def __init__(self, owner, stream, path, limits):
+    def __init__(self, owner, stream, path, limits, verify_name):
         self.owner, self.stream = owner, stream
+        self.verify_name = verify_name
         self.name = os.path.basename(path)
         before = os.fstat(stream.fileno())
         self.size, self.stamp = before.st_size, input_fingerprint(before)
@@ -132,6 +133,20 @@ class WorkbenchInputSource:
             owner.__exit__(None,None,None)
 
     def read_chunk(self, offset):
+        content = self.read_bytes(offset)
+        return {"offset":offset,"data":base64.b64encode(content).decode("ascii"),"eof":offset+len(content) == self.size}
+
+    def verify_unchanged(self):
+        # The descriptor may already be closed. Recheck the selected name,
+        # including redirected parent directories, without reopening for data.
+        try:
+            if self.verify_name() == self.stamp:
+                return
+        except OSError as error:
+            raise CommandError("FILE_CHANGED", "File unavailable after reading") from error
+        raise CommandError("FILE_CHANGED", "File changed before publishing the result")
+
+    def read_bytes(self, offset):
         if type(offset) is not int or offset < 0 or offset > self.size:
             raise CommandError("INVALID_ARGUMENT","Invalid input byte offset")
         if not self.lock.acquire(False):
@@ -151,7 +166,7 @@ class WorkbenchInputSource:
                 content.extend(chunk)
             if len(content) != expected or input_fingerprint(os.fstat(self.stream.fileno())) != self.stamp:
                 raise CommandError("FILE_CHANGED","File changed while reading")
-            return {"offset":offset,"data":base64.b64encode(content).decode("ascii"),"eof":offset+expected == self.size}
+            return content
         finally:
             self.lock.release()
             # A close may lose the nonblocking lock immediately before this
@@ -197,7 +212,7 @@ class WorkbenchFiles:
         return path
 
     @contextmanager
-    def regular(self, path, browser):
+    def regular(self, path, browser, include_path=False):
         actual = self.check(path, browser)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(actual, flags)
@@ -209,7 +224,7 @@ class WorkbenchFiles:
                 raise CommandError("FILE_CHANGED", "File changed while opening")
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise CommandError("FILE_LIMIT", "Expected a regular file")
-            yield stream
+            yield (stream, actual) if include_path else stream
 
     def read(self, path, browser):
         with self.regular(path, browser) as stream:
@@ -229,10 +244,21 @@ class WorkbenchFiles:
         return {"name": os.path.basename(path), "text": content.decode("utf-8", "replace")}
 
     def open_source(self, path, browser, limits):
-        owner = self.regular(path,browser)
-        stream = owner.__enter__()
+        owner = self.regular(path,browser,include_path=True)
+        stream, actual = owner.__enter__()
+        def verify_name():
+            if self.check(path, browser) != actual:
+                return None
+            if os.name == "nt":
+                # CPython's Windows stat and fstat can report different ctime
+                # fields. Compare like handles and repeat path authorization.
+                with self.regular(path, browser, include_path=True) as (probe, resolved):
+                    if resolved == actual:
+                        return input_fingerprint(os.fstat(probe.fileno()))
+                    return None
+            return input_fingerprint(os.stat(actual))
         try:
-            return WorkbenchInputSource(owner,stream,path,limits)
+            return WorkbenchInputSource(owner,stream,path,limits,verify_name)
         except Exception:
             owner.__exit__(None,None,None)
             raise

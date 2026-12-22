@@ -29,8 +29,9 @@ if [[ "$requested" != python ]] && command -v node >/dev/null 2>&1 &&
 fi
 
 # An explicit server-IR experiment must not start a byte-streaming host.
-if [[ "${NGB_EXPERIMENTAL_LIBERTY_IR:-}" == 1 ]]; then
-  NgbLog error bootstrap.failed 'Experimental Liberty IR requires the Node.js 18+ source launcher.' RUNTIME_UNAVAILABLE
+if [[ "${NGB_EXPERIMENTAL_LIBERTY_IR:-}" == 1 && "${1:-}" != cmd && "${1:-}" != stop &&
+      "${1:-}" != status && ( "$requested" == node || ! -x "${NGB_FILE_IR_RUNTIME:-$project_root/runtime/ngb-file-ir}" ) ]]; then
+  NgbLog error bootstrap.failed 'Experimental Liberty IR requires Node.js 18+ or the offline file parser.' RUNTIME_UNAVAILABLE
   exit 1
 fi
 

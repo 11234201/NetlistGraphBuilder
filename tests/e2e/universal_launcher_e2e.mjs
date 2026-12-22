@@ -128,7 +128,7 @@ async function verifySelection() {
   if (!windows) {
     for (const requested of ["auto", "python"]) {
       result = await run([], {env:{...env, NGB_RUNTIME:requested, NGB_TEST_PROBE_NODE:"1",
-        NGB_EXPERIMENTAL_LIBERTY_IR:"1"}});
+        NGB_EXPERIMENTAL_LIBERTY_IR:"1", NGB_FILE_IR_RUNTIME:join(scratch, "missing-file-parser")}});
       assert.equal(result.code, 1);
       assert.equal(result.stdout, "");
       const failures = records(result).filter(row => row.event === "bootstrap.failed");
@@ -137,6 +137,11 @@ async function verifySelection() {
       assert.equal(failures[0].details.error.name, "BootstrapError");
     }
     passed("experimental Liberty IR refuses to start a raw-transfer host");
+    result = await run([], {env:{...env, NGB_RUNTIME:"python",
+      NGB_EXPERIMENTAL_LIBERTY_IR:"1", NGB_FILE_IR_RUNTIME:join(bin, "python")}});
+    assert.equal(result.code, 0);
+    assert.equal(JSON.parse(result.stdout).candidate, "python3");
+    passed("Python can select its bundled parser when the experimental engine is available");
   }
 
   result = await run([], {env:{...env, NGB_RUNTIME:"python", NGB_TEST_PROBE_PY:"1", NGB_TEST_PROBE_PYTHON3:"1"}});

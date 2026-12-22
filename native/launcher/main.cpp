@@ -5,6 +5,11 @@
 #include "TerminalLog.h"
 #include "ProviderProxy.h"
 
+#ifdef NGB_FILE_IR
+extern "C" int NgbRunFileIr(void);
+extern "C" void NgbPrintFileIrLicenses(void);
+#endif
+
 #include <arpa/inet.h>
 #include <atomic>
 #include <poll.h>
@@ -915,6 +920,9 @@ int printLicenses() {
         std::cout << "\nEmbedded dependency: " << labels[index] << "\n\n";
         std::cout.write(reinterpret_cast<const char*>(license->data), license->size);
     }
+#ifdef NGB_FILE_IR
+    NgbPrintFileIrLicenses();
+#endif
     return 0;
 }
 
@@ -1009,6 +1017,22 @@ bool parseStartOptions(int argc, char** argv, int first, StartOptions* options, 
 }
 
 int runStart(const StartOptions& options) {
+    const char* experimental = std::getenv("NGB_EXPERIMENTAL_LIBERTY_IR");
+    if (experimental && std::strcmp(experimental, "1") == 0) {
+        const char* reason = nullptr;
+#ifdef NGB_FILE_IR
+        if (!options.netlistPath.empty() || !options.timingPath.empty() || !options.cellConfigPath.empty())
+            reason = "Startup files are unavailable on the experimental Liberty IR server";
+#else
+        reason = "This executable was built without NGB_FILE_IR";
+#endif
+        if (reason) {
+            ngb::TerminalLog::Instance().Write("error", "input.start-failed", reason,
+                ngb::Json{{"operation","input.start"},{"code","UNAVAILABLE"},
+                    {"error",{{"name","InputConfigurationError"},{"message",reason}}}}.dump());
+            return 2;
+        }
+    }
     const auto providerDetails = [](const ngb::ProviderProxyError &failure, const std::string &operation) {
         ngb::Json original = {{"name","ProviderProxyError"},{"code",failure.m_code},{"message",failure.what()}};
         if (failure.m_errorNumber) original["cause"] = {{"name","SystemError"},{"code",failure.m_errorNumber},
@@ -1290,6 +1314,9 @@ int runCommand(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
+#ifdef NGB_FILE_IR
+    if (argc == 2 && std::strcmp(argv[1], "--internal-file-ir") == 0) return NgbRunFileIr();
+#endif
     ngb::TerminalLog& log = ngb::TerminalLog::Instance();
     ngb::TerminalErrorBuffer errors;
     std::streambuf* previous = std::cerr.rdbuf(&errors);

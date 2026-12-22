@@ -9,6 +9,7 @@ import { createRemoteActivity } from "./remote_activity.js";
 import { createRemoteContextSync } from "./remote_context_sync.js";
 import { runProviderNavigation } from "./remote_provider_navigation.js";
 import { restoreWorkerError } from "../foundation/worker_error.js";
+import { checkInputFiles, requestInputFrame, requireInputProtocol } from "./remote_input_source.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -111,16 +112,19 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   const runFileImport = createRemoteFileImport({
     context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log,
     readChunk:(fields, signal) => call("input-chunk", fields, false, signal),
-    readFrame:(fields, signal) => call("input-ir", fields, false, signal)
+    readFrame:(fields, signal) => requestInputFrame(
+      (request, abort) => call("input-ir", request, false, abort), fields, signal, sleep)
   });
   // Retry policy stays on this page; host protocols continue to carry ordinary file commands.
   const pickerContinuations = new Map();
   function importFiles(job) {
     const continuation = pickerContinuations.get(job.id) || job.continuation;
     pickerContinuations.delete(job.id);
+    checkInputFiles(identity.fileInput, job.files);
     return runFileImport({...job, continuation});
   }
   async function submit(action, paths, side, parentId, continuation) {
+    requireInputProtocol(identity.fileInput);
     const argv = [...action.split(" "), ...paths, ...(side ? ["--side", side] : [])];
     if (parentId) {
       const target = context().documentVersion;
@@ -349,6 +353,12 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         if (pending && !pending.ack) {
           const job = pending.job;
           if (job.hasInputs && !pending.inputsLoaded) {
+            // Complete the ordinary grant/ack sequence even if this page
+            // must refuse the file. Never fetch an unnegotiated body.
+            try { requireInputProtocol(identity.fileInput); }
+            catch (error) { pending.inputError = error; }
+          }
+          if (job.hasInputs && !pending.inputsLoaded && !pending.inputError) {
             const input = await call("inputs", {id:job.id}, false, polling.signal);
             if (input.error) throw commandFailure(input.error.code, input.error.message, input.error);
             if (!Array.isArray(input.files)) throw new Error("Incomplete workbench input response");
@@ -371,6 +381,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
               finally { pulseInFlight = false; }
             }, 10000);
             try {
+              if (pending.inputError) throw pending.inputError;
               if (job.currentContext === true) pending.target = context();
               if (pending.target.documentVersion !== context().documentVersion)
                 throw commandFailure("STALE_DOCUMENT", "Target document changed while awaiting command execution");
