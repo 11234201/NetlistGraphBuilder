@@ -12,7 +12,11 @@ async function observe(t) {
     process.env[key] = "observer-test";
     t.after(() => { if (old == null) delete process.env[key]; else process.env[key] = old; });
   }
-  const context = Object.assign(new EventEmitter(), {exposeFunction() {}, addInitScript() {}});
+  const context = Object.assign(new EventEmitter(), {
+    exposeFunction() {}, addInitScript() {},
+    route(path, handler) { this.handler = handler; },
+    unroute(path, handler) { assert.equal(handler, this.handler); delete this.handler; }
+  });
   const report = {};
   const stop = await observeFileIrAcceptance({context, adapter:"node", scenario:"standard", report});
   function send(fields, packet, path = "/__ngb/workbench") {
@@ -25,8 +29,34 @@ async function observe(t) {
   function frame(id, index, done, ...tokens) {
     send({op:"input-ir", inputId:id, index}, {frame:{id, index, done, tokens, kind:"netlist", version:1}});
   }
-  return {send, frame, finish:async () => { await stop(); return report.ir; }};
+  return {context, send, frame, finish:async () => { await stop(); return report.ir; }};
 }
+
+test("inspect context updates before navigation without replaying or counting a reply twice", async t => {
+  const {context, finish} = await observe(t);
+  let calls = 0, disposed = 0, aborted = 0;
+  for (const bad of [false, true]) {
+    const data = {op:"context-update"};
+    const request = {method:() => "POST", url:() => "/__ngb/workbench",
+      postDataJSON:() => data, postData:() => JSON.stringify(data)};
+    context.emit("request", request);
+    await context.handler({
+      request:() => request,
+      async fetch(options) {
+        calls++;
+        assert.deepEqual(options, {maxRedirects:0, maxRetries:0});
+        if (bad) throw new Error("response unavailable");
+        return {body:async () => Buffer.from(marker), dispose() { disposed++; }};
+      },
+      async fulfill() {
+        context.emit("response", {request:() => request, body:async () => { throw new Error("navigated"); }});
+      },
+      async abort() { aborted++; }
+    });
+  }
+  const ir = await finish();
+  assert.deepEqual([calls, disposed, aborted, ir.leaked, ir.unreadable], [2, 1, 1, 1, 1]);
+});
 
 test("release observer detects escaped, encoded and injected source on control and both startup routes", async t => {
   const {send, finish} = await observe(t);

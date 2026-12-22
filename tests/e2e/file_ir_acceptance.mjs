@@ -65,6 +65,33 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
   const pending = [];
   const pages = new WeakMap();
   const requests = new WeakMap();
+  const inspected = new WeakSet();
+  const endpoint = "**/__ngb/workbench";
+  // Chromium can discard a context-update response as soon as its document
+  // navigates away. Inspect the actual reply before handing it to that page.
+  // Forward it once. Never retry a POST, including on a navigation race.
+  async function captureUpdate(route) {
+    const request = route.request();
+    if (request.method() !== "POST" || request.postDataJSON()?.op !== "context-update")
+      return route.fallback();
+    inspected.add(request);
+    let response;
+    try {
+      response = await route.fetch({maxRedirects:0, maxRetries:0});
+      if (hasSource((await response.body()).toString("utf8"))) ir.leaked++;
+      await route.fulfill({response});
+    } catch {
+      ir.unreadable++;
+      await route.abort().catch(() => {});
+    } finally {
+      await response?.dispose();
+    }
+  }
+  function routeUpdate(route) {
+    const work = captureUpdate(route);
+    pending.push(work);
+    return work;
+  }
   function requestStarted(request) {
     if (request.method() !== "POST") return;
     try {
@@ -122,12 +149,15 @@ export async function observeFileIrAcceptance({context, adapter, scenario, repor
   }
   function responseReceived(response) {
     const request = response.request();
+    if (inspected.has(request)) return;
     const fields = requests.get(request) ?? (/\/__ngb_startup(?:_target)?__\.json$/.test(request.url()) && {op:"manifest"});
     if (fields) pending.push(inspect(response, fields).catch(() => { ir.unreadable++; }));
   }
   context.on("request", requestStarted);
   context.on("response", responseReceived);
+  await context.route(endpoint, routeUpdate);
   return async () => {
+    await context.unroute(endpoint, routeUpdate);
     context.off("request", requestStarted);
     context.off("response", responseReceived);
     await Promise.all(pending);

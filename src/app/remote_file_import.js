@@ -61,7 +61,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
       if (!file.error && (mixed || details.operation)) {
         firstFileError ??= error;
         const {graphId,documentId,documentVersion} = context();
-        logFile(error, name, id, {command:name, fileName:file.name, kind, side:opts.side, graphId,
+        logFile(error, name, id, {command:name, fileName:file.name, fileIndex:index, kind, side:opts.side, graphId,
           documentId, documentVersion, ...details});
       }
       if (!mixed) {
@@ -242,7 +242,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
               options.onProgress = request.update;
               options.requestId = id;
               const target = context();
-              options.diagnosticContext = { page:target.page, documentId:target.documentId,
+              options.diagnosticContext = { fileIndex:index, page:target.page, documentId:target.documentId,
                 documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
               if (file.source) options.source = entry.prepared ?? createRemoteInputSource(file, id, readFrame);
             }

@@ -282,6 +282,7 @@ async function exercise(context, url, cli, report) {
   const [logsA, logsB] = await Promise.all([logRecords(a, report.adapter), logRecords(b, report.adapter)]);
   const failures = logsA.filter(row => row.level === "error" && row.details?.requestId === "bad-A");
   assert.equal(failures.length, 1);
+  assert.equal(failures[0].phase, "import");
   const [{ details, sequence }] = failures;
   assert.equal(details.page, a.id);
   assert.equal(details.moduleName, alpha.name);
@@ -295,6 +296,7 @@ async function exercise(context, url, cli, report) {
   const shown = a.page.locator(`[data-log-sequence="${sequence}"] details[open] pre`);
   const displayed = JSON.parse(await shown.innerText());
   for (const record of [details, displayed]) {
+    assert.equal(record.fileIndex, 0);
     const { stack, line, column } = record.error;
     assert.deepEqual([line, column], [2, 9]);
     assert.ok(/liberty_lexer\.js:[1-9]\d*:[1-9]\d*/.test(stack), "Expected lexer frame with line and column");

@@ -191,7 +191,7 @@ test("Golden rejection keeps its owner and caller through file and command corre
   const error = Object.assign(new Error("Golden belongs to another source"),{code:"GOLDEN_SOURCE_MISMATCH"});
   controller.append("error","import",error.message,{error,operation:"import.golden",recovery:"retained-previous-view"});
   const scope = {error,requestId:"r1",page:"p1",documentVersion:2,code:error.code};
-  for (const details of [{...scope,operation:"import.remote-attachment",command:"golden load"},
+  for (const details of [{...scope,operation:"import.remote-attachment",command:"golden load",fileIndex:0},
     {...scope,operation:"golden load"}]) {
     controller.append("error","import",error.message,details,{onlyIfUnreported:true});
   }
@@ -199,6 +199,7 @@ test("Golden rejection keeps its owner and caller through file and command corre
   const {details} = JSON.parse(controller.model.toJsonLines());
   assert.equal(details.operation,"import.golden");
   assert.equal(details.command,"golden load");
+  assert.equal(details.fileIndex,0);
   assert.equal(details.commandRequestId,"r1");
   assert.equal(details.page,"p1");
   assert.equal(details.recovery,"retained-previous-view");

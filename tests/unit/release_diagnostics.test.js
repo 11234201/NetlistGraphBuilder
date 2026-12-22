@@ -138,7 +138,7 @@ test("file IR wire audit separates progress from frames and counts uploads, raw 
     process.env[key] = value;
   }
   const report = {}, context = new EventEmitter();
-  context.addInitScript = context.exposeFunction = () => {};
+  context.addInitScript = context.exposeFunction = context.route = context.unroute = () => {};
   const finish = await observeFileIrAcceptance({context, adapter:"node", scenario:"standard", report});
   const browserFrame = {};
   function post(op, packet, extra = {}) {

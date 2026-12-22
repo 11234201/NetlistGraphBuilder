@@ -86,7 +86,16 @@ test("files import consumes server attachments in order and generic JSON cannot 
   assert.equal(failures.length, 1);
   assert.equal(failures[0].error.code, "INVALID_INPUT_SOURCE");
   assert.equal(failures[0].details.fileName, "config.json");
+  assert.equal(failures[0].details.fileIndex, 0);
   assert.equal(failures[0].id, "batch");
+  // An unidentified input could be the missing design. Keep the timing
+  // attachment off the old document and point the error at the second file.
+  await assert.rejects(batch([input("timing", "one.rpt", first), forged]), error => {
+    assert.deepEqual(error.files.map(file => file.status), ["skipped", "failed"]);
+    return error.code === "IMPORT_FAILED";
+  });
+  assert.equal(failures.length, 2);
+  assert.equal(failures[1].details.fileIndex, 1);
 });
 
 for (const side of [null, "left", "right"]) test("Timing open and add isolate " + (side || "shared") + " reports", async () => {
