@@ -50,7 +50,7 @@ export function createProcessLog(options = {}) {
       const {requestId,page,side,graphId,documentId,documentVersion,operation,code} = context;
       const related = Object.fromEntries(Object.entries({
         ...(!entry.details?.requestId && { requestId }), commandRequestId:requestId,
-        page,side,graphId,documentId,documentVersion,command:operation,code
+        page,side,graphId,documentId,documentVersion,command:context.command ?? operation,code
       }).filter(([,value]) => value != null));
       entry.details = sanitizeLogDetails({...related,...entry.details});
       return true;

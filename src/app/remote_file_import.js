@@ -61,7 +61,8 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
       if (!file.error && (mixed || details.operation)) {
         firstFileError ??= error;
         const {graphId,documentId,documentVersion} = context();
-        logFile(error, name, id, {fileName:file.name, kind, side:opts.side, graphId, documentId, documentVersion, ...details});
+        logFile(error, name, id, {command:name, fileName:file.name, kind, side:opts.side, graphId,
+          documentId, documentVersion, ...details});
       }
       if (!mixed) {
         error.files = receipt();

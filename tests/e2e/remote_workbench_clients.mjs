@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
+import {finished} from "node:stream/promises";
 import {join} from "node:path";
 import {readFile, readdir} from "node:fs/promises";
 
@@ -8,16 +9,22 @@ export async function verifyWorkbenchClients({adapter, service, page, dir, proje
   const launcher = adapter === "elf" ? [join(dir, "deploy/ngb")] : adapter === "python" ?
     ["/usr/bin/python3", join(project,"tools/serve.py")] : [process.execPath, join(project, "tools/serve.mjs")];
   const logs = join(dir, adapter + "-client-logs");
-  async function invoke(argv, input = "") {
+  async function invoke(argv, input) {
+    // An argv-only client may exit before the parent writes even an empty
+    // string. Give it EOF at spawn and reserve a pipe for actual stdin tests.
+    const withInput = input !== undefined;
     const cmd = spawn(launcher[0], [...launcher.slice(1), "cmd", "--state-file", service.stateFile, ...argv], {
+      stdio:[withInput ? "pipe" : "ignore", "pipe", "pipe"],
       cwd:dir, env:{...process.env, NGB_LOG_DIR:logs, ...(adapter === "elf" ? {PATH:"/nonexistent"} : {})}
     });
     const output = [], errors = [];
-    const closed = once(cmd, "close");
+    const complete = Promise.all([once(cmd, "close"), finished(cmd.stdout, {writable:false}),
+      finished(cmd.stderr, {writable:false}), withInput && finished(cmd.stdin, {readable:false})]);
     cmd.stdout.on("data", chunk => output.push(chunk));
     cmd.stderr.on("data", chunk => errors.push(chunk));
-    cmd.stdin.end(input);
-    const [code] = await closed;
+    if (withInput) cmd.stdin.end(input);
+    const [[code, signal]] = await complete;
+    assert.equal(signal, null, "Workbench CLI terminated by " + signal);
     const reply = JSON.parse(Buffer.concat(output).toString());
     assert.equal(code, ["failed","cancelled","unknown"].includes(reply.status) ? 1 : 0, Buffer.concat(errors).toString());
     return reply;

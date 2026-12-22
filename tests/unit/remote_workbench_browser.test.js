@@ -231,6 +231,7 @@ test("a malformed auto-detected CI Level never publishes its paired AIG by itsel
   assert.equal(logs.length,1);
   assert.equal(logs[0][0],error);
   assert.equal(logs[0][3].operation,"aig.level.import");
+  assert.equal(logs[0][3].command,"files import");
 });
 
 test("same-name remote graph and Level files report the member whose validation failed", async () => {

@@ -186,6 +186,26 @@ test("remote receipts enrich the owner error in place and preserve the original 
   assert.equal(details.error.cause.message,"worker failed");
 });
 
+test("Golden rejection keeps its owner and caller through file and command correlation", () => {
+  const {controller} = setupLog();
+  const error = Object.assign(new Error("Golden belongs to another source"),{code:"GOLDEN_SOURCE_MISMATCH"});
+  controller.append("error","import",error.message,{error,operation:"import.golden",recovery:"retained-previous-view"});
+  const scope = {error,requestId:"r1",page:"p1",documentVersion:2,code:error.code};
+  for (const details of [{...scope,operation:"import.remote-attachment",command:"golden load"},
+    {...scope,operation:"golden load"}]) {
+    controller.append("error","import",error.message,details,{onlyIfUnreported:true});
+  }
+  assert.equal(controller.model.size,1);
+  const {details} = JSON.parse(controller.model.toJsonLines());
+  assert.equal(details.operation,"import.golden");
+  assert.equal(details.command,"golden load");
+  assert.equal(details.commandRequestId,"r1");
+  assert.equal(details.page,"p1");
+  assert.equal(details.recovery,"retained-previous-view");
+  assert.equal(details.error.stack,error.stack);
+  controller.dispose();
+});
+
 test("a real Provider busy warning retains ownership when the remote command reports the same failure", async () => {
   const downloads = [], { controller, elements } = setupLog({ downloadText: (...args) => downloads.push(args) });
   const client = createProviderClient({
