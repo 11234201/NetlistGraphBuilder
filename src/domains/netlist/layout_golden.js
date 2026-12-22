@@ -78,7 +78,7 @@ export function parseLayoutGolden(value) {
   }
   const version = Number(golden.version);
   if (!Number.isInteger(version) || version < 1 || version > 5) {
-    throw new Error(`Unsupported Golden version: ${golden.version ?? "missing"}`);
+    throw new Error("Unsupported Golden version, expected versions 1 through 5");
   }
   if (typeof golden.moduleName !== "string" || golden.moduleName.length === 0) {
     throw new Error("Golden moduleName is missing");

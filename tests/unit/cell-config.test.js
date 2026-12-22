@@ -34,6 +34,22 @@ test("Cell Config validates, canonicalizes and exports deterministically", () =>
   assert.throws(() => parseCellConfig({ ...configSource, cells: { X: { gateKind: "BUF", pins: { A: "sideways" } } } }), /pin direction/);
 });
 
+test("invalid JSON keys and values are absent from shared Cell Config and Golden diagnostics", async () => {
+  const { parseTextInput } = await import("../../native/file_ir/parse_text.js");
+  const marker = 'private_value\n{"token":"private_key"}';
+  for (const value of [{ ...configSource, version: marker }, { ...configSource, [marker]: true },
+    { ...configSource, cells: { [marker]: { gateKind:marker } } },
+    { ...configSource, cells: { [marker]: { gateKind:"BUF", pins:{[marker]:marker} } } },
+    { kind:"netlist-layout-golden", version:marker }]) {
+    const golden = value.kind === "netlist-layout-golden";
+    assert.throws(() => parseTextInput(golden ? "golden" : "cell-config",JSON.stringify(value),"input.json"), error => {
+      assert.doesNotMatch(error.stack, /private_value|private_key/);
+      assert.match(error.message, golden ? /Golden version/ : /Cell Config/);
+      return true;
+    });
+  }
+});
+
 test("Cell Config treats prototype property names as ordinary cell and pin identifiers", () => {
   for (const name of ["constructor", "toString", "__proto__"]) {
     assert.equal(resolveCellConfigDefinition(createEmptyCellConfig(), name), null);

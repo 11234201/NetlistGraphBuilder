@@ -2,6 +2,42 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTimingSource, mergeImportedTiming } from "../../src/domains/netlist/timing_import.js";
 import { parseTimingLog, TIMING_PATH_LIMITS } from "../../src/timing/timingParser.js";
+import { serializeWorkerError } from "../../src/foundation/worker_error.js";
+
+test("mixed timing diagnostics keep original tabular and CSV locations without invalid source text", () => {
+  const source = [
+    "@module top", "  @! private_marker line", "@private_marker", " @stage   private_marker",
+    "point at rt slack", "good/Y 1 3 2", "  bad/Y 1  private_marker 0", "private_marker",
+    ' "bad pin", 1,  "private_marker", 0', "  \\hier /Y 1 private_marker 0"
+  ].join("\r\n");
+  const {timing} = importTimingSource(source);
+  assert.equal(timing.stage, "post_map");
+  assert.deepEqual(timing.records.map(item => [item.point, item.slack]), [["good/Y", 2]]);
+  assert.deepEqual(timing.diagnostics.map(({code,line,column,field}) => [code,line,column,field]), [
+    ["invalid-directive",2,3,undefined], ["unknown-directive",3,1,undefined], ["unknown-stage",4,11,undefined],
+    ["invalid-number",7,12,"rt"], ["incomplete-row",8,1,undefined], ["invalid-number",9,17,"rt"],
+    ["invalid-number",10,14,"rt"]
+  ]);
+  assert.doesNotMatch(JSON.stringify(timing), /private_marker/);
+});
+
+test("wholly invalid timing reports keep a scoped location and never copy invalid values into errors", () => {
+  for (const [source, code, line, column] of [
+    ["@module top\n  @unit   private_marker", "unknown-unit", 2, 11],
+    ["@module top\n@! private_marker", "invalid-directive", 2, 1],
+    ["@module top\npoint at rt slack\nu/Z private_marker 1 0", "invalid-number", 3, 5],
+    ['{"module":"top","points":{"u/Z":{"at":"private_marker"}}}', "invalid-number", null, undefined]
+  ]) {
+    assert.throws(() => importTimingSource(source, {name:"bad.rpt"}), error => {
+      const snapshot = serializeWorkerError(error);
+      assert.doesNotMatch(JSON.stringify(snapshot), /private_marker/);
+      if (line !== null) assert.deepEqual([snapshot.line, snapshot.column], [line, column]);
+      const item = snapshot.diagnostic.diagnosticExamples[0];
+      assert.deepEqual([item.code, item.fileName, item.line, item.column], [code, "bad.rpt", line, column]);
+      return true;
+    });
+  }
+});
 
 test("timing import validates input and returns an immutable application result", () => {
   const source = "@module top\npoint at rt slack\nu0/A 1.0 0.1 -0.2";

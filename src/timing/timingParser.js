@@ -71,6 +71,7 @@ function parseTimingTabular(source) {
   let activeColumns = DEFAULT_COLUMNS;
   let headerSeen = false;
   let directiveSeen = false;
+  const starts = [];
 
   for (const [lineIndex, rawLine] of source.split(/\r?\n/).entries()) {
     const line = stripInlineComment(rawLine.trim());
@@ -79,27 +80,33 @@ function parseTimingTabular(source) {
 
     if (line.startsWith("@")) {
       directiveSeen = true;
+      // Warnings are part of the IR and can cross a host boundary. Retain
+      // the exact position instead of echoing a line or an invalid value.
+      const column = rawLine.indexOf("@") + 1;
       const directiveMatch = line.match(/^@([A-Za-z_][\w-]*)(?:\s+(.*))?$/);
       if (!directiveMatch) {
-        diagnostics.push({ line: lineIndex + 1, severity: "warning", code: "invalid-directive", message: `Unrecognized directive: ${line}` });
+        diagnostics.push({ line: lineIndex + 1, column, severity: "warning", code: "invalid-directive",
+          message: "Unrecognized timing directive" });
         continue;
       }
       const key = directiveMatch[1].toLowerCase();
       const value = unquoteToken((directiveMatch[2] || "").trim());
+      const valueColumn = directiveMatch[2] ? column + line.length - directiveMatch[2].length : column;
       if (key === "module") {
         currentModule = cleanPointIdentifier(value) || null;
         if (!defaultModule && currentModule) defaultModule = currentModule;
       } else if (key === "stage") {
-        stage = normalizeStage(value, diagnostics, lineIndex + 1);
+        stage = normalizeStage(value, diagnostics, lineIndex + 1, valueColumn);
       } else if (key === "unit") {
-        currentUnit = normalizeUnit(value, diagnostics, lineIndex + 1, currentModule);
+        currentUnit = normalizeUnit(value, diagnostics, lineIndex + 1, currentModule, valueColumn);
       } else {
-        diagnostics.push({ line: lineIndex + 1, severity: "warning", code: "unknown-directive", message: `Unknown timing directive @${key}` });
+        diagnostics.push({ line: lineIndex + 1, column, severity: "warning", code: "unknown-directive",
+          message: "Unknown timing directive" });
       }
       continue;
     }
 
-    const tokens = tokenizeTimingLine(line, headerSeen ? activeColumns.length : 0);
+    const tokens = tokenizeTimingLine(line, headerSeen ? activeColumns.length : 0, starts);
     if (tokens.length === 0) continue;
 
     const headerColumns = detectHeaderColumns(tokens);
@@ -119,7 +126,8 @@ function parseTimingTabular(source) {
       convertTimingMetrics(rowResult.record, currentUnit, datasetUnit);
       records.push(rowResult.record);
     } else if (rowResult.diagnostic) {
-      diagnostics.push({ ...rowResult.diagnostic, module: currentModule });
+      const column = rawLine.search(/\S/) + starts[rowResult.diagnosticIndex ?? 0] + 1;
+      diagnostics.push({ ...rowResult.diagnostic, module: currentModule, column });
     }
   }
 
@@ -318,7 +326,7 @@ function extractJsonPoints(pointsObj, moduleName, records, diagnostics) {
       line: null,
       severity: "warning",
       code: "invalid-point", point, module: pointModule,
-      message: `Invalid timing entry for '${point}': expected array or object`
+      message: "Invalid timing entry, expected an array or object"
     });
   }
 }
@@ -337,7 +345,7 @@ function parseJsonNumeric(value, diagnostics, point, field, module) {
     line: null,
     severity: "warning",
     code: "invalid-number", point, field, module,
-    message: `Invalid numeric value for '${point}.${field}': ${String(value)}`
+    message: `Invalid numeric value for ${field}`
   });
   return { value: null, invalid: true };
 }
@@ -357,7 +365,7 @@ function detectHeaderColumns(tokens) {
 function parseTabularRow(tokens, columns, { line, module, contextual }) {
   if (tokens.length < 2) {
     return contextual
-      ? { record: null, diagnostic: { line, severity: "warning", code: "incomplete-row", point: cleanPointIdentifier(tokens[0]), message: "Incomplete timing row" } }
+      ? { record: null, diagnostic: { line, severity: "warning", code: "incomplete-row", message: "Incomplete timing row" } }
       : { record: null, diagnostic: null };
   }
 
@@ -394,9 +402,10 @@ function parseTabularRow(tokens, columns, { line, module, contextual }) {
       if (!NUMBER_REGEX.test(rawToken) || !Number.isFinite(Number(rawToken))) {
         return {
           record: null,
+          diagnosticIndex: index,
           diagnostic: contextual || values.point?.includes("/") || tokens.slice(1).some((token) => NUMBER_REGEX.test(token))
             ? { line, severity: "warning", code: "invalid-number", point: values.point, field: column,
-                message: `Invalid numeric value '${rawToken}' in column '${column}'` }
+                message: `Invalid numeric value in column '${column}'` }
             : null
         };
       }
@@ -423,7 +432,7 @@ function parseTabularRow(tokens, columns, { line, module, contextual }) {
     return {
       record: null,
       diagnostic: contextual
-        ? { line, severity: "warning", code: "missing-metrics", point: values.point, message: `Row for '${values.point}' has no valid timing metrics` }
+        ? { line, severity: "warning", code: "missing-metrics", point: values.point, message: "Row has no valid timing metrics" }
         : null
     };
   }
@@ -516,7 +525,7 @@ export function mergeTimingDatasets(datasets = []) {
     const mixed = unit !== targetUnit;
     if (!VALID_UNITS.has(unit)) {
       diagnostics.push({ severity: "error", code: "incompatible-timing-units", fileName: dataset.fileName,
-        units: [targetUnit, unit], message: "Cannot convert " + unit + " to " + targetUnit });
+        units: [targetUnit, unit], message: "Cannot convert unsupported timing units" });
       continue;
     }
     if (dataset.format) formats.add(dataset.format);
@@ -587,12 +596,14 @@ function getSubjectKey(point, kind) {
   return point;
 }
 
-export function tokenizeTimingLine(line, columnCount = 0) {
+export function tokenizeTimingLine(line, columnCount = 0, starts) {
   const { commas } = scanTimingLine(line, columnCount);
   if (commas.length) {
     let start = 0;
-    return [...commas, line.length].map((end) => {
-      const field = unquoteToken(line.slice(start, end));
+    return [...commas, line.length].map((end, index) => {
+      const raw = line.slice(start, end);
+      if (starts) starts[index] = start + raw.length - raw.trimStart().length;
+      const field = unquoteToken(raw);
       start = end + 1;
       return field;
     });
@@ -600,10 +611,12 @@ export function tokenizeTimingLine(line, columnCount = 0) {
   const rawTokens = [];
   const tokenPattern = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|(\S+)/g;
   for (const match of line.matchAll(tokenPattern)) {
+    if (starts) starts[rawTokens.length] = match.index;
     rawTokens.push(match[1] ?? match[2] ?? match[3]);
   }
   const coalesced = [];
   for (let index = 0; index < rawTokens.length; index += 1) {
+    if (starts) starts[coalesced.length] = starts[index];
     let current = rawTokens[index];
     while (
       index + 1 < rawTokens.length &&
@@ -691,7 +704,7 @@ function cleanPointIdentifier(value) {
     .trim();
 }
 
-function normalizeStage(value, diagnostics, line) {
+function normalizeStage(value, diagnostics, line, column) {
   const normalized = String(value || "")
     .trim()
     .toLowerCase()
@@ -701,12 +714,13 @@ function normalizeStage(value, diagnostics, line) {
     line,
     severity: "warning",
     code: "unknown-stage",
-    message: `Unknown @stage '${value}', defaulting to 'post_map'`
+    ...(column && {column}),
+    message: "Unknown @stage, defaulting to 'post_map'"
   });
   return "post_map";
 }
 
-function normalizeUnit(value, diagnostics, line, module = null) {
+function normalizeUnit(value, diagnostics, line, module = null, column) {
   const normalized = String(value || "").trim().toLowerCase();
   if (VALID_UNITS.has(normalized)) return normalized;
   diagnostics?.push({
@@ -714,7 +728,8 @@ function normalizeUnit(value, diagnostics, line, module = null) {
     severity: "warning",
     code: "unknown-unit",
     module,
-    message: `Unknown @unit '${value}', unsupported time unit`
+    ...(column && {column}),
+    message: "Unknown @unit, unsupported time unit (expected ns or ps)"
   });
   return "ns";
 }

@@ -22,25 +22,28 @@ export function parseCellConfig(value) {
   assertPlainObject(input, "Cell Config");
   rejectUnknownKeys(input, TOP_LEVEL_KEYS, "Cell Config");
   if (input.kind !== CELL_CONFIG_KIND) throw new Error(`Cell Config kind must be ${CELL_CONFIG_KIND}`);
-  if (input.version !== CELL_CONFIG_VERSION) throw new Error(`Unsupported Cell Config version: ${input.version}`);
+  if (input.version !== CELL_CONFIG_VERSION) throw new Error("Unsupported Cell Config version, expected version 1");
   assertPlainObject(input.cells, "Cell Config cells");
   const cells = {};
-  for (const rawType of Object.keys(input.cells).sort()) {
+  // The diagnostics also cross the server connection. Never interpolate
+  // untrusted JSON keys or rejected field values into an error message.
+  for (const [cellIndex, rawType] of Object.keys(input.cells).sort().entries()) {
+    const label = `Cell Config cell #${cellIndex + 1} (sorted by name)`;
     const type = canonicalCellType(rawType);
     if (!type) throw new Error("Cell Config cell type must not be empty");
-    if (Object.hasOwn(cells, type)) throw new Error(`Duplicate canonical cell type: ${type}`);
+    if (Object.hasOwn(cells, type)) throw new Error(`Duplicate canonical cell type at ${label}`);
     const definition = input.cells[rawType];
-    assertPlainObject(definition, `Cell Config ${rawType}`);
-    rejectUnknownKeys(definition, CELL_KEYS, `Cell Config ${rawType}`);
+    assertPlainObject(definition, label);
+    rejectUnknownKeys(definition, CELL_KEYS, label);
     const gateKind = String(definition.gateKind || "").toUpperCase();
-    if (!GATE_KIND_SET.has(gateKind)) throw new Error(`Unsupported gate kind for ${rawType}: ${definition.gateKind}`);
-    assertPlainObject(definition.pins, `Cell Config ${rawType}.pins`);
+    if (!GATE_KIND_SET.has(gateKind)) throw new Error(`Unsupported gate kind for ${label}`);
+    assertPlainObject(definition.pins, `${label}.pins`);
     const pins = {};
-    for (const rawPin of Object.keys(definition.pins).sort()) {
+    for (const [pinIndex, rawPin] of Object.keys(definition.pins).sort().entries()) {
       const pin = canonicalPinName(rawPin);
       const direction = definition.pins[rawPin];
-      if (!DIRECTION_SET.has(direction)) throw new Error(`Unsupported pin direction for ${rawType}.${rawPin}: ${direction}`);
-      if (Object.hasOwn(pins, pin)) throw new Error(`Duplicate canonical pin for ${rawType}: ${pin}`);
+      if (!DIRECTION_SET.has(direction)) throw new Error(`Unsupported pin direction for ${label}, pin #${pinIndex + 1}`);
+      if (Object.hasOwn(pins, pin)) throw new Error(`Duplicate canonical pin for ${label}, pin #${pinIndex + 1}`);
       Object.defineProperty(pins, pin, { value: direction, enumerable: true, configurable: true, writable: true });
     }
     Object.defineProperty(cells, type, {
@@ -145,5 +148,5 @@ function assertPlainObject(value, label) {
 
 function rejectUnknownKeys(value, allowed, label) {
   const unknown = Object.keys(value).filter((key) => !allowed.has(key));
-  if (unknown.length) throw new Error(`${label} contains unknown field: ${unknown[0]}`);
+  if (unknown.length) throw new Error(`${label} contains unknown field`);
 }

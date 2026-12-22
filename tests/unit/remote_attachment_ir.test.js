@@ -37,6 +37,26 @@ const next = "@module __proto__\n@unit ps\npoint at rt slack\nu/Y 1000 0 -1000";
 const timing = (text, name) => prepareRemoteAttachment("timing", receive("timing", importTimingSource(text, { name })),
   { name, size: Buffer.byteLength(text), execute: runCooperativeTask });
 
+test("timing IR frames omit rejected directives and invalid metric values in direct and auto imports", async () => {
+  const name = "run.rpt";
+  for (const [kind, text] of [
+    ["timing", first + "\n@! withheld_timing_row\nbad/Y 1 withheld_timing_row 0"],
+    ["auto", '{"stage":"withheld_timing_row","points":{"u/Y":[1,0,-1],"bad/Y":[1,"withheld_timing_row",0]}}']
+  ]) {
+    const descriptor = {kind, id:"wire"};
+    const model = parseTextInput(kind, text, name);
+    const frames = [...encodeFileIrFrames(model, descriptor)];
+    assert.doesNotMatch(JSON.stringify(frames), /withheld_timing_row/);
+    const result = receive(kind, model);
+    const imported = await prepareRemoteAttachment("timing", kind === "auto" ? result.model : result, {
+      name, size:Buffer.byteLength(text), execute:runCooperativeTask
+    });
+    assert.deepEqual(imported, importTimingSource(text, {name}));
+    assert.equal(imported.summary.recordCount, 1);
+    assert.equal(imported.summary.diagnosticCount, 2);
+  }
+});
+
 test("files import consumes server attachments in order and generic JSON cannot change Cell Config", async () => {
   const frames = new Map(), failures = [];
   const input = (kind, name, text, value = parseTextInput(kind, text, name)) => {

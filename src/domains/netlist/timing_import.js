@@ -26,6 +26,11 @@ function finishTimingImport(dataset, name, size, parseError) {
   if (!(summary.recordCount || summary.pathCount) || unknownUnit) {
     const error = new Error(unknownUnit?.message || "no timing scope or instance record was recognized", { cause: parseError });
     error.diagnostic = summary;
+    // Offline hosts retain the top-level location even when the summary
+    // is too detailed to forward as part of an error.
+    const location = unknownUnit || parseError || timing.diagnostics[0];
+    if (Number.isInteger(location?.line)) error.line = location.line;
+    if (Number.isInteger(location?.column)) error.column = location.column;
     throw error;
   }
   return Object.freeze({
