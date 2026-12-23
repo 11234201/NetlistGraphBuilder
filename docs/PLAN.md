@@ -47,7 +47,7 @@ Structural Verilog
 - **阶段 6（时序、聚焦浏览与 EDA 集成）**：`docs/STAGE_6_PLAN.md`
 - **阶段 7（多领域图形工作台架构演进）**：已完成架构基线落地与全量审计，详见 [阶段 7 计划](STAGE_7_PLAN.md) 与 [目标架构](architecture_evolution.md)。
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
-- **服务器文件原地解析（2026-12-23）**　P0 至 P5 已完成，33 项验收全部签收。服务器文件在读取端解析，仅向目标页提供领域 IR。本地选择的文件留在浏览器。已在同机与真实 SSH 转发验证多页面隔离。AC-22 和 AC-32 由用户签收，尚未对外发布。见[实施计划](plans/server_file_ir_import_2026_12.md)、[执行手册](plans/server_file_ir_execution_2026_12.md)、[验收标准](plans/server_file_ir_acceptance_2026_12.md)与[P5 复验](reports/server_file_ir_p5_2026_12.md)。
+- **服务器文件原地解析（2026-12-23）**　P0 至 P5 已完成，33 项实测通过，尚未对外发布。服务器文件在读取端解析，仅向目标页提供领域 IR。本地选择的文件留在浏览器。同机和 SSH 均已验证多页面隔离，另通过 VS Code Remote-SSH 实测启动与大库导入，并验证正式离线包故障恢复。见[实施计划](plans/server_file_ir_import_2026_12.md)、[执行手册](plans/server_file_ir_execution_2026_12.md)、[验收标准](plans/server_file_ir_acceptance_2026_12.md)与[P5 复验](reports/server_file_ir_p5_2026_12.md)。
 - **Netlist 与 AIG 长列表连续浏览（2026-12-15，已实施）**。两领域的 Analysis 和 Connections、AIG Objects、Names、Source、CI 原字段及网表注释可连续浏览。搜索和 Path 支持续取，Mapping Compare 各类独立定位。见[改造范围](plans/workbench_continuous_lists_2026_12.md)与[实测及未达标项](reports/workbench_continuous_lists_2026_12.md)。
 - **总线信号身份与属性继承（2026-12-15，已完成）**。异宽赋值按源位置对齐。算子输出、Split、Join 的身份、范围注释、复制和搜索使用同一份接线证据。详见[调研与复现](research/bus_signal_identity_and_attributes_2026_12.md)和[重构计划](plans/bus_signal_identity_and_attributes_refactor_2026_12.md)。
 - **部分连接的输出总线与 Join 绕线（2026-12-15，已实施）**。自动靠近端口的 Join 保留合法折点，Whole 省略已证实孤立的缺驱动位。Inspector、搜索和路径分析保留原始连接证据。详见[方案与验收记录](plans/partial_output_and_join_routing_2026_12.md)。

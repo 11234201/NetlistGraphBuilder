@@ -2,7 +2,7 @@
 
 [实施计划](server_file_ir_import_2026_12.md) · [验收标准](server_file_ir_acceptance_2026_12.md) · [现有导入行为](../guide/02-import-and-libraries.md)
 
-**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[P4 复查](../reports/server_file_ir_p4_2026_12.md)记录原文通道退役。[P5 复验](../reports/server_file_ir_p5_2026_12.md)汇总交付包、阶段修复、真实 SSH 验证与用户签收记录。2026-12-23 用户签收 AC-22 和 AC-32。本次未在 VS Code Remote-SSH 窗口内手动复核，5.1 节保留该流程供后续复验。以下保留各阶段的执行顺序和历史对照条件。
+**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[P4 复查](../reports/server_file_ir_p4_2026_12.md)记录原文通道退役。[P5 复验](../reports/server_file_ir_p5_2026_12.md)汇总交付包、阶段修复和逐项证据。2026-12-23 已通过 VS Code Remote-SSH 实测 5.1 节的导入及启动流程，并用正式离线包复验回退与恢复。以下保留各阶段的执行顺序和历史对照条件。
 
 ## 先验证页面隔离（AC-33）
 
@@ -340,6 +340,8 @@ liberty status
 ```
 
 再走 `files import` 和 Open from server。用小型同内容样本在本地选择器重复，核对文件 IR 和推断一致，观察本地操作未上传样本。手动检查不能替代对解码后全部传输和调用计数的自动核对。
+
+**自动复验方法**　在独立的 VS Code 桌面测试窗口启用 Remote-SSH，确认 `vscode.env.remoteName` 为 `ssh-remote`，通过 `workspace.fs` 核对远端测试标记。调用 `vscode.env.asExternalUri` 转发服务端口，记录返回地址和本机监听进程。用禁用额外转发的 SSH 伪终端驱动远端 `ngb>`，让本机 Chrome 仅通过 IDE 返回的地址访问工作台。用同一上下文的两页执行上述流程，核对请求 ID、解码后的帧、选区和对页状态。结束时再读远端标记，确认关闭测试窗口后端口释放。记录中排除配对链接、令牌和文件正文。
 
 **启动时序回归**　启动时指定 `--focus` 并成功聚焦应收到一次 `ngb-startup-ready`。本地文件取代未完成的启动时，不发送旧任务的就绪事件。首次工作轮询须等新文档可用，预置命令应面向该文档。取消通道在等待期间仍可用。
 
