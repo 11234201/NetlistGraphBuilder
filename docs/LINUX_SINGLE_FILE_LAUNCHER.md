@@ -1,6 +1,6 @@
 # Linux 单文件启动器、CMake 构建与 EDA/Tcl 集成指南
 
-本文档对应当前源码。已发布的 [v1.10.6](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6) 使用发布时的协议。历史实测见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
+本文档对应 [v1.11.0](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.11.0) 的单文件启动器和源码入口。历史实测见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
 
 启动后的界面操作见 [完整使用教程](USER_GUIDE.md)，其中 [左右面板隐藏与恢复](guide/01-getting-started.md#14-隐藏恢复与调整左右面板) 说明如何为中央画布腾出空间。Linux 单文件内嵌构建时的界面资源；采用新版工作台时需重新构建或换用新二进制，更新外部 HTML/CSS 不会改变已有可执行文件中的界面。
 

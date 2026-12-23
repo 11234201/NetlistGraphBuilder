@@ -1,6 +1,6 @@
 # Netlist Graph Builder 项目介绍（面向研发与 EDA 开发人员）
 
-> **Netlist Graph Builder（v1.10.6）** 支持离线查看结构化 Verilog 原理图和分析 AIG。无需商业 EDA GUI 或 `.lib` 库即可追踪逻辑锥、标注时序、对比模块。接入可选的 Live Provider 后，还能在浏览器与 EDA Shell 之间同步选区、对比不同版本的设计快照。
+> **Netlist Graph Builder（v1.11.0）** 支持离线查看结构化 Verilog 原理图和分析 AIG。无需商业 EDA GUI 或 `.lib` 库即可追踪逻辑锥、标注时序、对比模块。接入可选的 Live Provider 后，还能在浏览器与 EDA Shell 之间同步选区、对比不同版本的设计快照。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 2. 项目基本情况一览
 
-| 维度 | v1.10.6 |
+| 维度 | v1.11.0 |
 | --- | --- |
 | **核心能力域** | **Netlist 工作区**（结构化 Verilog、多比特总线与表达式算子）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
 | **前端技术形态** | 浏览器原生 ES Modules、Web Workers、SVG 和 Canvas 2D，无 npm 运行时依赖 |

@@ -7,7 +7,7 @@ Linux x86-64 源码包面向 glibc 2.17 及以上系统。服务器需要 Bash�
 在可信发布渠道取得同一版本的 `.tar.gz` 和 `.sha256`，并核对发布方公布的摘要。以下命令中的版本号替换为实际版本。解压到新目录，保留可执行位。
 
 ```bash
-name=NetlistGraphBuilder-v1.10.6-linux-x86_64-source
+name=NetlistGraphBuilder-v1.11.0-linux-x86_64-source
 sha256sum -c "$name.tar.gz.sha256"
 tar -xzf "$name.tar.gz"
 cd "$name"

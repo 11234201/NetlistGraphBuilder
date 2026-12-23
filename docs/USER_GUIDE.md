@@ -7,7 +7,7 @@
 - **接入综合工具**　[第 8 章](guide/08-remote-workbench-and-eda.md)说明如何远程配对及连接只读数据源，[第 10 章](guide/10-live-snapshot-adapter.md)介绍快照对比，[第 11 章](guide/11-shell-bidirectional-workflow.md)演示将画布选区回传到 Shell。已有批处理应注意模块、聚焦和路径导航默认异步返回。
 - **总线与算子跟做练习**：在 `Settings → Display → Connections` 切换 `Buses` / `Bits`，按 [第 3 章](guide/03-netlist-navigation-and-views.md) 的可粘贴示例核对 Split/Join 位序、表达式宽度和 GTECH 来源；Timing 区间核对见 [第 5 章](guide/05-timing-and-compare.md)。
 - **受限 RTL**：支持 `reg` / `logic` / `supply0` / `supply1` 声明、时序 `always/always_ff` 与组合 `always @*/always_comb` 原理图。向量 DFF 显示有证据的 `EN`、`ARST/SRST` 和复位值；声明初始化仅告警。可粘贴例子、符号与诊断核对步骤、循环/存储器等不支持范围见 [第 2 章受限 RTL 过程](guide/02-import-and-libraries.md#受限-rtl-过程)。
-- **升级与下载**：[v1.10.6 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6) 提供 Windows ZIP、Linux TAR.GZ 及各自的 SHA-256 校验文件，解压与升级步骤见 [第 1 章](guide/01-getting-started.md)。旧 Simple 首选项会迁移；需要保留手工几何时请先导出 Golden，恢复规则见 [第 4 章](guide/04-layout-routing-and-adjust.md)。
+- **升级与下载**　[v1.11.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.11.0) 提供 Windows ZIP、Linux 单文件版、Linux 离线源码包及各自的 SHA-256 校验文件，解压与升级步骤见 [第 1 章](guide/01-getting-started.md)。旧 Simple 首选项会迁移。需要保留手工几何时请先导出 Golden，恢复规则见 [第 4 章](guide/04-layout-routing-and-adjust.md)。
 - **独立 AIG 工作区**：使用本地离线 Graphviz（Viz.js / WASM）曲线布局，支持 ABC AIG DOT 与平坦两输入组合 BLIF、同页多份 AIG 切换、`.level` 层级与裕量报告、结构重汇聚与 XOR / XNOR / MUX 识别。
 - **通用源码单入口**：在仓库根目录直接执行 `./ngb`（Linux/macOS）或 `.\ngb.cmd`（Windows），无需 npm 自动探测 Node.js 18+ 或 Python 3.6+ 并原样透传参数，详见 [通用源码启动入口](UNIVERSAL_LAUNCHER.md)。
 - **Linux 单文件与构建**：关于 Linux 单文件二进制 `ngb`、CMake 嵌入构建与详细 Tcl 脚本说明，另见 [Linux 单文件启动器指南](LINUX_SINGLE_FILE_LAUNCHER.md)。

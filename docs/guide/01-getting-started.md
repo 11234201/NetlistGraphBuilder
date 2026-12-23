@@ -33,7 +33,7 @@
 
 ## 1.2 运行方式
 
-下载示例使用已发布的 `v1.10.6`。下文的服务器文件解析和恢复规则适用于当前源码及其配套程序。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
+本章使用 `v1.11.0` 的完整包。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
 
 仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 185 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
@@ -56,11 +56,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.10.6 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6) 下载 `NetlistGraphBuilder-v1.10.6-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.11.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.11.0) 下载 `NetlistGraphBuilder-v1.11.0-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.10.6-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.10.6-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.11.0-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.11.0-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -70,16 +70,16 @@ Get-FileHash .\NetlistGraphBuilder-v1.10.6-win-x64.zip -Algorithm SHA256
 
 > **注意**：请勿单独复制 `NetlistGraphBuilder.exe` 到其他目录运行，它依赖同级目录中的 `app/` 前端资源文件夹与 `runtime/` 内置运行时。当前源码打包时还会将 `ngb-file-ir.exe` 和所需许可一同分发。发布包内同时附带 `examples/`、`ngb.tcl`、`README.md`、`CHANGELOG.md`、`USER_GUIDE.md`、`docs/` 以及 `PYTHON-LICENSE.txt`、`ELKJS-LICENSE.md`、`VIZ-LICENSE.txt`、`GRAPHVIZ-LICENSE.txt`、`EXPAT-LICENSE.txt`。
 
-**从 Windows v1.10.4 或 v1.10.5 升级**　按原安装目录中的 `VERSION` 选择 `NetlistGraphBuilder-v1.10.4-to-v1.10.6-win-x64-patch.zip` 或 `NetlistGraphBuilder-v1.10.5-to-v1.10.6-win-x64-patch.zip`，并下载同名 `.sha256`。两个版本都可直接升级。确认校验值后退出程序，将补丁解压到独立目录。按 `README.txt` 指引运行 `apply_patch.ps1`，选择含有 `NetlistGraphBuilder.exe` 的安装目录。脚本先核对已有文件并备份。请保留补丁和备份，以便用 `rollback_patch.ps1` 回滚。若校验失败，请将完整包解压到新目录。重新启动后按 Ctrl+F5 刷新。
+**从旧版升级**　v1.11.0 增加了与服务器配套的文件解析器，请使用完整包。退出旧程序，将新版解压到新目录，保留原目录以便回退。启动后按 Ctrl+F5 刷新并重新配对。服务重启后请重新选择服务器文件，再加载 Liberty 和临时 Timing。
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.6) 提供 `NetlistGraphBuilder-v1.10.6-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.11.0) 提供 Linux 单文件版 `NetlistGraphBuilder-v1.11.0-linux-x64.tar.gz` 和 `.tar.gz.sha256`。将两份文件放在同一目录后执行以下命令。
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.10.6-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.10.6-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.10.6-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.11.0-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.11.0-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.11.0-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
