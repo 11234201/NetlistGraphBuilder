@@ -1,6 +1,6 @@
 # 服务器文件 IR 改造复验记录
 
-**结论**　服务器读取的文件在服务器解析，浏览器本地输入留在页面。正式自动验收 24 组通过，本地和 SSH 的多页隔离通过。AC-22 的 VS Code Remote-SSH 窗口手动复核尚无记录，AC-32 保留发布限制。以下为候选交付验证，尚未对外发布。
+**结论**　服务器读取的文件在服务器解析，浏览器本地输入留在页面。正式自动验收 24 组通过，本地和 SSH 的多页隔离通过。2026-12-23 用户签收 AC-22 和 AC-32，33 项验收全部签收。该提交的交付验收已完成，尚未对外发布。
 
 候选提交 `610b70f14b5dd5f0d49e3c814b8e138b1b5c7616`，调研基线 `05171af4`。沿用仓库版本 v1.10.6，未覆盖已有发行包。源码 Node 入口保持 `./ngb` 和 `bash ngb`。Python 服务须有配套的 `ngb-file-ir/2`，离线交付方法见[分发说明](../guide/server_file_ir_distribution.md)。
 
@@ -120,7 +120,7 @@ Windows Chrome 159.0.8154.110 通过 SSH 端口转发访问同一个 mfs-remote 
 
 另两次真实 HTTP 竞争先扣住启动帧，分别按正常速度和延迟读取 `latest.v`。首轮工作请求带正确的模块和文档。`module open latest` 两次都由排队转为提交。`p5h/dc_runs/ac33_bidirectional_610b70f1/poll_SBuWG4/report.json` 另暂停本地 Worker，确认取消轮询可用、放行后才领取普通工作、期间关页则不领取，对页状态不变。
 
-`tests/e2e/vscode_task_startup.py` 使用仓库的 VS Code 任务定义在 Linux 伪终端测试 Node 和 Python 正常就绪及端口占用。实际交互命令、SSH 转发与 Windows Chrome 另有独立记录。测试机的 VS Code 和 Remote-SSH 扩展可用，服务器默认目录没有匹配此版本的 VS Code Server。没有安装或更改 IDE 组件，没有在 VS Code Remote-SSH 窗口内手动操作。按执行手册保留此项待核。
+`tests/e2e/vscode_task_startup.py` 使用仓库的 VS Code 任务定义在 Linux 伪终端测试 Node 和 Python 正常就绪及端口占用。实际交互命令、SSH 转发与 Windows Chrome 另有独立记录。测试机的 VS Code 和 Remote-SSH 扩展可用，服务器默认目录没有匹配此版本的 VS Code Server。没有安装或更改 IDE 组件，没有在 VS Code Remote-SSH 窗口内手动操作。用户已接受这一验证范围。
 
 ## 多页隔离和平台记录
 
@@ -175,9 +175,9 @@ Linux 将归档另行解压后，用 `runtime/ngb-file-ir` 和交付 ELF 实测�
 
 ## 验收证据索引
 
-33 项中 31 项通过，AC-22 和 AC-32 仍阻塞。补齐[执行手册 5.1](../plans/server_file_ir_execution_2026_12.md)的实际 VS Code Remote-SSH 窗口操作记录后，按同一提交复核发布条件。
+**签收记录**　2026-12-23，用户确认签收 `610b70f1` 的 AC-22 和 AC-32。共 33/33 项已签收，其中 31 项按实测通过，2 项由用户确认签收。[执行手册 5.1](../plans/server_file_ir_execution_2026_12.md)中的 IDE 窗口手动复核未执行，本次不再以此阻塞交付。
 
-以下按[验收标准](../plans/server_file_ir_acceptance_2026_12.md)列出对应证据。多宿主路径中的 `正式报告/` 指 `p5h/dc_runs/release_acceptance/release-sJnpMe/`，`IR/` 指该目录中 `server_file_ir/`。报告中的通过数仅对应实际执行的断言。逐项的“阻塞”表示仍有必测组合缺少证据。上一阶段的实测条件保留在各阶段复查记录中。
+以下按[验收标准](../plans/server_file_ir_acceptance_2026_12.md)列出对应证据。多宿主路径中的 `正式报告/` 指 `p5h/dc_runs/release_acceptance/release-sJnpMe/`，`IR/` 指该目录中 `server_file_ir/`。报告中的通过数仅对应实际执行的断言。“用户签收”记录本次验收决定，不增加实测数量。上一阶段的实测条件保留在各阶段复查记录中。
 
 | 编号 | 核验内容和证据 | 结论 |
 |---|---|---|
@@ -202,7 +202,7 @@ Linux 将归档另行解压后，用 `runtime/ngb-file-ir` 和交付 ELF 实测�
 | AC-19 | 更新后的 Golden 来源拒绝、旧字段和负坐标、真实往返及 Debug 权限检查。见 `日志/p5hextra.log` 与 `p5h/dc_runs/extra_input/golden_roundtrip_e2e.log` | 通过 |
 | AC-20 | 算子配置、拒绝篡改、冲突及写入失败单测，`IR/attachment`、通用 JSON 及全量命令验证 | 通过 |
 | AC-21 | 三种启动参数、错误码、授权、普通清单与重复获取。见 `startup_file_ir.py`、`日志/p5hhelpers.log` 和四宿主附件报告 | 通过 |
-| AC-22 | `startup-lifecycle-e2e.mjs`、`vscode_task_startup.py`、Tcl 和授权启动双页已验证。就绪与取代时序补验见上。实际 VS Code Remote-SSH 窗口内手动操作仍缺记录 | 阻塞 |
+| AC-22 | `startup-lifecycle-e2e.mjs`、`vscode_task_startup.py`、Tcl 和授权启动双页已验证。就绪与取代时序补验见上。真实 SSH 已验证，未执行 IDE 窗口手动复核 | 用户签收 |
 | AC-23 | DOT、BLIF、映射与 AIGER 拒绝。见自动单测、`日志/p5hextra.log` 及 `IR/aig` | 通过 |
 | AC-24 | CI 输入传播和原始字符串、歧义及非法组合。见 [P4](server_file_ir_p4_2026_12.md) 与四宿主 AIG 测试 | 通过 |
 | AC-25 | 图与附件身份、重载、存储上限、下载限制。`aig-storage-e2e.mjs` 与 `aig_collection_manager_e2e.mjs` 通过，SSH 覆盖改写拒绝 | 通过 |
@@ -212,5 +212,5 @@ Linux 将归档另行解压后，用 `runtime/ngb-file-ir` 和交付 ELF 实测�
 | AC-29 | `日志/p5hextra.log`、`日志/p5hinput.log`、真实 SSH 及 `正式报告/server_file_ir.diagnostics.jsonl`。Liberty 错误带操作、请求、文件、原始异常、行列与旧库处置，实际核对 Log 详情与 JSONL 一致。取消和另一页无对应错误。见专项验证 | 通过 |
 | AC-30 | 实际启动器、Linux 三协议宿主、四种完整工作台、Windows 离线环境、Tcl、真实 SSH 与 VS Code 任务测试见平台记录。IDE 手动流程另列 | 通过 |
 | AC-31 | 干净提交 24 组验收、独立验证、完整 47 与 282 配置、基准和文档见正式报告。正式报告未覆盖的手工检查仍列在对应编号 | 通过 |
-| AC-32 | 实际同提交构建、包摘要、离线加载和恢复见交付记录。因 AC-22 尚缺手动操作记录，未签收发布 | 阻塞 |
+| AC-32 | 实际同提交构建、包摘要、离线加载和恢复见交付记录。AC-22 已签收，交付验收完成 | 用户签收 |
 | AC-33 | 同机、Windows 包与真实 SSH 同服务双页，具体范围见独立记录。操作期间未检出串页、误取消或误报错 | 通过 |

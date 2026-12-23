@@ -2,7 +2,7 @@
 
 [实施计划](server_file_ir_import_2026_12.md) · [验收标准](server_file_ir_acceptance_2026_12.md) · [现有导入行为](../guide/02-import-and-libraries.md)
 
-**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[P4 复查](../reports/server_file_ir_p4_2026_12.md)记录原文通道退役。[P5 复验](../reports/server_file_ir_p5_2026_12.md)汇总最终候选、交付包、阶段修复、真实 SSH 与待完成的 IDE 手动检查。以下保留各阶段的执行顺序和历史对照条件。
+**进度**　[P0 复查](../reports/server_file_ir_p0_review_2026_12.md)记录离线引擎与开发预算。[P4 复查](../reports/server_file_ir_p4_2026_12.md)记录原文通道退役。[P5 复验](../reports/server_file_ir_p5_2026_12.md)汇总交付包、阶段修复、真实 SSH 验证与用户签收记录。2026-12-23 用户签收 AC-22 和 AC-32。本次未在 VS Code Remote-SSH 窗口内手动复核，5.1 节保留该流程供后续复验。以下保留各阶段的执行顺序和历史对照条件。
 
 ## 先验证页面隔离（AC-33）
 
